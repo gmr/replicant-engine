@@ -1,0 +1,907 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Replicant Engine continuity slice",
+    "version": "0.1.0",
+    "description": "Scripted M1 continuity. Creator-thread IDs equal life IDs. See m1-continuity.md for limits."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8080"
+    }
+  ],
+  "security": [
+    {
+      "bearer": []
+    }
+  ],
+  "paths": {
+    "/v1/health": {
+      "get": {
+        "summary": "Liveness and fixture provider",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Committed result or authorized snapshot"
+          },
+          "400": {
+            "description": "Invalid request/cursor"
+          },
+          "403": {
+            "description": "Missing credential or scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/record"
+          },
+          "409": {
+            "description": "Idempotency conflict or stale/paused state"
+          },
+          "429": {
+            "description": "Pending input queue is full"
+          }
+        },
+        "security": []
+      }
+    },
+    "/v1/me": {
+      "get": {
+        "summary": "Authenticated actor, role and scope",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Committed result or authorized snapshot"
+          },
+          "400": {
+            "description": "Invalid request/cursor"
+          },
+          "403": {
+            "description": "Missing credential or scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/record"
+          },
+          "409": {
+            "description": "Idempotency conflict or stale/paused state"
+          },
+          "429": {
+            "description": "Pending input queue is full"
+          }
+        }
+      }
+    },
+    "/v1/replicants": {
+      "get": {
+        "summary": "List lives in operator scope",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Committed result or authorized snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Life"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request/cursor"
+          },
+          "403": {
+            "description": "Missing credential or scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/record"
+          },
+          "409": {
+            "description": "Idempotency conflict or stale/paused state"
+          },
+          "429": {
+            "description": "Pending input queue is full"
+          }
+        },
+        "x-roles": [
+          "operator"
+        ]
+      },
+      "post": {
+        "summary": "Create a life; authenticated actor becomes creator",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Committed result or authorized snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Life"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request/cursor"
+          },
+          "403": {
+            "description": "Missing credential or scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/record"
+          },
+          "409": {
+            "description": "Idempotency conflict or stale/paused state"
+          },
+          "429": {
+            "description": "Pending input queue is full"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Create"
+              }
+            }
+          }
+        },
+        "x-roles": [
+          "operator"
+        ]
+      }
+    },
+    "/v1/replicants/{id}": {
+      "get": {
+        "summary": "Read authorized life snapshot",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Committed result or authorized snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Life"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request/cursor"
+          },
+          "403": {
+            "description": "Missing credential or scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/record"
+          },
+          "409": {
+            "description": "Idempotency conflict or stale/paused state"
+          },
+          "429": {
+            "description": "Pending input queue is full"
+          }
+        },
+        "x-roles": [
+          "operator",
+          "observer",
+          "participant"
+        ]
+      },
+      "delete": {
+        "summary": "Tombstone life and revoke access",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Committed result or authorized snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Life"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request/cursor"
+          },
+          "403": {
+            "description": "Missing credential or scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/record"
+          },
+          "409": {
+            "description": "Idempotency conflict or stale/paused state"
+          },
+          "429": {
+            "description": "Pending input queue is full"
+          }
+        },
+        "x-roles": [
+          "operator"
+        ]
+      }
+    },
+    "/v1/replicants/{id}/pause": {
+      "post": {
+        "summary": "Pause life with authoritative epoch fence",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Committed result or authorized snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Life"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request/cursor"
+          },
+          "403": {
+            "description": "Missing credential or scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/record"
+          },
+          "409": {
+            "description": "Idempotency conflict or stale/paused state"
+          },
+          "429": {
+            "description": "Pending input queue is full"
+          }
+        },
+        "x-roles": [
+          "operator"
+        ]
+      }
+    },
+    "/v1/replicants/{id}/resume": {
+      "post": {
+        "summary": "Resume life with authoritative epoch fence",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Committed result or authorized snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Life"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request/cursor"
+          },
+          "403": {
+            "description": "Missing credential or scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/record"
+          },
+          "409": {
+            "description": "Idempotency conflict or stale/paused state"
+          },
+          "429": {
+            "description": "Pending input queue is full"
+          }
+        },
+        "x-roles": [
+          "operator"
+        ]
+      }
+    },
+    "/v1/replicants/{id}/timeline": {
+      "get": {
+        "summary": "Read audience-filtered journal page",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor bound to actor, role, scope and life."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Committed result or authorized snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request/cursor"
+          },
+          "403": {
+            "description": "Missing credential or scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/record"
+          },
+          "409": {
+            "description": "Idempotency conflict or stale/paused state"
+          },
+          "429": {
+            "description": "Pending input queue is full"
+          }
+        },
+        "x-roles": [
+          "operator",
+          "observer",
+          "participant"
+        ]
+      }
+    },
+    "/v1/threads/{id}/messages": {
+      "get": {
+        "summary": "Read audience-filtered journal page",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor bound to actor, role, scope and life."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Committed result or authorized snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request/cursor"
+          },
+          "403": {
+            "description": "Missing credential or scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/record"
+          },
+          "409": {
+            "description": "Idempotency conflict or stale/paused state"
+          },
+          "429": {
+            "description": "Pending input queue is full"
+          }
+        },
+        "x-roles": [
+          "operator",
+          "observer",
+          "participant"
+        ]
+      },
+      "post": {
+        "summary": "Accept creator input; eventual reply is independent",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "Invalid request/cursor"
+          },
+          "403": {
+            "description": "Missing credential or scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/record"
+          },
+          "409": {
+            "description": "Idempotency conflict or stale/paused state"
+          },
+          "429": {
+            "description": "Pending input queue is full"
+          },
+          "202": {
+            "description": "Committed result or authorized snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Message"
+              }
+            }
+          }
+        },
+        "x-roles": [
+          "operator",
+          "participant"
+        ]
+      }
+    },
+    "/v1/events": {
+      "get": {
+        "summary": "Resumable audience-filtered journal SSE",
+        "parameters": [
+          {
+            "name": "life_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "SSE journal events, authenticated opaque IDs; slow readers do not hold transactions.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request/cursor"
+          },
+          "403": {
+            "description": "Missing credential or scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/record"
+          },
+          "409": {
+            "description": "Idempotency conflict or stale/paused state"
+          },
+          "429": {
+            "description": "Pending input queue is full"
+          }
+        },
+        "x-roles": [
+          "operator",
+          "observer",
+          "participant"
+        ]
+      }
+    },
+    "/v1/operator/replicants/{id}/decisions/{decision}/reasoning": {
+      "get": {
+        "summary": "Audited human reasoning read",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "decision",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Committed result or authorized snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reasoning"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request/cursor"
+          },
+          "403": {
+            "description": "Missing credential or scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/record"
+          },
+          "409": {
+            "description": "Idempotency conflict or stale/paused state"
+          },
+          "429": {
+            "description": "Pending input queue is full"
+          }
+        },
+        "x-roles": [
+          "reasoning"
+        ]
+      },
+      "delete": {
+        "summary": "Logical deletion with audit; does not erase backups",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "decision",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Committed result or authorized snapshot"
+          },
+          "400": {
+            "description": "Invalid request/cursor"
+          },
+          "403": {
+            "description": "Missing credential or scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/record"
+          },
+          "409": {
+            "description": "Idempotency conflict or stale/paused state"
+          },
+          "429": {
+            "description": "Pending input queue is full"
+          }
+        },
+        "x-roles": [
+          "reasoning"
+        ]
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "Create": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "seed"
+        ],
+        "properties": {
+          "seed": {
+            "type": "string",
+            "maxLength": 65536
+          },
+          "timezone": {
+            "type": "string",
+            "default": "UTC"
+          }
+        }
+      },
+      "Message": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16384
+          }
+        }
+      },
+      "Life": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "creator_id",
+          "status",
+          "epoch",
+          "sequence",
+          "active_ms"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "creator_id": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "paused",
+              "removed"
+            ]
+          },
+          "epoch": {
+            "type": "integer"
+          },
+          "sequence": {
+            "type": "integer"
+          },
+          "active_ms": {
+            "type": "integer"
+          }
+        }
+      },
+      "Event": {
+        "type": "object",
+        "required": [
+          "id",
+          "life_id",
+          "sequence",
+          "observed_at",
+          "active_ms",
+          "schema_version",
+          "cause",
+          "correlation_id",
+          "audience",
+          "kind",
+          "payload"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "life_id": {
+            "type": "string"
+          },
+          "sequence": {
+            "type": "integer"
+          },
+          "observed_at": {
+            "type": "string"
+          },
+          "active_ms": {
+            "type": "integer"
+          },
+          "schema_version": {
+            "type": "integer"
+          },
+          "cause": {
+            "type": "string"
+          },
+          "correlation_id": {
+            "type": "string"
+          },
+          "audience": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "payload": {
+            "type": "object"
+          }
+        }
+      },
+      "Page": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/Event"
+            }
+          },
+          "next_cursor": {
+            "type": "string"
+          }
+        }
+      },
+      "Receipt": {
+        "type": "object",
+        "properties": {
+          "receipt_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "receipt_id"
+        ]
+      },
+      "Reasoning": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "enum": [
+              "unavailable",
+              "complete",
+              "deleted"
+            ]
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checkpoint_revision": {
+            "type": "string"
+          },
+          "template_version": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

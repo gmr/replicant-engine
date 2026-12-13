@@ -1,0 +1,999 @@
+//! Durable M1 continuity. Life SQLite transactions are the authorization fence.
+use std::{
+    collections::BTreeMap,
+    fs::OpenOptions,
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use aes_gcm::{
+    Aes256Gcm, KeyInit, Nonce,
+    aead::{Aead, Payload},
+};
+use fs2::FileExt;
+use rand::RngCore;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use sqlx::{
+    Row, Sqlite, SqlitePool, Transaction,
+    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
+};
+use tokio::sync::RwLock;
+use uuid::Uuid;
+
+use crate::{
+    clock::Clock,
+    policy::{self, Action, ActionKind, Context, Proposal, Risk},
+    seed::{Creator, Seed},
+};
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("access denied")]
+    Denied,
+    #[error("not found")]
+    NotFound,
+    #[error("invalid request")]
+    Invalid,
+    #[error("idempotency conflict")]
+    Conflict,
+    #[error("life is not running or epoch is stale")]
+    Stale,
+    #[error("queue is full")]
+    Overloaded,
+    #[error("storage operation failed")]
+    Storage(#[from] sqlx::Error),
+    #[error("filesystem operation failed")]
+    Io(#[from] std::io::Error),
+    #[error("invalid stored record")]
+    Json(#[from] serde_json::Error),
+    #[error("private capture unavailable")]
+    Crypto,
+}
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Operator,
+    Participant,
+    Observer,
+    Reasoning,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Principal {
+    pub actor_id: String,
+    pub display_name: String,
+    pub role: Role,
+    pub life_scope: String,
+}
+impl Principal {
+    fn allows(&self, id: &str, roles: &[Role]) -> Result<()> {
+        if roles.contains(&self.role)
+            && (self.life_scope == id || (self.role == Role::Operator && self.life_scope == "*"))
+        {
+            Ok(())
+        } else {
+            Err(Error::Denied)
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Life {
+    pub id: String,
+    pub name: String,
+    pub creator_id: String,
+    pub status: String,
+    pub epoch: i64,
+    pub sequence: i64,
+    pub active_ms: i64,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Event {
+    pub id: String,
+    pub life_id: String,
+    pub sequence: i64,
+    pub observed_at: String,
+    pub active_ms: i64,
+    pub schema_version: i64,
+    pub cause: String,
+    pub correlation_id: String,
+    pub audience: String,
+    pub kind: String,
+    pub payload: Value,
+}
+#[derive(Clone, Debug)]
+pub struct Job {
+    pub life_id: String,
+    pub receipt_id: String,
+    pub epoch: i64,
+    pub creator_id: String,
+}
+
+pub struct WallClock;
+impl Clock for WallClock {
+    fn now(&self) -> Duration {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+    }
+}
+pub struct Store {
+    root: PathBuf,
+    host: SqlitePool,
+    lives: RwLock<BTreeMap<String, SqlitePool>>,
+    key: [u8; 32],
+    clock: Arc<dyn Clock + Send + Sync>,
+    _lock: std::fs::File,
+    claim_cursor: AtomicUsize,
+}
+fn digest(text: &str) -> String {
+    format!("{:x}", Sha256::digest(text.as_bytes()))
+}
+fn random_secret() -> String {
+    let mut bytes = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+fn valid_key(key: &str) -> Result<()> {
+    if key.is_empty() || key.len() > 128 || key.chars().any(char::is_control) {
+        Err(Error::Invalid)
+    } else {
+        Ok(())
+    }
+}
+fn command_id(p: &Principal, key: &str) -> Result<String> {
+    valid_key(key)?;
+    Ok(digest(&format!("{}:{key}", p.actor_id)))
+}
+async fn connect(path: &Path, schema: &str, supported_version: i64) -> Result<SqlitePool> {
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            SqliteConnectOptions::new()
+                .filename(path)
+                .create_if_missing(true)
+                .foreign_keys(true)
+                .journal_mode(SqliteJournalMode::Wal)
+                .synchronous(SqliteSynchronous::Full)
+                .busy_timeout(Duration::from_secs(2)),
+        )
+        .await?;
+    let version: i64 = sqlx::query_scalar("PRAGMA user_version")
+        .fetch_one(&pool)
+        .await?;
+    if version > supported_version {
+        return Err(Error::Invalid);
+    }
+    let mut tx = pool.begin().await?;
+    for statement in schema.split(';').filter(|sql| !sql.trim().is_empty()) {
+        sqlx::query(statement).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    Ok(pool)
+}
+impl Store {
+    pub async fn open(root: &Path) -> Result<Arc<Self>> {
+        Self::with_clock(root, Arc::new(WallClock)).await
+    }
+    pub async fn with_clock(root: &Path, clock: Arc<dyn Clock + Send + Sync>) -> Result<Arc<Self>> {
+        std::fs::create_dir_all(root.join("lives"))?;
+        std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700))?;
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(root.join("daemon.lock"))?;
+        lock.try_lock_exclusive()?;
+        let key_path = root.join("reasoning.key");
+        let key: [u8; 32] = if key_path.exists() {
+            std::fs::read(&key_path)?
+                .try_into()
+                .map_err(|_| Error::Crypto)?
+        } else {
+            // Never replace a missing key when a host store already exists.
+            if root.join("host.sqlite").exists() {
+                return Err(Error::Crypto);
+            }
+            let mut bytes = [0u8; 32];
+            rand::rngs::OsRng.fill_bytes(&mut bytes);
+            use std::io::Write;
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(key_path)?;
+            file.write_all(&bytes)?;
+            file.sync_all()?;
+            bytes
+        };
+        let host = connect(&root.join("host.sqlite"), include_str!("host.sql"), 1).await?;
+        let mut lives = BTreeMap::new();
+        for entry in std::fs::read_dir(root.join("lives"))? {
+            let entry = entry?;
+            let id = entry.file_name().to_string_lossy().into_owned();
+            if Uuid::parse_str(&id).is_err() || !entry.path().join("life.sqlite").is_file() {
+                continue;
+            }
+            let pool = connect(
+                &entry.path().join("life.sqlite"),
+                include_str!("life.sql"),
+                2,
+            )
+            .await?;
+            let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM identity")
+                .fetch_one(&pool)
+                .await?;
+            if exists == 1 {
+                lives.insert(id, pool);
+            }
+        }
+        let store = Arc::new(Self {
+            root: root.into(),
+            host,
+            lives: RwLock::new(lives),
+            key,
+            clock,
+            _lock: lock,
+            claim_cursor: AtomicUsize::new(0),
+        });
+        store.recover().await?;
+        Ok(store)
+    }
+    fn now(&self) -> i64 {
+        self.clock.now().as_millis().min(i64::MAX as u128) as i64
+    }
+    pub fn encode_cursor(&self, p: &Principal, id: &str, sequence: i64) -> Result<String> {
+        let aad = serde_json::to_vec(&("events-v1", &p.actor_id, &p.role, &p.life_scope, id))?;
+        let mut nonce = [0u8; 12];
+        rand::rngs::OsRng.fill_bytes(&mut nonce);
+        let ciphertext = Aes256Gcm::new_from_slice(&self.key)
+            .map_err(|_| Error::Crypto)?
+            .encrypt(
+                Nonce::from_slice(&nonce),
+                Payload {
+                    msg: &sequence.to_be_bytes(),
+                    aad: &aad,
+                },
+            )
+            .map_err(|_| Error::Crypto)?;
+        Ok(nonce
+            .iter()
+            .chain(ciphertext.iter())
+            .map(|b| format!("{b:02x}"))
+            .collect())
+    }
+    pub fn decode_cursor(&self, p: &Principal, id: &str, cursor: Option<&str>) -> Result<i64> {
+        let Some(cursor) = cursor else {
+            return Ok(0);
+        };
+        if cursor.len() != 72 || !cursor.is_ascii() {
+            return Err(Error::Invalid);
+        }
+        let bytes: Vec<u8> = (0..cursor.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&cursor[i..i + 2], 16).map_err(|_| Error::Invalid))
+            .collect::<Result<_>>()?;
+        let aad = serde_json::to_vec(&("events-v1", &p.actor_id, &p.role, &p.life_scope, id))?;
+        let raw = Aes256Gcm::new_from_slice(&self.key)
+            .map_err(|_| Error::Crypto)?
+            .decrypt(
+                Nonce::from_slice(&bytes[..12]),
+                Payload {
+                    msg: &bytes[12..],
+                    aad: &aad,
+                },
+            )
+            .map_err(|_| Error::Invalid)?;
+        let sequence = i64::from_be_bytes(raw.try_into().map_err(|_| Error::Invalid)?);
+        if sequence < 0 {
+            return Err(Error::Invalid);
+        }
+        Ok(sequence)
+    }
+    pub async fn close(&self) {
+        for pool in self.lives.read().await.values() {
+            pool.close().await;
+        }
+        self.host.close().await;
+    }
+    pub async fn issue_credential(&self, p: &Principal) -> Result<String> {
+        if p.actor_id.is_empty()
+            || p.display_name.is_empty()
+            || (p.life_scope == "*" && p.role != Role::Operator)
+            || (p.life_scope != "*" && Uuid::parse_str(&p.life_scope).is_err())
+        {
+            return Err(Error::Invalid);
+        }
+        let token = random_secret();
+        sqlx::query("INSERT INTO credentials VALUES (?, ?, ?, ?, ?)")
+            .bind(digest(&token))
+            .bind(&p.actor_id)
+            .bind(&p.display_name)
+            .bind(serde_json::to_string(&p.role)?)
+            .bind(&p.life_scope)
+            .execute(&self.host)
+            .await?;
+        Ok(token)
+    }
+    pub async fn authenticate(&self, token: &str) -> Result<Principal> {
+        if token.len() != 64 {
+            return Err(Error::Denied);
+        }
+        let r = sqlx::query("SELECT * FROM credentials WHERE token_hash = ?")
+            .bind(digest(token))
+            .fetch_optional(&self.host)
+            .await?
+            .ok_or(Error::Denied)?;
+        Ok(Principal {
+            actor_id: r.get("actor_id"),
+            display_name: r.get("display_name"),
+            role: serde_json::from_str(r.get("role"))?,
+            life_scope: r.get("life_scope"),
+        })
+    }
+    async fn pool(&self, id: &str) -> Result<SqlitePool> {
+        self.lives
+            .read()
+            .await
+            .get(id)
+            .cloned()
+            .ok_or(Error::NotFound)
+    }
+    async fn snapshot(pool: &SqlitePool) -> Result<Life> {
+        let mut tx = pool.begin().await?;
+        let life = state(&mut tx).await?;
+        tx.commit().await?;
+        Ok(life)
+    }
+    pub async fn get(&self, p: &Principal, id: &str) -> Result<Life> {
+        p.allows(id, &[Role::Operator, Role::Observer, Role::Participant])?;
+        let life = Self::snapshot(&self.pool(id).await?).await?;
+        if life.status == "removed" {
+            return Err(Error::NotFound);
+        }
+        if p.role == Role::Participant && p.actor_id != life.creator_id {
+            return Err(Error::Denied);
+        }
+        Ok(life)
+    }
+    pub async fn list(&self, p: &Principal) -> Result<Vec<Life>> {
+        if p.role != Role::Operator {
+            return Err(Error::Denied);
+        }
+        let pools = self.lives.read().await.clone();
+        let mut result = vec![];
+        for (id, pool) in pools {
+            if p.life_scope == "*" || p.life_scope == id {
+                let life = Self::snapshot(&pool).await?;
+                if life.status != "removed" {
+                    result.push(life);
+                }
+            }
+        }
+        Ok(result)
+    }
+    pub async fn create(
+        &self,
+        p: &Principal,
+        key: &str,
+        source: &str,
+        timezone: &str,
+    ) -> Result<Life> {
+        if p.role != Role::Operator || p.life_scope != "*" || source.len() > 65536 {
+            return Err(Error::Denied);
+        }
+        let cid = command_id(p, key)?;
+        let seed = Seed::parse(source, timezone).map_err(|_| Error::Invalid)?;
+        let hash = digest(&serde_json::to_string(&(source, timezone))?);
+        let bytes: [u8; 16] = Sha256::digest(format!("create:{cid}").as_bytes())[..16]
+            .try_into()
+            .expect("digest length");
+        let id = Uuid::from_bytes(bytes).to_string();
+        let mut pools = self.lives.write().await;
+        if let Some(pool) = pools.get(&id) {
+            let prior: String = sqlx::query_scalar("SELECT creation_digest FROM identity")
+                .fetch_one(pool)
+                .await?;
+            if prior != hash {
+                return Err(Error::Conflict);
+            }
+            return Self::snapshot(pool).await;
+        }
+        let dir = self.root.join("lives").join(&id);
+        std::fs::create_dir_all(&dir)?;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+        let pool = connect(&dir.join("life.sqlite"), include_str!("life.sql"), 2).await?;
+        let creator = Creator {
+            id: p.actor_id.clone(),
+            display_name: p.display_name.clone(),
+        };
+        let identity = seed
+            .visible_identity(&creator)
+            .map_err(|_| Error::Invalid)?;
+        let expanded = json!({"personality": seed.personality(), "drives": seed.drives(), "mood": seed.mood(), "memory": seed.memory(), "sleep": seed.sleep()});
+        let mut tx = pool.begin().await?;
+        sqlx::query("INSERT INTO identity VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+            .bind(&id)
+            .bind(identity.name)
+            .bind(&p.actor_id)
+            .bind(&p.display_name)
+            .bind(source)
+            .bind(seed.digest())
+            .bind(expanded.to_string())
+            .bind(serde_json::to_string(&identity)?)
+            .bind(hash)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("INSERT INTO lifecycle (life_id, lifecycle_status, epoch, last_tick_ms) VALUES (?, 'running', 0, ?)").bind(&id).bind(self.now()).execute(&mut *tx).await?;
+        event(&mut tx, "created", "observer", &cid, json!({"creator_id": p.actor_id, "policy_id": policy::policy_id(), "creator_trusted": true})).await?;
+        let life = state(&mut tx).await?;
+        tx.commit().await?;
+        pools.insert(id, pool);
+        drop(pools);
+        self.project(&life).await?;
+        Ok(life)
+    }
+    async fn project(&self, life: &Life) -> Result<()> {
+        sqlx::query("INSERT INTO life_projection VALUES (?, ?, ?) ON CONFLICT(life_id) DO UPDATE SET lifecycle_status = excluded.lifecycle_status, epoch = excluded.epoch WHERE excluded.epoch >= life_projection.epoch")
+            .bind(&life.id).bind(&life.status).bind(life.epoch).execute(&self.host).await?;
+        Ok(())
+    }
+    async fn recover(&self) -> Result<()> {
+        // Host data never authorizes recovery. Replace all projection rows.
+        sqlx::query("DELETE FROM life_projection")
+            .execute(&self.host)
+            .await?;
+        for pool in self.lives.read().await.values() {
+            let mut tx = pool.begin().await?;
+            tick(&mut tx, self.now()).await?;
+            sqlx::query(
+                "UPDATE lifecycle SET epoch = epoch + 1 WHERE lifecycle_status != 'removed'",
+            )
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query("UPDATE inbox SET job_status = 'pending', claim_epoch = NULL WHERE job_status = 'processing'").execute(&mut *tx).await?;
+            event(&mut tx, "recovered", "observer", "restart", json!({})).await?;
+            let life = state(&mut tx).await?;
+            tx.commit().await?;
+            self.project(&life).await?;
+        }
+        Ok(())
+    }
+    pub async fn transition(
+        &self,
+        p: &Principal,
+        id: &str,
+        key: &str,
+        target: &str,
+    ) -> Result<Life> {
+        p.allows(id, &[Role::Operator])?;
+        if !["paused", "running", "removed"].contains(&target) {
+            return Err(Error::Invalid);
+        }
+        let cid = command_id(p, key)?;
+        let hash = digest(&format!("transition:{target}"));
+        let pool = self.pool(id).await?;
+        let mut tx = pool.begin().await?;
+        if let Some(value) = replay(&mut tx, &cid, &hash).await? {
+            return Ok(serde_json::from_value(value)?);
+        }
+        let old = state(&mut tx).await?;
+        if old.status == "removed" {
+            return Err(Error::NotFound);
+        }
+        tick(&mut tx, self.now()).await?;
+        sqlx::query("UPDATE lifecycle SET lifecycle_status = ?, epoch = epoch + 1")
+            .bind(target)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE inbox SET job_status = ?, claim_epoch = NULL WHERE job_status IN ('pending', 'processing')").bind(if target == "removed" {"cancelled"} else {"pending"}).execute(&mut *tx).await?;
+        event(
+            &mut tx,
+            "lifecycle",
+            "observer",
+            &cid,
+            json!({"status": target, "actor_id": p.actor_id}),
+        )
+        .await?;
+        let life = state(&mut tx).await?;
+        save_command(&mut tx, &cid, &hash, &serde_json::to_value(&life)?).await?;
+        tx.commit().await?;
+        self.project(&life).await?;
+        Ok(life)
+    }
+    pub async fn deliver(&self, p: &Principal, id: &str, key: &str, body: &str) -> Result<Value> {
+        p.allows(id, &[Role::Operator, Role::Participant])?;
+        if body.trim().is_empty() || body.len() > 16384 {
+            return Err(Error::Invalid);
+        }
+        let cid = command_id(p, key)?;
+        let hash = digest(&format!("message:{body}"));
+        let pool = self.pool(id).await?;
+        let mut tx = pool.begin().await?;
+        let life = state(&mut tx).await?;
+        if life.status == "removed" {
+            return Err(Error::NotFound);
+        }
+        if p.actor_id != life.creator_id {
+            return Err(Error::Denied);
+        }
+        if let Some(value) = replay(&mut tx, &cid, &hash).await? {
+            return Ok(value);
+        }
+        if life.status != "running" {
+            return Err(Error::Stale);
+        }
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM inbox WHERE job_status IN ('pending', 'processing')",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        if count >= 64 {
+            return Err(Error::Overloaded);
+        }
+        tick(&mut tx, self.now()).await?;
+        let receipt = Uuid::new_v4().to_string();
+        sqlx::query("INSERT INTO inbox (receipt_id, sender_id, body, job_status) VALUES (?, ?, ?, 'pending')").bind(&receipt).bind(&p.actor_id).bind(body).execute(&mut *tx).await?;
+        event(
+            &mut tx,
+            "message",
+            "participant",
+            &receipt,
+            json!({"sender_id": p.actor_id, "body": body, "receipt_id": receipt}),
+        )
+        .await?;
+        let value = json!({"receipt_id": receipt});
+        save_command(&mut tx, &cid, &hash, &value).await?;
+        tx.commit().await?;
+        Ok(value)
+    }
+    pub async fn claim(&self) -> Result<Option<Job>> {
+        let pools = self.lives.read().await.clone();
+        let entries: Vec<_> = pools.iter().collect();
+        let count = entries.len();
+        if count == 0 {
+            return Ok(None);
+        }
+        let start = self.claim_cursor.fetch_add(1, Ordering::Relaxed) % count;
+        for (id, pool) in entries.iter().cycle().skip(start).take(count) {
+            let mut tx = pool.begin().await?;
+            let life = state(&mut tx).await?;
+            if life.status != "running" {
+                continue;
+            }
+            tick(&mut tx, self.now()).await?;
+            let life = state(&mut tx).await?;
+            // Charge the full context reservation before any inference. No refunds:
+            // a crash cannot prove how much work the provider performed.
+            let reserved: i64 = sqlx::query_scalar(
+                "SELECT COALESCE(SUM(reserved_tokens), 0) FROM work_reservations WHERE active_hour = ?",
+            ).bind(life.active_ms / 3_600_000).fetch_one(&mut *tx).await?;
+            if reserved + 32768 > 262144 {
+                continue;
+            }
+            let active: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM inbox WHERE job_status = 'processing'")
+                    .fetch_one(&mut *tx)
+                    .await?;
+            if active != 0 {
+                continue;
+            }
+            let receipt: Option<String> = sqlx::query_scalar("SELECT receipt_id FROM inbox WHERE job_status = 'pending' ORDER BY created_at, receipt_id LIMIT 1").fetch_optional(&mut *tx).await?;
+            if let Some(receipt) = receipt {
+                sqlx::query("UPDATE inbox SET job_status = 'processing', claim_epoch = ? WHERE receipt_id = ?").bind(life.epoch).bind(&receipt).execute(&mut *tx).await?;
+                sqlx::query("INSERT INTO work_reservations (reservation_id, receipt_id, epoch, active_hour, reserved_tokens) VALUES (?, ?, ?, ?, 32768)")
+                    .bind(Uuid::new_v4().to_string()).bind(&receipt).bind(life.epoch)
+                    .bind(life.active_ms / 3_600_000).execute(&mut *tx).await?;
+                event(
+                    &mut tx,
+                    "work_reserved",
+                    "observer",
+                    &receipt,
+                    json!({"reserved_tokens": 32768, "remaining_tokens": 262144 - reserved - 32768,
+                        "next_window_active_ms": (life.active_ms / 3_600_000 + 1) * 3_600_000}),
+                )
+                .await?;
+                tx.commit().await?;
+                return Ok(Some(Job {
+                    life_id: id.to_string(),
+                    receipt_id: receipt,
+                    epoch: life.epoch,
+                    creator_id: life.creator_id,
+                }));
+            }
+        }
+        Ok(None)
+    }
+    pub async fn release(&self, job: &Job) -> Result<()> {
+        sqlx::query("UPDATE inbox SET job_status = 'pending', claim_epoch = NULL WHERE receipt_id = ? AND claim_epoch = ? AND job_status = 'processing'").bind(&job.receipt_id).bind(job.epoch).execute(&self.pool(&job.life_id).await?).await?;
+        Ok(())
+    }
+    /// Builds context only from the claimed life and its visible identity.
+    pub async fn inference_request(&self, job: &Job) -> Result<crate::inference::Request> {
+        let pool = self.pool(&job.life_id).await?;
+        let mut tx = pool.begin().await?;
+        let life = state(&mut tx).await?;
+        if life.status != "running" || life.epoch != job.epoch {
+            return Err(Error::Stale);
+        }
+        let body: String = sqlx::query_scalar("SELECT body FROM inbox WHERE receipt_id = ? AND claim_epoch = ? AND job_status = 'processing'")
+            .bind(&job.receipt_id).bind(job.epoch).fetch_optional(&mut *tx).await?.ok_or(Error::Stale)?;
+        let visible: String = sqlx::query_scalar("SELECT visible_identity FROM identity")
+            .fetch_one(&mut *tx)
+            .await?;
+        let prompt = json!({"laws": policy::LAWS, "identity": serde_json::from_str::<Value>(&visible)?, "creator_id": life.creator_id, "message": body}).to_string();
+        tx.commit().await?;
+        Ok(crate::inference::Request {
+            life_id: job.life_id.clone(),
+            epoch: job.epoch as u64,
+            prompt,
+            profile: crate::inference::Profile {
+                model: "scripted-fixture".into(),
+                revision: "scripted-v1".into(),
+                template_version: "visible-message-v1".into(),
+                temperature: 0.0,
+                seed: 0,
+                context_tokens: 32768,
+                max_output_tokens: 1024,
+                timeout_ms: 61000,
+            },
+        })
+    }
+    /// Terminal provider failures are recorded without storing raw output.
+    pub async fn fail_inference(
+        &self,
+        job: &Job,
+        error: &crate::inference::InferenceError,
+    ) -> Result<()> {
+        let pool = self.pool(&job.life_id).await?;
+        let mut tx = pool.begin().await?;
+        let life = state(&mut tx).await?;
+        if life.status != "running" || life.epoch != job.epoch {
+            return Err(Error::Stale);
+        }
+        let changed = sqlx::query("UPDATE inbox SET job_status = 'done' WHERE receipt_id = ? AND claim_epoch = ? AND job_status = 'processing'")
+            .bind(&job.receipt_id).bind(job.epoch).execute(&mut *tx).await?.rows_affected();
+        if changed == 1 {
+            event(
+                &mut tx,
+                "inference_failed",
+                "observer",
+                &job.receipt_id,
+                json!({"error": error.to_string()}),
+            )
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+    /// Compatibility helper for deterministic continuity tests.
+    pub async fn finish_scripted(&self, job: &Job) -> Result<()> {
+        self.finish_response(
+            job,
+            crate::inference::Response {
+                life_id: job.life_id.clone(),
+                epoch: job.epoch as u64,
+                decision: crate::inference::fixture_decision(&job.creator_id),
+                usage: crate::inference::Usage {
+                    input_tokens: 0,
+                    output_tokens: 0,
+                },
+            },
+        )
+        .await
+    }
+    pub async fn finish_response(
+        &self,
+        job: &Job,
+        response: crate::inference::Response,
+    ) -> Result<()> {
+        if response.life_id != job.life_id || response.epoch != job.epoch as u64 {
+            return Err(Error::Stale);
+        }
+        if response.usage.input_tokens > 31744 || response.usage.output_tokens > 1024 {
+            return Err(Error::Invalid);
+        }
+        let pool = self.pool(&job.life_id).await?;
+        let mut tx = pool.begin().await?;
+        let life = state(&mut tx).await?;
+        if life.status != "running" || life.epoch != job.epoch {
+            return Err(Error::Stale);
+        }
+        let status: Option<(String, Option<i64>)> =
+            sqlx::query_as("SELECT job_status, claim_epoch FROM inbox WHERE receipt_id = ?")
+                .bind(&job.receipt_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if status.as_ref().is_some_and(|s| s.0 == "done") {
+            return Ok(());
+        }
+        if status != Some(("processing".into(), Some(job.epoch))) {
+            return Err(Error::Stale);
+        }
+        let proposal = Proposal {
+            action_id: job.receipt_id.clone(),
+            life_id: life.id.clone(),
+            actor_id: life.id.clone(),
+            epoch: life.epoch as u64,
+            action: response.decision.action.clone(),
+        };
+        // Only the exact host-authored fixture has assessed risk evidence.
+        let risk = if proposal.action == crate::inference::fixture_decision(&life.creator_id).action
+        {
+            Risk::Clear
+        } else {
+            Risk::Uncertain
+        };
+        let context = Context {
+            life_id: life.id.clone(),
+            actor_id: life.id.clone(),
+            epoch: life.epoch as u64,
+            running: true,
+            evaluator_available: true,
+            allowed_actions: [ActionKind::Send].into(),
+            allowed_recipients: [life.creator_id.clone()].into(),
+            blocked_recipients: Default::default(),
+            evidence_ids: Default::default(),
+            disclosure_allowed: true,
+            humanity_risk: risk,
+            person_risk: risk,
+            imminent_danger: false,
+            permitted_protection_available: false,
+            required_action: None,
+        };
+        let evaluation = policy::evaluate(&proposal, &context);
+        // Revalidation and internal delivery share this transaction with lifecycle.
+        let allowed = evaluation
+            .approval
+            .as_ref()
+            .is_some_and(|a| policy::revalidate(a, &proposal, &context));
+        tick(&mut tx, self.now()).await?;
+        event(
+            &mut tx,
+            "policy_audit",
+            "observer",
+            &job.receipt_id,
+            serde_json::to_value(&evaluation.audit)?,
+        )
+        .await?;
+        if allowed && let Action::Send { body, .. } = proposal.action {
+            event(&mut tx, "message", "participant", &job.receipt_id, json!({"sender_id": life.id, "body": body, "receipt_id": job.receipt_id, "scripted": true})).await?;
+        }
+        sqlx::query(
+            "INSERT INTO decisions (decision_id, epoch, decision, usage) VALUES (?, ?, ?, ?)",
+        )
+        .bind(&job.receipt_id)
+        .bind(job.epoch)
+        .bind(serde_json::to_string(&response.decision)?)
+        .bind(serde_json::to_string(&response.usage)?)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status) VALUES (?, 'scripted-v1', 'visible-message-v1', 'unavailable') ON CONFLICT(decision_id) DO NOTHING").bind(&job.receipt_id).execute(&mut *tx).await?;
+        sqlx::query("UPDATE inbox SET job_status = 'done' WHERE receipt_id = ?")
+            .bind(&job.receipt_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    pub async fn events(&self, p: &Principal, id: &str, after: i64) -> Result<Vec<Event>> {
+        p.allows(id, &[Role::Operator, Role::Observer, Role::Participant])?;
+        let pool = self.pool(id).await?;
+        let mut tx = pool.begin().await?;
+        let life = state(&mut tx).await?;
+        if life.status == "removed" {
+            return Err(Error::NotFound);
+        }
+        if p.role == Role::Participant && p.actor_id != life.creator_id {
+            return Err(Error::Denied);
+        }
+        let rows = sqlx::query("SELECT * FROM events WHERE event_seq > ? AND (? OR audience = 'participant') ORDER BY event_seq LIMIT 100")
+            .bind(after).bind(p.role != Role::Participant).fetch_all(&mut *tx).await?;
+        tx.commit().await?;
+        rows.into_iter()
+            .map(|r| {
+                Ok(Event {
+                    id: r.get("event_id"),
+                    life_id: life.id.clone(),
+                    sequence: r.get("event_seq"),
+                    observed_at: r.get("observed_at"),
+                    active_ms: r.get("active_ms"),
+                    schema_version: r.get("schema_version"),
+                    cause: r.get("cause_id"),
+                    correlation_id: r.get("correlation_id"),
+                    audience: r.get("audience"),
+                    kind: r.get("event_kind"),
+                    payload: serde_json::from_str(r.get("payload"))?,
+                })
+            })
+            .collect()
+    }
+    /// A separate grant is required even for the owner/operator. Reads are audited.
+    pub async fn read_reasoning(&self, p: &Principal, id: &str, decision: &str) -> Result<Value> {
+        p.allows(id, &[Role::Reasoning])?;
+        let pool = self.pool(id).await?;
+        let mut tx = pool.begin().await?;
+        let life = state(&mut tx).await?;
+        if life.status == "removed" {
+            return Err(Error::NotFound);
+        }
+        let row = sqlx::query("SELECT * FROM reasoning WHERE decision_id = ?")
+            .bind(decision)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(Error::NotFound)?;
+        let revision: String = row.get("checkpoint_revision");
+        let template: String = row.get("template_version");
+        let status: String = row.get("segment_status");
+        let nonce: Option<Vec<u8>> = row.get("nonce");
+        let ciphertext: Option<Vec<u8>> = row.get("ciphertext");
+        let text = match (nonce, ciphertext) {
+            (Some(nonce), Some(ciphertext)) if nonce.len() == 12 => {
+                let cipher = Aes256Gcm::new_from_slice(&self.key).map_err(|_| Error::Crypto)?;
+                let aad = format!("{id}:{decision}:{revision}:{template}:{status}");
+                let bytes = cipher
+                    .decrypt(
+                        Nonce::from_slice(&nonce),
+                        Payload {
+                            msg: &ciphertext,
+                            aad: aad.as_bytes(),
+                        },
+                    )
+                    .map_err(|_| Error::Crypto)?;
+                Some(String::from_utf8(bytes).map_err(|_| Error::Crypto)?)
+            }
+            (None, None) if status == "unavailable" || status == "deleted" => None,
+            _ => return Err(Error::Crypto),
+        };
+        event(
+            &mut tx,
+            "reasoning_access",
+            "observer",
+            decision,
+            json!({"actor_id": p.actor_id}),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(
+            json!({"status": status, "text": text, "checkpoint_revision": revision, "template_version": template}),
+        )
+    }
+    pub async fn delete_reasoning(
+        &self,
+        p: &Principal,
+        id: &str,
+        decision: &str,
+        key: &str,
+    ) -> Result<Value> {
+        p.allows(id, &[Role::Reasoning])?;
+        let pool = self.pool(id).await?;
+        let mut tx = pool.begin().await?;
+        if state(&mut tx).await?.status == "removed" {
+            return Err(Error::NotFound);
+        }
+        let cid = command_id(p, key)?;
+        let hash = digest(&format!("delete-reasoning:{decision}"));
+        if let Some(value) = replay(&mut tx, &cid, &hash).await? {
+            return Ok(value);
+        }
+        let rows = sqlx::query("UPDATE reasoning SET ciphertext = NULL, nonce = NULL, segment_status = 'deleted' WHERE decision_id = ?").bind(decision).execute(&mut *tx).await?.rows_affected();
+        if rows == 0 {
+            return Err(Error::NotFound);
+        }
+        event(
+            &mut tx,
+            "reasoning_deleted",
+            "observer",
+            decision,
+            json!({"actor_id": p.actor_id}),
+        )
+        .await?;
+        let value = json!({"status":"deleted"});
+        save_command(&mut tx, &cid, &hash, &value).await?;
+        tx.commit().await?;
+        Ok(value)
+    }
+    /// Trusted adapter-only capture; never an HTTP mutation or model tool.
+    pub async fn capture_reasoning(
+        &self,
+        job: &Job,
+        revision: &str,
+        template: &str,
+        text: &str,
+    ) -> Result<()> {
+        if text.len() > 65536 {
+            return Err(Error::Invalid);
+        }
+        let pool = self.pool(&job.life_id).await?;
+        let mut tx = pool.begin().await?;
+        let life = state(&mut tx).await?;
+        if life.status != "running" || life.epoch != job.epoch {
+            return Err(Error::Stale);
+        }
+        let mut nonce = [0u8; 12];
+        rand::rngs::OsRng.fill_bytes(&mut nonce);
+        let aad = format!(
+            "{}:{}:{revision}:{template}:complete",
+            job.life_id, job.receipt_id
+        );
+        let ciphertext = Aes256Gcm::new_from_slice(&self.key)
+            .map_err(|_| Error::Crypto)?
+            .encrypt(
+                Nonce::from_slice(&nonce),
+                Payload {
+                    msg: text.as_bytes(),
+                    aad: aad.as_bytes(),
+                },
+            )
+            .map_err(|_| Error::Crypto)?;
+        sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status, nonce, ciphertext) VALUES (?, ?, ?, 'complete', ?, ?)").bind(&job.receipt_id).bind(revision).bind(template).bind(nonce.as_slice()).bind(ciphertext).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+}
+async fn state(tx: &mut Transaction<'_, Sqlite>) -> Result<Life> {
+    let r = sqlx::query("SELECT identity.life_id, name, creator_id, lifecycle_status, epoch, event_seq, active_ms FROM identity JOIN lifecycle USING (life_id)").fetch_one(&mut **tx).await?;
+    Ok(Life {
+        id: r.get("life_id"),
+        name: r.get("name"),
+        creator_id: r.get("creator_id"),
+        status: r.get("lifecycle_status"),
+        epoch: r.get("epoch"),
+        sequence: r.get("event_seq"),
+        active_ms: r.get("active_ms"),
+    })
+}
+async fn tick(tx: &mut Transaction<'_, Sqlite>, now: i64) -> Result<()> {
+    sqlx::query("UPDATE lifecycle SET active_ms = active_ms + CASE WHEN lifecycle_status = 'running' THEN MAX(0, ? - last_tick_ms) ELSE 0 END, last_tick_ms = MAX(last_tick_ms, ?)").bind(now).bind(now).execute(&mut **tx).await?;
+    Ok(())
+}
+async fn event(
+    tx: &mut Transaction<'_, Sqlite>,
+    kind: &str,
+    audience: &str,
+    cause: &str,
+    payload: Value,
+) -> Result<()> {
+    sqlx::query("UPDATE lifecycle SET event_seq = event_seq + 1")
+        .execute(&mut **tx)
+        .await?;
+    sqlx::query("INSERT INTO events (event_id, event_seq, active_ms, cause_id, correlation_id, audience, event_kind, payload) SELECT ?, event_seq, active_ms, ?, ?, ?, ?, ? FROM lifecycle")
+        .bind(Uuid::new_v4().to_string()).bind(cause).bind(cause).bind(audience).bind(kind).bind(payload.to_string()).execute(&mut **tx).await?;
+    Ok(())
+}
+async fn replay(tx: &mut Transaction<'_, Sqlite>, cid: &str, hash: &str) -> Result<Option<Value>> {
+    let row: Option<(String, String)> =
+        sqlx::query_as("SELECT request_digest, response FROM commands WHERE command_id = ?")
+            .bind(cid)
+            .fetch_optional(&mut **tx)
+            .await?;
+    match row {
+        Some((prior, response)) if prior == hash => Ok(Some(serde_json::from_str(&response)?)),
+        Some(_) => Err(Error::Conflict),
+        None => Ok(None),
+    }
+}
+async fn save_command(
+    tx: &mut Transaction<'_, Sqlite>,
+    cid: &str,
+    hash: &str,
+    response: &Value,
+) -> Result<()> {
+    sqlx::query("INSERT INTO commands VALUES (?, ?, ?)")
+        .bind(cid)
+        .bind(hash)
+        .bind(response.to_string())
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}

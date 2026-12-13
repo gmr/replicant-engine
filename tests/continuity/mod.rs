@@ -1,0 +1,572 @@
+use replicant_engine::{
+    clock::TestClock,
+    continuity::{Error, Principal, Role, Store},
+};
+use serde_json::json;
+use sqlx::Row;
+use std::{sync::Arc, time::Duration};
+const SEED: &str = include_str!("../../examples/mara.toml");
+fn owner() -> Principal {
+    Principal {
+        actor_id: "human-creator".into(),
+        display_name: "Creator".into(),
+        role: Role::Operator,
+        life_scope: "*".into(),
+    }
+}
+fn scoped(id: &str, role: Role) -> Principal {
+    Principal {
+        life_scope: id.into(),
+        role,
+        ..owner()
+    }
+}
+
+#[tokio::test]
+async fn pause_fences_claims_and_restart_resumes_once_from_authoritative_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = TestClock::default();
+    let store = Store::with_clock(dir.path(), Arc::new(clock.clone()))
+        .await
+        .unwrap();
+    let token = store.issue_credential(&owner()).await.unwrap();
+    let life = store.create(&owner(), "create", SEED, "UTC").await.unwrap();
+    let receipt = store
+        .deliver(&owner(), &life.id, "message", "hello")
+        .await
+        .unwrap();
+    let old = store.claim().await.unwrap().unwrap();
+    clock.advance(Duration::from_secs(5));
+    let paused = store
+        .transition(&owner(), &life.id, "pause", "paused")
+        .await
+        .unwrap();
+    assert_eq!(paused.active_ms, 5000);
+    assert!(paused.epoch > old.epoch);
+    assert!(matches!(
+        store.finish_scripted(&old).await,
+        Err(Error::Stale)
+    ));
+    assert!(matches!(
+        store.deliver(&owner(), &life.id, "new", "no").await,
+        Err(Error::Stale)
+    ));
+    assert!(store.claim().await.unwrap().is_none());
+    // The accepted receipt remains stable even while paused.
+    assert_eq!(
+        receipt,
+        store
+            .deliver(&owner(), &life.id, "message", "hello")
+            .await
+            .unwrap()
+    );
+    clock.advance(Duration::from_secs(86400));
+    store.close().await;
+    drop(store);
+    let store = Store::with_clock(dir.path(), Arc::new(clock.clone()))
+        .await
+        .unwrap();
+    assert_eq!(
+        store.authenticate(&token).await.unwrap().actor_id,
+        owner().actor_id
+    );
+    let recovered = store.get(&owner(), &life.id).await.unwrap();
+    assert_eq!(recovered.status, "paused");
+    assert_eq!(recovered.active_ms, 5000);
+    assert_eq!(recovered.creator_id, owner().actor_id);
+    store
+        .transition(&owner(), &life.id, "resume", "running")
+        .await
+        .unwrap();
+    let job = store.claim().await.unwrap().unwrap();
+    assert_eq!(job.receipt_id, receipt["receipt_id"].as_str().unwrap());
+    store.finish_scripted(&job).await.unwrap();
+    store.finish_scripted(&job).await.unwrap();
+    let events = store.events(&owner(), &life.id, 0).await.unwrap();
+    assert_eq!(events.iter().filter(|e| e.kind == "message").count(), 2);
+    assert_eq!(
+        events.iter().filter(|e| e.kind == "policy_audit").count(),
+        1
+    );
+    assert!(store.claim().await.unwrap().is_none());
+    // Crash/restart after commit cannot replay the reply.
+    store.close().await;
+    drop(store);
+    let store = Store::with_clock(dir.path(), Arc::new(clock))
+        .await
+        .unwrap();
+    assert!(store.claim().await.unwrap().is_none());
+    assert_eq!(
+        store
+            .events(&owner(), &life.id, 0)
+            .await
+            .unwrap()
+            .iter()
+            .filter(|e| e.kind == "message")
+            .count(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn idempotency_scope_tombstone_and_private_payload_isolation() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).await.unwrap();
+    let a = store.create(&owner(), "a", SEED, "UTC").await.unwrap();
+    assert_eq!(
+        a.id,
+        store.create(&owner(), "a", SEED, "UTC").await.unwrap().id
+    );
+    assert!(matches!(
+        store
+            .create(&owner(), "a", &SEED.replace("Mara", "Other"), "UTC")
+            .await,
+        Err(Error::Conflict)
+    ));
+    let b = store.create(&owner(), "b", SEED, "UTC").await.unwrap();
+    store
+        .deliver(&owner(), &a.id, "m", "PRIVATE_A_CANARY")
+        .await
+        .unwrap();
+    store
+        .deliver(&owner(), &b.id, "m", "PRIVATE_B_CANARY")
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.deliver(&owner(), &a.id, "m", "different").await,
+        Err(Error::Conflict)
+    ));
+    let participant = scoped(&a.id, Role::Participant);
+    assert!(matches!(
+        store.events(&participant, &b.id, 0).await,
+        Err(Error::Denied)
+    ));
+    assert!(matches!(
+        store.transition(&participant, &a.id, "p", "paused").await,
+        Err(Error::Denied)
+    ));
+    let mut impostor = participant.clone();
+    impostor.actor_id = "unintroduced".into();
+    assert!(matches!(
+        store.deliver(&impostor, &a.id, "x", "hey").await,
+        Err(Error::Denied)
+    ));
+    let events = store.events(&participant, &a.id, 0).await.unwrap();
+    assert!(events.iter().all(|e| e.audience == "participant"));
+    assert!(
+        !serde_json::to_string(&events)
+            .unwrap()
+            .contains("PRIVATE_B")
+    );
+    let cursor = store
+        .encode_cursor(&participant, &a.id, events.last().unwrap().sequence)
+        .unwrap();
+    assert!(
+        store
+            .decode_cursor(&participant, &b.id, Some(&cursor))
+            .is_err()
+    );
+    assert!(
+        store
+            .decode_cursor(&scoped(&a.id, Role::Observer), &a.id, Some(&cursor))
+            .is_err()
+    );
+    assert!(
+        store
+            .events(
+                &participant,
+                &a.id,
+                store
+                    .decode_cursor(&participant, &a.id, Some(&cursor))
+                    .unwrap()
+            )
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    store
+        .transition(&owner(), &a.id, "remove", "removed")
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.get(&participant, &a.id).await,
+        Err(Error::NotFound)
+    ));
+    assert!(matches!(
+        store
+            .transition(&owner(), &a.id, "resurrect", "running")
+            .await,
+        Err(Error::NotFound)
+    ));
+    assert_eq!(store.list(&owner()).await.unwrap().len(), 1);
+    // Host routing/credential DB never contains either message payload.
+    let host = sqlx::SqlitePool::connect(&format!(
+        "sqlite:{}",
+        dir.path().join("host.sqlite").display()
+    ))
+    .await
+    .unwrap();
+    let names: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type = 'table'")
+            .fetch_all(&host)
+            .await
+            .unwrap();
+    assert_eq!(names.len(), 2);
+}
+
+#[tokio::test]
+async fn host_projection_cannot_authorize_work_and_is_rebuilt() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).await.unwrap();
+    let life = store.create(&owner(), "life", SEED, "UTC").await.unwrap();
+    store
+        .deliver(&owner(), &life.id, "m", "hello")
+        .await
+        .unwrap();
+    let job = store.claim().await.unwrap().unwrap();
+    store
+        .transition(&owner(), &life.id, "p", "paused")
+        .await
+        .unwrap();
+    let host = sqlx::SqlitePool::connect(&format!(
+        "sqlite:{}",
+        dir.path().join("host.sqlite").display()
+    ))
+    .await
+    .unwrap();
+    sqlx::query("UPDATE life_projection SET lifecycle_status = 'running', epoch = 999999")
+        .execute(&host)
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.finish_scripted(&job).await,
+        Err(Error::Stale)
+    ));
+    store.close().await;
+    drop(store);
+    let store = Store::open(dir.path()).await.unwrap();
+    let actual = store.get(&owner(), &life.id).await.unwrap();
+    let projected = sqlx::query("SELECT * FROM life_projection")
+        .fetch_one(&host)
+        .await
+        .unwrap();
+    assert_eq!(projected.get::<String, _>("lifecycle_status"), "paused");
+    assert_eq!(projected.get::<i64, _>("epoch"), actual.epoch);
+}
+
+#[tokio::test]
+async fn encrypted_reasoning_requires_dedicated_grant_and_audits_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).await.unwrap();
+    let life = store.create(&owner(), "life", SEED, "UTC").await.unwrap();
+    store
+        .deliver(&owner(), &life.id, "m", "hello")
+        .await
+        .unwrap();
+    let job = store.claim().await.unwrap().unwrap();
+    store
+        .capture_reasoning(
+            &job,
+            "test-revision",
+            "test-template",
+            "PRIVATE_REASONING_CANARY",
+        )
+        .await
+        .unwrap();
+    store.finish_scripted(&job).await.unwrap();
+    for principal in [
+        owner(),
+        scoped(&life.id, Role::Observer),
+        scoped(&life.id, Role::Participant),
+    ] {
+        assert!(matches!(
+            store
+                .read_reasoning(&principal, &life.id, &job.receipt_id)
+                .await,
+            Err(Error::Denied)
+        ));
+        assert!(
+            !serde_json::to_string(&store.events(&principal, &life.id, 0).await.unwrap())
+                .unwrap()
+                .contains("PRIVATE_REASONING")
+        );
+    }
+    let reader = scoped(&life.id, Role::Reasoning);
+    let result = store
+        .read_reasoning(&reader, &life.id, &job.receipt_id)
+        .await
+        .unwrap();
+    assert_eq!(result["text"], json!("PRIVATE_REASONING_CANARY"));
+    let events = store.events(&owner(), &life.id, 0).await.unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e.kind == "reasoning_access")
+            .count(),
+        1
+    );
+    let pool = sqlx::SqlitePool::connect(&format!(
+        "sqlite:{}",
+        dir.path()
+            .join("lives")
+            .join(&life.id)
+            .join("life.sqlite")
+            .display()
+    ))
+    .await
+    .unwrap();
+    let encrypted: Vec<u8> = sqlx::query_scalar("SELECT ciphertext FROM reasoning")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(
+        !encrypted
+            .windows(24)
+            .any(|b| b == b"PRIVATE_REASONING_CANARY")
+    );
+    sqlx::query("UPDATE reasoning SET template_version = 'tampered'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(matches!(
+        store
+            .read_reasoning(&reader, &life.id, &job.receipt_id)
+            .await,
+        Err(Error::Crypto)
+    ));
+}
+
+#[tokio::test]
+async fn claimed_work_recovers_after_crash_and_single_writer_lock_is_enforced() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).await.unwrap();
+    assert!(Store::open(dir.path()).await.is_err());
+    let life = store.create(&owner(), "life", SEED, "UTC").await.unwrap();
+    store
+        .deliver(&owner(), &life.id, "m", "hello")
+        .await
+        .unwrap();
+    let old = store.claim().await.unwrap().unwrap();
+    store.close().await;
+    drop(store);
+    let store = Store::open(dir.path()).await.unwrap();
+    let fresh = store.claim().await.unwrap().unwrap();
+    assert_eq!(fresh.receipt_id, old.receipt_id);
+    assert!(fresh.epoch > old.epoch);
+    assert!(matches!(
+        store.finish_scripted(&old).await,
+        Err(Error::Stale)
+    ));
+    store.finish_scripted(&fresh).await.unwrap();
+}
+
+#[tokio::test]
+async fn bounded_inbox_fair_claims_and_removal_fence() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).await.unwrap();
+    let a = store.create(&owner(), "a", SEED, "UTC").await.unwrap();
+    let b = store.create(&owner(), "b", SEED, "UTC").await.unwrap();
+    for n in 0..64 {
+        store
+            .deliver(&owner(), &a.id, &format!("m{n}"), "queued")
+            .await
+            .unwrap();
+    }
+    assert!(matches!(
+        store.deliver(&owner(), &a.id, "overflow", "queued").await,
+        Err(Error::Overloaded)
+    ));
+    store.deliver(&owner(), &b.id, "b", "queued").await.unwrap();
+    let first = store.claim().await.unwrap().unwrap();
+    store.release(&first).await.unwrap();
+    let second = store.claim().await.unwrap().unwrap();
+    assert_ne!(first.life_id, second.life_id);
+    store
+        .transition(&owner(), &second.life_id, "remove", "removed")
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.finish_scripted(&second).await,
+        Err(Error::Stale)
+    ));
+}
+
+#[tokio::test]
+async fn work_budget_survives_restart_and_skips_exhausted_life() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = TestClock::default();
+    let store = Store::with_clock(dir.path(), Arc::new(clock.clone()))
+        .await
+        .unwrap();
+    let a = store.create(&owner(), "a", SEED, "UTC").await.unwrap();
+    store
+        .deliver(&owner(), &a.id, "m", "pending")
+        .await
+        .unwrap();
+    for _ in 0..8 {
+        let job = store.claim().await.unwrap().unwrap();
+        store.release(&job).await.unwrap();
+    }
+    assert!(store.claim().await.unwrap().is_none());
+    store.close().await;
+    drop(store);
+    let store = Store::with_clock(dir.path(), Arc::new(clock.clone()))
+        .await
+        .unwrap();
+    assert!(store.claim().await.unwrap().is_none());
+    let b = store.create(&owner(), "b", SEED, "UTC").await.unwrap();
+    store.deliver(&owner(), &b.id, "m", "hello").await.unwrap();
+    let job = store.claim().await.unwrap().unwrap();
+    assert_eq!(job.life_id, b.id);
+    store.finish_scripted(&job).await.unwrap();
+    // Reads consume no work and controls remain available after exhaustion.
+    let before = store.events(&owner(), &a.id, 0).await.unwrap();
+    assert_eq!(
+        before.len(),
+        store.events(&owner(), &a.id, 0).await.unwrap().len()
+    );
+    store
+        .transition(&owner(), &a.id, "pause", "paused")
+        .await
+        .unwrap();
+    clock.advance(Duration::from_secs(3600));
+    store
+        .transition(&owner(), &a.id, "resume", "running")
+        .await
+        .unwrap();
+    assert!(store.claim().await.unwrap().is_none());
+    clock.advance(Duration::from_secs(3600));
+    assert_eq!(store.claim().await.unwrap().unwrap().life_id, a.id);
+}
+
+#[tokio::test]
+async fn provider_context_is_private_and_unassessed_response_is_withheld() {
+    use replicant_engine::{
+        inference::{Response, Usage, fixture_decision},
+        policy::Action,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).await.unwrap();
+    let life = store.create(&owner(), "a", SEED, "UTC").await.unwrap();
+    store
+        .deliver(&owner(), &life.id, "m", "hello")
+        .await
+        .unwrap();
+    let job = store.claim().await.unwrap().unwrap();
+    let request = store.inference_request(&job).await.unwrap();
+    let context: serde_json::Value = serde_json::from_str(&request.prompt).unwrap();
+    assert_eq!(context["message"], "hello");
+    assert_eq!(context["creator_id"], owner().actor_id);
+    assert!(context["identity"].get("personality").is_none());
+    assert!(context["identity"].get("original_seed").is_none());
+    let mut decision = fixture_decision(&owner().actor_id);
+    decision.action = Action::Send {
+        recipient: owner().actor_id,
+        body: "unassessed text".into(),
+    };
+    store
+        .finish_response(
+            &job,
+            Response {
+                life_id: life.id.clone(),
+                epoch: job.epoch as u64,
+                decision,
+                usage: Usage {
+                    input_tokens: 100,
+                    output_tokens: 10,
+                },
+            },
+        )
+        .await
+        .unwrap();
+    let events = store.events(&owner(), &life.id, 0).await.unwrap();
+    assert_eq!(events.iter().filter(|e| e.kind == "message").count(), 1);
+    assert!(events.iter().any(|e| e.kind == "policy_audit"));
+    assert!(
+        !serde_json::to_string(&events)
+            .unwrap()
+            .contains("unassessed text")
+    );
+    assert!(store.claim().await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn worker_records_invalid_provider_output_without_retrying_or_delivering() {
+    use replicant_engine::{
+        daemon::App,
+        inference::{Script, ScriptedProvider},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).await.unwrap();
+    let life = store.create(&owner(), "a", SEED, "UTC").await.unwrap();
+    store
+        .deliver(&owner(), &life.id, "m", "hello")
+        .await
+        .unwrap();
+    let job = store.claim().await.unwrap().unwrap();
+    let request = store.inference_request(&job).await.unwrap();
+    store.release(&job).await.unwrap();
+    let provider = ScriptedProvider::new([Script {
+        life_id: life.id.clone(),
+        prompt: request.prompt,
+        output: "private invalid output".into(),
+        delay: Duration::ZERO,
+    }]);
+    let app = App::new(store.clone(), Duration::ZERO);
+    let worker = tokio::spawn(app.clone().worker_with_provider(provider));
+    let events = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let events = store.events(&owner(), &life.id, 0).await.unwrap();
+            if events.iter().any(|e| e.kind == "inference_failed") {
+                break events;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    app.shutdown.cancel();
+    worker.await.unwrap();
+    assert_eq!(events.iter().filter(|e| e.kind == "message").count(), 1);
+    assert!(
+        !serde_json::to_string(&events)
+            .unwrap()
+            .contains("private invalid output")
+    );
+    assert!(store.claim().await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn existing_life_schema_upgrades_without_losing_pending_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).await.unwrap();
+    let life = store.create(&owner(), "a", SEED, "UTC").await.unwrap();
+    store
+        .deliver(&owner(), &life.id, "m", "hello")
+        .await
+        .unwrap();
+    store.close().await;
+    drop(store);
+    let path = dir.path().join("lives").join(&life.id).join("life.sqlite");
+    // Restore the exact pre-budget schema to exercise the additive migration.
+    let db = sqlx::SqlitePool::connect(&format!("sqlite:{}", path.display()))
+        .await
+        .unwrap();
+    sqlx::raw_sql("DROP TABLE decisions; DROP TABLE work_reservations; PRAGMA user_version = 1;")
+        .execute(&db)
+        .await
+        .unwrap();
+    db.close().await;
+    let store = Store::open(dir.path()).await.unwrap();
+    let job = store.claim().await.unwrap().unwrap();
+    assert_eq!(job.life_id, life.id);
+    assert!(
+        store
+            .inference_request(&job)
+            .await
+            .unwrap()
+            .prompt
+            .contains("hello")
+    );
+    store.finish_scripted(&job).await.unwrap();
+}

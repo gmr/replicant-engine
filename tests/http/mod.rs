@@ -1,0 +1,342 @@
+use axum::{
+    Router,
+    body::Body,
+    http::{Request, StatusCode},
+};
+use http_body_util::BodyExt;
+use replicant_engine::{
+    continuity::{Principal, Role, Store},
+    daemon::{App, router},
+};
+use serde_json::{Value, json};
+use std::{sync::Arc, time::Duration};
+use tower::ServiceExt;
+const SEED: &str = include_str!("../../examples/mara.toml");
+fn owner() -> Principal {
+    Principal {
+        actor_id: "creator".into(),
+        display_name: "Creator".into(),
+        role: Role::Operator,
+        life_scope: "*".into(),
+    }
+}
+async fn call(
+    router: &Router,
+    method: &str,
+    path: &str,
+    token: &str,
+    key: &str,
+    body: Value,
+) -> (StatusCode, Value) {
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header("authorization", format!("Bearer {token}"))
+                .header("idempotency-key", key)
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+async fn fixture() -> (tempfile::TempDir, Arc<Store>, String, App, Router, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).await.unwrap();
+    let token = store.issue_credential(&owner()).await.unwrap();
+    let app = App::new(store.clone(), Duration::from_secs(60));
+    let router = router(app.clone());
+    let (status, life) = call(
+        &router,
+        "POST",
+        "/v1/replicants",
+        &token,
+        "create",
+        json!({"seed":SEED}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    (
+        dir,
+        store,
+        token,
+        app,
+        router,
+        life["id"].as_str().unwrap().to_string(),
+    )
+}
+#[tokio::test]
+async fn http_pause_bypasses_pending_worker_and_message_retries_are_stable() {
+    let (_dir, store, token, app, router, id) = fixture().await;
+    let path = format!("/v1/threads/{id}/messages");
+    let worker = tokio::spawn(app.clone().worker());
+    let (status, receipt) =
+        call(&router, "POST", &path, &token, "m", json!({"body":"hello"})).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    // Wait for durable claim, not an arbitrary timing assumption.
+    let db = sqlx::SqlitePool::connect(&format!(
+        "sqlite:{}",
+        _dir.path()
+            .join("lives")
+            .join(&id)
+            .join("life.sqlite")
+            .display()
+    ))
+    .await
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let n: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM inbox WHERE job_status = 'processing'")
+                    .fetch_one(&db)
+                    .await
+                    .unwrap();
+            if n == 1 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let start = std::time::Instant::now();
+    let (status, _) = tokio::time::timeout(
+        Duration::from_secs(1),
+        call(
+            &router,
+            "POST",
+            &format!("/v1/replicants/{id}/pause"),
+            &token,
+            "pause",
+            json!({}),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert!(start.elapsed() < Duration::from_secs(1));
+    assert_eq!(
+        call(&router, "POST", &path, &token, "m", json!({"body":"hello"}))
+            .await
+            .1,
+        receipt
+    );
+    assert_eq!(
+        call(
+            &router,
+            "POST",
+            &path,
+            &token,
+            "m",
+            json!({"body":"changed"})
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        call(
+            &router,
+            "POST",
+            &path,
+            &token,
+            "new",
+            json!({"body":"paused"})
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    app.shutdown.cancel();
+    worker.await.unwrap();
+    let events = store.events(&owner(), &id, 0).await.unwrap();
+    assert_eq!(events.iter().filter(|e| e.kind == "message").count(), 1);
+    assert_eq!(
+        call(
+            &router,
+            "POST",
+            &path,
+            &token,
+            "spoof",
+            json!({"body":"hi", "actor_id":"someone"})
+        )
+        .await
+        .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+}
+
+#[tokio::test]
+async fn scopes_private_reasoning_and_sse_reconnect_remain_separate() {
+    let (_dir, store, token, _app, router, id) = fixture().await;
+    let participant = Principal {
+        role: Role::Participant,
+        life_scope: id.clone(),
+        ..owner()
+    };
+    let participant_token = store.issue_credential(&participant).await.unwrap();
+    let other = store.create(&owner(), "other", SEED, "UTC").await.unwrap();
+    assert_eq!(
+        call(
+            &router,
+            "GET",
+            &format!("/v1/replicants/{}", other.id),
+            &participant_token,
+            "",
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call(
+            &router,
+            "GET",
+            "/v1/replicants",
+            &participant_token,
+            "",
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call(
+            &router,
+            "GET",
+            &format!("/v1/replicants/{id}"),
+            "bad",
+            "",
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    let receipt = store
+        .deliver(&owner(), &id, "hello", "VISIBLE_MESSAGE")
+        .await
+        .unwrap();
+    let job = store.claim().await.unwrap().unwrap();
+    store
+        .capture_reasoning(&job, "fixture", "fixture", "REASONING_SECRET")
+        .await
+        .unwrap();
+    store.finish_scripted(&job).await.unwrap();
+    let path = format!(
+        "/v1/operator/replicants/{id}/decisions/{}/reasoning",
+        receipt["receipt_id"].as_str().unwrap()
+    );
+    assert_eq!(
+        call(&router, "GET", &path, &token, "", Value::Null).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, page) = call(
+        &router,
+        "GET",
+        &format!("/v1/threads/{id}/messages"),
+        &participant_token,
+        "",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!page.to_string().contains("REASONING_SECRET"));
+    assert!(!page.to_string().contains("policy_audit"));
+    let cursor = page["next_cursor"].as_str().unwrap();
+    let reconnect = format!("/v1/events?life_id={id}");
+    store
+        .deliver(&owner(), &id, "second", "SECOND_MESSAGE")
+        .await
+        .unwrap();
+    let request = Request::builder()
+        .uri(&reconnect)
+        .header("authorization", format!("Bearer {participant_token}"))
+        .header("last-event-id", cursor)
+        .body(Body::empty())
+        .unwrap();
+    let response = router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut body = response.into_body();
+    let frame = tokio::time::timeout(Duration::from_secs(1), body.frame())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let data = String::from_utf8(frame.into_data().unwrap().to_vec()).unwrap();
+    assert!(data.contains("SECOND_MESSAGE"));
+    assert!(!data.contains("VISIBLE_MESSAGE"));
+    assert!(!data.contains("REASONING_SECRET"));
+    let forged = Request::builder()
+        .uri(format!("/v1/events?life_id={}", other.id))
+        .header("authorization", format!("Bearer {token}"))
+        .header("last-event-id", cursor)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        router.clone().oneshot(forged).await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+    let reader = Principal {
+        role: Role::Reasoning,
+        life_scope: id.clone(),
+        ..owner()
+    };
+    let reader_token = store.issue_credential(&reader).await.unwrap();
+    assert_eq!(
+        call(&router, "GET", &path, &reader_token, "", Value::Null)
+            .await
+            .1["text"],
+        "REASONING_SECRET"
+    );
+    assert_eq!(
+        call(
+            &router,
+            "DELETE",
+            &path,
+            &reader_token,
+            "delete",
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        call(&router, "GET", &path, &reader_token, "", Value::Null)
+            .await
+            .1["status"],
+        "deleted"
+    );
+    assert_eq!(
+        call(
+            &router,
+            "DELETE",
+            &path,
+            &reader_token,
+            "delete",
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+}
+
+#[test]
+fn terminal_output_cannot_emit_control_sequences() {
+    let text = replicant_engine::tui::sanitize("safe\x1b]52;c;secret\x07\r\x08\nnext");
+    assert!(!text.contains(['\x1b', '\x07', '\r', '\x08']));
+    assert!(text.contains('\n'));
+}

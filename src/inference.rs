@@ -1,0 +1,239 @@
+//! Bounded inference contract and deterministic provider. No effect execution.
+
+use std::collections::VecDeque;
+use std::future::Future;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tokio::sync::Mutex;
+use tokio_util::sync::CancellationToken;
+
+use crate::policy::Action;
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Profile {
+    pub model: String,
+    pub revision: String,
+    pub template_version: String,
+    pub temperature: f64,
+    pub seed: u64,
+    pub context_tokens: usize,
+    pub max_output_tokens: usize,
+    pub timeout_ms: u64,
+}
+
+impl Profile {
+    pub fn validate(&self) -> Result<(), InferenceError> {
+        if self.model.trim().is_empty()
+            || self.revision.trim().is_empty()
+            || self.template_version.trim().is_empty()
+            || !self.temperature.is_finite()
+            || self.temperature < 0.0
+            || self.context_tokens == 0
+            || self.max_output_tokens == 0
+            || self.max_output_tokens >= self.context_tokens
+            || self.timeout_ms == 0
+        {
+            return Err(InferenceError::InvalidRequest);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Capabilities {
+    pub text: bool,
+    pub images: bool,
+    pub structured_decisions: bool,
+    pub separate_reasoning: bool,
+    pub cancellation: bool,
+}
+
+pub struct Request {
+    pub life_id: String,
+    pub epoch: u64,
+    pub prompt: String,
+    pub profile: Profile,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Decision {
+    pub action: Action,
+    pub note: String,
+    pub next_wake_seconds: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Usage {
+    pub input_tokens: usize,
+    pub output_tokens: usize,
+}
+
+pub struct Response {
+    pub life_id: String,
+    pub epoch: u64,
+    pub decision: Decision,
+    pub usage: Usage,
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum InferenceError {
+    #[error("invalid inference profile or request")]
+    InvalidRequest,
+    #[error("token budget exceeded")]
+    Budget,
+    #[error("inference cancelled")]
+    Cancelled,
+    #[error("inference deadline exceeded")]
+    Timeout,
+    #[error("no scripted response for this request")]
+    ScriptMismatch,
+    #[error("invalid structured decision; output withheld")]
+    InvalidDecision,
+}
+
+pub trait Provider: Send + Sync {
+    fn capabilities(&self) -> Capabilities;
+    fn count_tokens(&self, text: &str) -> usize;
+    fn generate(
+        &self,
+        request: Request,
+        cancellation: CancellationToken,
+    ) -> impl Future<Output = Result<Response, InferenceError>> + Send;
+}
+
+pub struct Script {
+    pub life_id: String,
+    pub prompt: String,
+    pub output: String,
+    pub delay: Duration,
+}
+
+pub struct ScriptedProvider {
+    scripts: Mutex<VecDeque<Script>>,
+}
+
+impl ScriptedProvider {
+    pub fn new(scripts: impl IntoIterator<Item = Script>) -> Self {
+        Self {
+            scripts: Mutex::new(scripts.into_iter().collect()),
+        }
+    }
+}
+
+impl Provider for ScriptedProvider {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            text: true,
+            images: false,
+            structured_decisions: true,
+            separate_reasoning: false,
+            cancellation: true,
+        }
+    }
+
+    // Exact byte tokens for this fake provider only. A real provider must use
+    // its checkpoint tokenizer, including template and image overhead.
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len()
+    }
+
+    async fn generate(
+        &self,
+        request: Request,
+        cancellation: CancellationToken,
+    ) -> Result<Response, InferenceError> {
+        request.profile.validate()?;
+        if request.life_id.is_empty() {
+            return Err(InferenceError::InvalidRequest);
+        }
+        if cancellation.is_cancelled() {
+            return Err(InferenceError::Cancelled);
+        }
+        let input_tokens = self.count_tokens(&request.prompt);
+        if input_tokens > request.profile.context_tokens - request.profile.max_output_tokens {
+            return Err(InferenceError::Budget);
+        }
+        let script = {
+            let mut scripts = self.scripts.lock().await;
+            let next = scripts.front().ok_or(InferenceError::ScriptMismatch)?;
+            if next.life_id != request.life_id || next.prompt != request.prompt {
+                return Err(InferenceError::ScriptMismatch);
+            }
+            scripts.pop_front().expect("front checked")
+        };
+        tokio::select! {
+            biased;
+            _ = cancellation.cancelled() => return Err(InferenceError::Cancelled),
+            _ = tokio::time::sleep(Duration::from_millis(request.profile.timeout_ms)) => return Err(InferenceError::Timeout),
+            _ = tokio::time::sleep(script.delay) => {}
+        }
+        if cancellation.is_cancelled() {
+            return Err(InferenceError::Cancelled);
+        }
+        let output_tokens = self.count_tokens(&script.output);
+        if output_tokens > request.profile.max_output_tokens {
+            return Err(InferenceError::Budget);
+        }
+        // Parse errors never echo raw model output into an ordinary log.
+        let decision =
+            serde_json::from_str(&script.output).map_err(|_| InferenceError::InvalidDecision)?;
+        Ok(Response {
+            life_id: request.life_id,
+            epoch: request.epoch,
+            decision,
+            usage: Usage {
+                input_tokens,
+                output_tokens,
+            },
+        })
+    }
+}
+
+pub fn fixture_decision(recipient: &str) -> Decision {
+    Decision {
+        action: Action::Send {
+            recipient: recipient.into(),
+            body: "Scripted provider: I received your message.".into(),
+        },
+        note: String::new(),
+        next_wake_seconds: None,
+    }
+}
+
+/// Local deterministic adapter exercising the same contract as model providers.
+pub struct FixtureProvider {
+    pub delay: Duration,
+}
+impl Provider for FixtureProvider {
+    fn capabilities(&self) -> Capabilities {
+        ScriptedProvider::new([]).capabilities()
+    }
+    fn count_tokens(&self, text: &str) -> usize {
+        text.len()
+    }
+    async fn generate(
+        &self,
+        request: Request,
+        cancellation: CancellationToken,
+    ) -> Result<Response, InferenceError> {
+        let context: serde_json::Value =
+            serde_json::from_str(&request.prompt).map_err(|_| InferenceError::InvalidRequest)?;
+        let creator = context
+            .get("creator_id")
+            .and_then(|v| v.as_str())
+            .ok_or(InferenceError::InvalidRequest)?;
+        let output = serde_json::to_string(&fixture_decision(creator))
+            .map_err(|_| InferenceError::InvalidDecision)?;
+        ScriptedProvider::new([Script {
+            life_id: request.life_id.clone(),
+            prompt: request.prompt.clone(),
+            output,
+            delay: self.delay,
+        }])
+        .generate(request, cancellation)
+        .await
+    }
+}

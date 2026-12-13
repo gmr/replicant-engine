@@ -1,0 +1,71 @@
+CREATE TABLE IF NOT EXISTS identity (
+    life_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    creator_id TEXT NOT NULL,
+    creator_name TEXT NOT NULL,
+    original_seed TEXT NOT NULL,
+    seed_digest TEXT NOT NULL,
+    expanded_seed TEXT NOT NULL,
+    visible_identity TEXT NOT NULL,
+    creation_digest TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS lifecycle (
+    life_id TEXT PRIMARY KEY REFERENCES identity(life_id),
+    lifecycle_status TEXT NOT NULL CHECK (lifecycle_status IN ('running', 'paused', 'removed')),
+    epoch INTEGER NOT NULL CHECK (epoch >= 0),
+    event_seq INTEGER NOT NULL DEFAULT 0,
+    active_ms INTEGER NOT NULL DEFAULT 0,
+    last_tick_ms INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS events (
+    event_id TEXT PRIMARY KEY,
+    event_seq INTEGER NOT NULL UNIQUE,
+    observed_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    active_ms INTEGER NOT NULL,
+    schema_version INTEGER NOT NULL DEFAULT 1,
+    cause_id TEXT NOT NULL,
+    correlation_id TEXT NOT NULL,
+    audience TEXT NOT NULL CHECK (audience IN ('participant', 'observer')),
+    event_kind TEXT NOT NULL,
+    payload TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS commands (
+    command_id TEXT PRIMARY KEY,
+    request_digest TEXT NOT NULL,
+    response TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS inbox (
+    receipt_id TEXT PRIMARY KEY,
+    sender_id TEXT NOT NULL,
+    body TEXT NOT NULL,
+    job_status TEXT NOT NULL CHECK (job_status IN ('pending', 'processing', 'done', 'cancelled')),
+    claim_epoch INTEGER,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE TABLE IF NOT EXISTS reasoning (
+    decision_id TEXT PRIMARY KEY,
+    captured_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    checkpoint_revision TEXT NOT NULL,
+    template_version TEXT NOT NULL,
+    segment_status TEXT NOT NULL,
+    nonce BLOB,
+    ciphertext BLOB
+);
+
+CREATE TABLE IF NOT EXISTS work_reservations (
+    reservation_id TEXT PRIMARY KEY,
+    receipt_id TEXT NOT NULL REFERENCES inbox(receipt_id),
+    epoch INTEGER NOT NULL,
+    active_hour INTEGER NOT NULL,
+    reserved_tokens INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS work_hour ON work_reservations(active_hour);
+CREATE TABLE IF NOT EXISTS decisions (
+    decision_id TEXT PRIMARY KEY REFERENCES inbox(receipt_id),
+    epoch INTEGER NOT NULL,
+    decision TEXT NOT NULL,
+    usage TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+PRAGMA user_version = 2;

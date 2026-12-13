@@ -1,0 +1,83 @@
+{
+  "model": "gavinmroy/Qwen4-35B-A3B-Uncensored-MLX-8bit",
+  "revision": "e63570ca6709da9a7fc90073b114a12553f48479",
+  "missing_files": [],
+  "mismatched_files": [],
+  "verified_files": [
+    "chat_template.jinja",
+    "config.json",
+    "configuration.json",
+    "encoding_qwen4.py",
+    "generation_config.json",
+    "merges.txt",
+    "model-00001-of-00012.safetensors",
+    "model-00002-of-00012.safetensors",
+    "model-00003-of-00012.safetensors",
+    "model-00004-of-00012.safetensors",
+    "model-00005-of-00012.safetensors",
+    "model-00006-of-00012.safetensors",
+    "model-00007-of-00012.safetensors",
+    "model-00008-of-00012.safetensors",
+    "model-00009-of-00012.safetensors",
+    "model-00010-of-00012.safetensors",
+    "model-00011-of-00012.safetensors",
+    "model-00012-of-00012.safetensors",
+    "model.safetensors.index.json",
+    "preprocessor_config.json",
+    "processing_qwen4.py",
+    "processor_config.json",
+    "qwen4_detector.py",
+    "tokenization_qwen4.py",
+    "tokenizer.json",
+    "tokenizer_config.json",
+    "video_preprocessor_config.json",
+    "vocab.json"
+  ],
+  "weight_bytes_verified": true,
+  "architecture": "qwen4_moe",
+  "quantization_bits": 8,
+  "quantization_group_size": 64,
+  "has_vision_config": true,
+  "tensor_count": 3263,
+  "shard_count": 12,
+  "tensor_bytes": 59882697720,
+  "complete": true,
+  "hardware": "arm64",
+  "os": "macOS-27.2.1-arm64-arm-64bit",
+  "python": "3.12.13",
+  "runtime_probe": {
+    "error_type": "TypeError",
+    "frames": [
+      {
+        "file": "mlx_probe.py",
+        "line": 206,
+        "function": "main"
+      },
+      {
+        "file": "mlx_probe.py",
+        "line": 115,
+        "function": "worker"
+      },
+      {
+        "file": "tokenization_utils_base.py",
+        "line": 1777,
+        "function": "from_pretrained"
+      },
+      {
+        "file": "tokenization_utils_base.py",
+        "line": 1971,
+        "function": "_from_pretrained"
+      },
+      {
+        "file": "tokenization_qwen4.py",
+        "line": 53,
+        "function": "__init__"
+      },
+      {
+        "file": "<frozen genericpath>",
+        "line": 30,
+        "function": "isfile"
+      }
+    ]
+  }
+}

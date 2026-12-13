@@ -1,0 +1,99 @@
+{
+  "checkpoint": {
+    "architecture": "qwen4_moe",
+    "bundled_tokenizer_vocab_present": false,
+    "complete": true,
+    "has_vision_config": true,
+    "mismatched_files": [],
+    "missing_files": [],
+    "model": "gavinmroy/Qwen4-35B-A3B-Uncensored-MLX-8bit",
+    "quantization_bits": 8,
+    "quantization_group_size": 64,
+    "revision": "e63570ca6709da9a7fc90073b114a12553f48479",
+    "shard_count": 12,
+    "tensor_bytes": 59882697720,
+    "tensor_count": 3263,
+    "verified_files": [
+      "chat_template.jinja",
+      "config.json",
+      "configuration.json",
+      "encoding_qwen4.py",
+      "generation_config.json",
+      "merges.txt",
+      "model-00001-of-00012.safetensors",
+      "model-00002-of-00012.safetensors",
+      "model-00003-of-00012.safetensors",
+      "model-00004-of-00012.safetensors",
+      "model-00005-of-00012.safetensors",
+      "model-00006-of-00012.safetensors",
+      "model-00007-of-00012.safetensors",
+      "model-00008-of-00012.safetensors",
+      "model-00009-of-00012.safetensors",
+      "model-00010-of-00012.safetensors",
+      "model-00011-of-00012.safetensors",
+      "model-00012-of-00012.safetensors",
+      "model.safetensors.index.json",
+      "preprocessor_config.json",
+      "processing_qwen4.py",
+      "processor_config.json",
+      "qwen4_detector.py",
+      "tokenization_qwen4.py",
+      "tokenizer.json",
+      "tokenizer_config.json",
+      "video_preprocessor_config.json",
+      "vocab.json"
+    ],
+    "weight_bytes_verified": true
+  },
+  "returncode": 0,
+  "runtime": {
+    "load_active_bytes": 58995146512,
+    "load_seconds": 17.829040050506592,
+    "peak_bytes": 73959055156,
+    "requests": [
+      {
+        "completion": {
+          "generate_seconds": 0.2989450693130493,
+          "input_tokens": 49,
+          "output_tokens": 18,
+          "prompt_seconds": 11.74904489517212
+        },
+        "first_chunk_seconds": 11.802430033683777,
+        "life": "A",
+        "output_bytes": 63,
+        "reasoning_bytes": 0,
+        "seconds": 12.10347604751587,
+        "strict_wait_json": true
+      },
+      {
+        "completion": {
+          "generate_seconds": 0.2556130886077881,
+          "input_tokens": 49,
+          "output_tokens": 18,
+          "prompt_seconds": 0.11099791526794434
+        },
+        "first_chunk_seconds": 0.11147093772888184,
+        "life": "B",
+        "output_bytes": 63,
+        "reasoning_bytes": 0,
+        "seconds": 0.3691599369049072,
+        "strict_wait_json": true
+      },
+      {
+        "completion": {
+          "generate_seconds": 0.26043701171875,
+          "input_tokens": 49,
+          "output_tokens": 18,
+          "prompt_seconds": 0.1057959794998169
+        },
+        "first_chunk_seconds": 0.10618090629577637,
+        "life": "A",
+        "output_bytes": 63,
+        "reasoning_bytes": 0,
+        "seconds": 0.3688468933105469,
+        "strict_wait_json": true
+      }
+    ],
+    "runtime_revision": "c944f3c7dff879844967e737857c3d81d886331f"
+  }
+}

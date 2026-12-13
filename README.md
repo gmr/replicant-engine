@@ -1,0 +1,179 @@
+# Replicant Engine
+
+An experiment in persistent AI identity: can an entity develop recognizable
+preferences through experience and act on them when nobody is talking to it?
+
+A replicant has memories, relationships, changing opinions and unfinished goals.
+It can read, reflect, create, initiate contact or choose silence while clients are
+disconnected. Success means tracing an experience to a later, unprompted choice.
+The engine simulates behavior; the experiment makes no claim about consciousness.
+
+The [PRD](replicant-engine-PRD.md) (draft 0.4) defines the requirements,
+experimental defaults, release gates and open decisions.
+
+## Status
+
+**M0 feasibility is complete; M1 continuity is underway.** A loopback daemon and
+basic Ratatui client now support creation, creator messages, timeline inspection,
+pause/resume and removal. Each life owns its SQLite journal and lifecycle epoch;
+the host keeps a rebuildable projection. Scoped credentials, idempotent commands,
+resumable event streams and separate encrypted reasoning storage are implemented.
+
+The daemon runs a fixed reply provider through the bounded inference interface.
+Durable per-life token reservations, recorded decisions and failure events keep
+continuity testable independently of model support. The [M1 guide](doc/m1-continuity.md)
+has the run commands, protocol, guarantees and remaining work. The
+[M0 report](doc/m0-feasibility.md) retains model compatibility measurements; the
+Swift MLX probe is separate from the daemon. No external effects or autonomous
+behavior are implemented yet.
+
+```sh
+mkdir -p data
+cargo run -- init data/engine data/operator.token
+cargo run -- serve data/engine 127.0.0.1:8080 2000
+# In another terminal:
+cargo run -- tui http://127.0.0.1:8080 data/operator.token
+```
+
+## Planned behavior
+
+- **Identity through experience.** Immutable core values coexist with slowly
+  evolving personality, fast-changing mood, independent drives and revisable
+  opinions. Hidden seed scores and experiment labels stay out of model context.
+- **A life between conversations.** A durable decision loop recalls relevant
+  evidence, proposes an action, validates it and records the actual outcome.
+  Waiting and declining a conversation are valid choices.
+- **Time, sleep and memory.** Running lives experience human-paced time; pausing
+  freezes it. Recall fades according to seeded forgetfulness. Sleep supports
+  memory review and optional dreams, which never count as factual evidence.
+  A permitted, unmuted direct message wakes a sleeping life without obligating it
+  to answer.
+- **Relationships with boundaries.** The human creator starts known and trusted.
+  Other contacts require introductions and consent. Trust, affection and
+  attachment remain distinct; none overrides a block or grants private access.
+- **Exploration and creation.** Individually delivered works, scoped research and
+  revisioned writing provide opportunities to form tastes and pursue questions.
+  Sharing transfers an explicitly authorized snapshot to a named recipient.
+- **Inspection without influence.** Participants, observers and operators have
+  separate scopes. Browsing a timeline or graph does not wake a life or create
+  an experience.
+
+## Planned architecture
+
+The initial target is one Apple Silicon Mac Studio with an M4 Max and 128 GB of
+unified memory. Two active lives and an eight-life stress run are benchmark
+scenarios, not established capacity limits.
+
+| Component | Direction in the PRD |
+| --- | --- |
+| Daemon | Async Rust with Tokio; one logical writer per life, bounded mailboxes and a fair shared inference queue. |
+| Client | Ratatui TUI using the same scoped API as other human and agent clients. |
+| Protocol | Loopback-only, versioned HTTP/JSON, OpenAPI and resumable Server-Sent Events; idempotent mutations. |
+| Inference | Configurable local MLX behind a Rust interface; scripted provider for tests. Prefer native Rust after compatibility validation, with a private local worker as fallback. |
+| Authoritative state | Separate SQLite journal and operational store per life, owning lifecycle state and epochs, transactional state updates and durable pending effects. |
+| Recall | Separate embedded Grafeo graph and vector/text indexes per life, rebuilt from committed events; configurable local embedding encoder. |
+| Host coordination | Minimal shared routing, credentials, rebuildable lifecycle state and epoch projections, aggregate budgets and opaque delivery metadata. |
+| Research and portability | Host-controlled Brave Search adapter and explicitly approved OKF 0.3 imports/exports. |
+
+Each life's SQLite store is the sole authority for its lifecycle state and
+monotonically increasing epoch. The host projection supports scheduling and
+operational visibility; if the stores disagree, the life store wins. All state
+mutations and effect dispatches must validate against the authoritative state and
+epoch, rejecting stale work and failing closed when that check is unavailable.
+
+The PRD specifies `gavinmroy/Qwen4-35B-A3B-Uncensored-MLX-8bit` as the initial
+checkpoint. M0 must verify its exact revision and layout, text generation,
+structured decisions, reasoning separation, image input, cancellation, latency
+and memory use. The current probe fails during processor/tokenizer loading;
+these capabilities are not yet validated by this project.
+Model substitution must be explicit.
+
+### Policy and isolation requirements
+
+Every life follows the immutable, ordered project adaptations of Laws 0, 1 and 2:
+protect humanity, protect individual people and honor legitimate human
+instructions within their authority. The Third Law and any survival duty are
+deferred. A mandatory Rust policy boundary must validate proposed actions and
+recheck effects before dispatch. It cannot grant new capabilities or waive
+privacy and contact boundaries. Enforcement coverage and harm-detection quality
+are separate things to test.
+
+Knowledge stays private until explicitly shared. Each life has its own stores,
+indexes, artifacts, caches and backup scope. Models receive no direct database,
+shell or network access. Operators control pause, removal and restore independently
+of model cooperation; stale results cannot revive or modify a stopped life.
+
+Separately emitted local-model reasoning has a dedicated encrypted, audited,
+human-operator-only log. It is excluded from memory, subsequent prompts, ordinary
+logs, participant and observer views, exports and tool inputs. Authored reflections
+and explicit decision records are separate from that channel.
+
+## Delivery plan
+
+| Milestone | Scope |
+| --- | --- |
+| M0 · Feasibility | Small async Rust workspace, immutable policy tests, validated seeds, test clock, scripted inference, isolated Grafeo persistence/vector probes and an opt-in checkpoint probe. |
+| M1 · Continuity | Daemon, lifecycle controls, policy enforcement, isolated journals, scoped HTTP/events and basic TUI. |
+| M2 · Initiative | Unattended decisions, subjective time, sleep interruption, mood, drives, fading recall and goals. First useful product. |
+| M3 · Identity and graph | Sleep reviews, dreams, self-image, graph projection, hybrid retrieval and historical inspection. |
+| M4 · Social life | Snapshot sharing, attachment, introductions, agent participants, proactive contact and boundaries. |
+| M5 · Exploration and creation | OKF, Brave Search, source controls, creative revisions and capability requests. |
+| M6 · Evaluation | Replay, paired experiments, unattended runs, backup/restore and an operating report. |
+
+The experimental release includes M0–M6. Each milestone needs a runnable
+demonstration, automated checks and measured results. CI must run without Apple
+hardware, model weights or live API keys; real inference and search are opt-in
+integration runs. The PRD defines the full invariant suite and paired experiment.
+A working engine with no detectable behavioral effect is a valid, inconclusive
+experimental result.
+
+Multi-host scheduling, public network access, training, arbitrary plugins,
+external messaging, self-installing tools and a graphical desktop client are
+outside the first release. Creative output starts with text; visual appreciation
+depends on validated image input. Retention, mortality awareness and eventual
+purge semantics remain open decisions in the PRD.
+
+## Structure
+
+Following the conventions in `../dotilla`:
+
+- `src/lib.rs`: library entry point; feature modules will live under `src/`.
+- `src/main.rs`: binary entry point.
+- `src/continuity/`: isolated SQLite stores, credentials, lifecycle fences and private capture.
+- `src/daemon.rs`, `src/tui.rs`: scoped loopback HTTP service and terminal client.
+- `tests/tests.rs`: integration test entry point; feature suites will live under `tests/`.
+- `doc/adr/`: numbered architecture decision records.
+- `doc/openapi.json`: implemented M1 HTTP contract.
+- `scripts/`: development scripts.
+- `scripts/probes/`: opt-in checkpoint inspection and MLX smoke probe.
+- `examples/mara.toml`: the PRD's seed, accepted by `seed-check`.
+- `data/`: local runtime data, ignored by Git.
+
+## Development
+
+Use Rust 1.100 or newer (required by the pinned Grafeo release), with `rustfmt`
+and `clippy`. Python 3.10+ runs the offline probe tests; MLX is not needed for CI.
+
+```sh
+cargo build --workspace --locked
+cargo run -- seed-check examples/mara.toml
+cargo run -- demo
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo test --workspace --locked
+python3 -m unittest discover -s scripts/probes -p 'test_*.py'
+```
+
+`just test` runs Dotilla's Clippy and HTML coverage workflow. It requires `just`,
+`cargo-llvm-cov`, and matching LLVM tools. With Homebrew Rust, set `LLVM_COV`
+and `LLVM_PROFDATA` to the matching LLVM installation if automatic discovery
+fails; see the M0 report for the verified local command.
+
+Optional Git hooks use `prek` with `.pre-commit-config.yaml`:
+
+```sh
+prek install --force --hook-type pre-commit --hook-type pre-push
+```
+
+GitHub Actions runs formatting, Clippy, build, and coverage checks for pushes and
+pull requests to `main`.

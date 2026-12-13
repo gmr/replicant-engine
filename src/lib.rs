@@ -1,0 +1,11 @@
+//! Replicant foundations and the M1 scripted continuity slice.
+
+pub mod clock;
+pub mod inference;
+pub mod policy;
+pub mod probe;
+pub mod seed;
+
+pub mod continuity;
+pub mod daemon;
+pub mod tui;

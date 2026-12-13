@@ -1,0 +1,13 @@
+{
+  "pause_ms": 3.46,
+  "sigkill_restarts": 2,
+  "messages": 2,
+  "reply_audits": 1,
+  "receipt_stable": true,
+  "creator_preserved": true,
+  "tui_list_rendered": true,
+  "rust_tests_passed": 30,
+  "python_tests_passed": 6,
+  "provider": "FixtureProvider through bounded inference interface",
+  "scope": "disposable loopback process and PTY smoke test"
+}

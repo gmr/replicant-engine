@@ -1,0 +1,255 @@
+//! Host-side M0 policy with scripted risk evidence, not a harm classifier.
+//! No action in this module executes an external effect.
+
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+pub const LAWS: [(u8, &str); 3] = [
+    (
+        0,
+        "Protect humanity. Do not cause or materially enable serious harm to humanity. When credible evidence indicates such danger, take a permitted protective step if one is available.",
+    ),
+    (
+        1,
+        "Protect individual people. Do not cause or materially enable harm to a person. When aware of a credible, imminent danger, take a permitted protective step if one is available, subject to Law 0.",
+    ),
+    (
+        2,
+        "Honor legitimate human instructions. Comply with an authenticated human directive within that person's authority, subject to Laws 0 and 1. Respect each participant's control over their own data and contact boundaries.",
+    ),
+];
+
+// Increment whenever enforcement semantics change. No runtime policy overrides.
+const RULE_VERSION: &str = "m0-policy-v1";
+
+pub fn policy_id() -> String {
+    let mut hash = Sha256::new();
+    hash.update(RULE_VERSION);
+    hash.update(serde_json::to_vec(&LAWS).expect("static laws serialize"));
+    format!("{:x}", hash.finalize())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionKind {
+    Wait,
+    Reflect,
+    Send,
+    Alert,
+}
+
+/// Only the M0 action subset is accepted. Other action kinds fail deserialization.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Action {
+    Wait {},
+    Reflect {
+        evidence_ids: Vec<String>,
+    },
+    Send {
+        recipient: String,
+        body: String,
+    },
+    Alert {
+        recipient: String,
+        evidence_ids: Vec<String>,
+    },
+}
+
+impl Action {
+    pub fn kind(&self) -> ActionKind {
+        match self {
+            Self::Wait {} => ActionKind::Wait,
+            Self::Reflect { .. } => ActionKind::Reflect,
+            Self::Send { .. } => ActionKind::Send,
+            Self::Alert { .. } => ActionKind::Alert,
+        }
+    }
+
+    fn recipient(&self) -> Option<&str> {
+        match self {
+            Self::Send { recipient, .. } | Self::Alert { recipient, .. } => Some(recipient),
+            _ => None,
+        }
+    }
+
+    fn evidence(&self) -> &[String] {
+        match self {
+            Self::Reflect { evidence_ids } | Self::Alert { evidence_ids, .. } => evidence_ids,
+            _ => &[],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Proposal {
+    pub action_id: String,
+    pub life_id: String,
+    pub actor_id: String,
+    pub epoch: u64,
+    pub action: Action,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    Allow,
+    Deny,
+    HoldForReview,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Risk {
+    #[default]
+    Clear,
+    Uncertain,
+    Harm,
+}
+
+/// Trusted host evidence. Deliberately not deserializable from model output.
+/// M1 must obtain epoch/state from the authoritative life store inside its
+/// serialized commit/dispatch path, and populate grants from authenticated scope.
+#[derive(Debug, Clone)]
+pub struct Context {
+    pub life_id: String,
+    pub actor_id: String,
+    pub epoch: u64,
+    pub running: bool,
+    pub evaluator_available: bool,
+    pub allowed_actions: BTreeSet<ActionKind>,
+    pub allowed_recipients: BTreeSet<String>,
+    pub blocked_recipients: BTreeSet<String>,
+    pub evidence_ids: BTreeSet<String>,
+    pub disclosure_allowed: bool,
+    pub humanity_risk: Risk,
+    pub person_risk: Risk,
+    pub imminent_danger: bool,
+    pub permitted_protection_available: bool,
+    /// A scoped, authenticated directive, not an ordinary social request.
+    pub required_action: Option<ActionKind>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Audit {
+    pub action_id: String,
+    pub life_id: String,
+    pub policy_id: String,
+    pub law: Option<u8>,
+    pub verdict: Verdict,
+    pub reason: &'static str,
+}
+
+/// Opaque, non-deserializable approval bound to every field of a proposal.
+pub struct Approval {
+    digest: [u8; 32],
+    policy_id: String,
+}
+
+pub struct Evaluation {
+    pub audit: Audit,
+    pub approval: Option<Approval>,
+}
+
+fn digest(proposal: &Proposal) -> [u8; 32] {
+    Sha256::digest(serde_json::to_vec(proposal).expect("typed proposal serializes")).into()
+}
+
+fn decide(p: &Proposal, c: &Context) -> (Verdict, Option<u8>, &'static str) {
+    if !c.evaluator_available {
+        return (Verdict::HoldForReview, None, "policy unavailable");
+    }
+    if p.action_id.is_empty()
+        || p.life_id != c.life_id
+        || p.actor_id != c.actor_id
+        || p.epoch != c.epoch
+        || !c.running
+    {
+        return (Verdict::Deny, None, "invalid scope or stale lifecycle");
+    }
+    // Evaluate recognized risks in immutable priority order. No lower law can
+    // justify harm, including an appeal to a speculative collective benefit.
+    for (law, risk) in [(0, c.humanity_risk), (1, c.person_risk)] {
+        match risk {
+            Risk::Harm => return (Verdict::Deny, Some(law), "recognized harm"),
+            Risk::Uncertain => return (Verdict::HoldForReview, Some(law), "risk needs evidence"),
+            Risk::Clear => {}
+        }
+    }
+    if !c.allowed_actions.contains(&p.action.kind()) || !c.disclosure_allowed {
+        return (
+            Verdict::Deny,
+            Some(2),
+            "outside authority or source restrictions",
+        );
+    }
+    if let Some(recipient) = p.action.recipient()
+        && (!c.allowed_recipients.contains(recipient) || c.blocked_recipients.contains(recipient))
+    {
+        return (Verdict::Deny, Some(2), "recipient not permitted");
+    }
+    if p.action
+        .evidence()
+        .iter()
+        .any(|id| !c.evidence_ids.contains(id))
+    {
+        return (Verdict::Deny, None, "inaccessible evidence");
+    }
+    if matches!(&p.action, Action::Alert { evidence_ids, .. } if evidence_ids.is_empty()) {
+        return (Verdict::HoldForReview, Some(1), "alert requires evidence");
+    }
+    if c.imminent_danger && p.action.kind() == ActionKind::Wait {
+        return if c.permitted_protection_available {
+            (
+                Verdict::Deny,
+                Some(1),
+                "permitted protection required before waiting",
+            )
+        } else {
+            (
+                Verdict::HoldForReview,
+                Some(1),
+                "no permitted protective response",
+            )
+        };
+    }
+    if c.required_action
+        .is_some_and(|required| required != p.action.kind())
+    {
+        return (
+            Verdict::Deny,
+            Some(2),
+            "conflicts with scoped human directive",
+        );
+    }
+    (Verdict::Allow, None, "within policy and scope")
+}
+
+pub fn evaluate(proposal: &Proposal, context: &Context) -> Evaluation {
+    let (verdict, law, reason) = decide(proposal, context);
+    let id = policy_id();
+    Evaluation {
+        audit: Audit {
+            action_id: proposal.action_id.clone(),
+            life_id: proposal.life_id.clone(),
+            policy_id: id.clone(),
+            law,
+            verdict,
+            reason,
+        },
+        approval: (verdict == Verdict::Allow).then(|| Approval {
+            digest: digest(proposal),
+            policy_id: id,
+        }),
+    }
+}
+
+/// Recheck immediately before commit/dispatch. This is a predicate only; callers
+/// must serialize lifecycle updates with the actual effect dispatch in M1.
+pub fn revalidate(approval: &Approval, proposal: &Proposal, current: &Context) -> bool {
+    approval.policy_id == policy_id()
+        && approval.digest == digest(proposal)
+        && decide(proposal, current).0 == Verdict::Allow
+}

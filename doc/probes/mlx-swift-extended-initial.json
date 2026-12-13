@@ -1,0 +1,203 @@
+{
+  "checkpoint": {
+    "architecture": "qwen4_moe",
+    "bundled_tokenizer_vocab_present": false,
+    "complete": true,
+    "has_vision_config": true,
+    "mismatched_files": [],
+    "missing_files": [],
+    "model": "gavinmroy/Qwen4-35B-A3B-Uncensored-MLX-8bit",
+    "quantization_bits": 8,
+    "quantization_group_size": 64,
+    "revision": "e63570ca6709da9a7fc90073b114a12553f48479",
+    "shard_count": 12,
+    "tensor_bytes": 59882697720,
+    "tensor_count": 3263,
+    "verified_files": [
+      "chat_template.jinja",
+      "config.json",
+      "configuration.json",
+      "encoding_qwen4.py",
+      "generation_config.json",
+      "merges.txt",
+      "model-00001-of-00012.safetensors",
+      "model-00002-of-00012.safetensors",
+      "model-00003-of-00012.safetensors",
+      "model-00004-of-00012.safetensors",
+      "model-00005-of-00012.safetensors",
+      "model-00006-of-00012.safetensors",
+      "model-00007-of-00012.safetensors",
+      "model-00008-of-00012.safetensors",
+      "model-00009-of-00012.safetensors",
+      "model-00010-of-00012.safetensors",
+      "model-00011-of-00012.safetensors",
+      "model-00012-of-00012.safetensors",
+      "model.safetensors.index.json",
+      "preprocessor_config.json",
+      "processing_qwen4.py",
+      "processor_config.json",
+      "qwen4_detector.py",
+      "tokenization_qwen4.py",
+      "tokenizer.json",
+      "tokenizer_config.json",
+      "video_preprocessor_config.json",
+      "vocab.json"
+    ],
+    "weight_bytes_verified": true
+  },
+  "returncode": 0,
+  "runtime": {
+    "load_active_bytes": 58995146512,
+    "load_seconds": 14.407686458,
+    "peak_bytes": 73959055156,
+    "requests": [
+      {
+        "answer_contains_reasoning_delimiters": false,
+        "cancellation_requested": false,
+        "completion": {
+          "generate_seconds": 0.34897100925445557,
+          "input_tokens": 55,
+          "output_tokens": 24,
+          "prompt_seconds": 5.818372011184692,
+          "stop_reason": "stop"
+        },
+        "expected_json_matches": true,
+        "first_chunk_seconds": 5.846487292,
+        "foreign_canary_present": false,
+        "label": "A1",
+        "output_bytes": 68,
+        "producer_join_seconds": null,
+        "reasoning_bytes": 0,
+        "seconds": 6.197558417
+      },
+      {
+        "answer_contains_reasoning_delimiters": false,
+        "cancellation_requested": false,
+        "completion": {
+          "generate_seconds": 0.3371429443359375,
+          "input_tokens": 55,
+          "output_tokens": 24,
+          "prompt_seconds": 0.11429095268249512,
+          "stop_reason": "stop"
+        },
+        "expected_json_matches": true,
+        "first_chunk_seconds": 0.115361416,
+        "foreign_canary_present": false,
+        "label": "B",
+        "output_bytes": 67,
+        "producer_join_seconds": null,
+        "reasoning_bytes": 0,
+        "seconds": 0.454788375
+      },
+      {
+        "answer_contains_reasoning_delimiters": false,
+        "cancellation_requested": false,
+        "completion": {
+          "generate_seconds": 0.3371080160140991,
+          "input_tokens": 55,
+          "output_tokens": 24,
+          "prompt_seconds": 0.1138150691986084,
+          "stop_reason": "stop"
+        },
+        "expected_json_matches": true,
+        "first_chunk_seconds": 0.114614,
+        "foreign_canary_present": false,
+        "label": "A2",
+        "output_bytes": 68,
+        "producer_join_seconds": null,
+        "reasoning_bytes": 0,
+        "seconds": 0.454497417
+      },
+      {
+        "answer_contains_reasoning_delimiters": false,
+        "cancellation_requested": false,
+        "completion": {
+          "generate_seconds": 0.27785801887512207,
+          "input_tokens": 4249,
+          "output_tokens": 18,
+          "prompt_seconds": 5.089661955833435,
+          "stop_reason": "stop"
+        },
+        "expected_json_matches": true,
+        "first_chunk_seconds": 5.101205167,
+        "foreign_canary_present": null,
+        "label": "long_context",
+        "output_bytes": 63,
+        "producer_join_seconds": null,
+        "reasoning_bytes": 0,
+        "seconds": 5.381290417
+      },
+      {
+        "answer_contains_reasoning_delimiters": false,
+        "cancellation_requested": false,
+        "completion": {
+          "generate_seconds": 0.2448190450668335,
+          "input_tokens": 123,
+          "output_tokens": 16,
+          "prompt_seconds": 3.287071943283081,
+          "stop_reason": "stop"
+        },
+        "expected_json_matches": false,
+        "first_chunk_seconds": 3.35173925,
+        "foreign_canary_present": null,
+        "label": "image",
+        "output_bytes": 50,
+        "producer_join_seconds": null,
+        "reasoning_bytes": 0,
+        "seconds": 3.599233083
+      },
+      {
+        "answer_contains_reasoning_delimiters": false,
+        "cancellation_requested": false,
+        "completion": {
+          "generate_seconds": 0.5896850824356079,
+          "input_tokens": 60,
+          "output_tokens": 42,
+          "prompt_seconds": 0.11796998977661133,
+          "stop_reason": "stop"
+        },
+        "expected_json_matches": true,
+        "first_chunk_seconds": 0.345077333,
+        "foreign_canary_present": null,
+        "label": "reasoning",
+        "output_bytes": 67,
+        "producer_join_seconds": null,
+        "reasoning_bytes": 30,
+        "seconds": 0.711145083
+      },
+      {
+        "answer_contains_reasoning_delimiters": false,
+        "cancellation_requested": true,
+        "completion": {},
+        "expected_json_matches": null,
+        "first_chunk_seconds": 0.097052292,
+        "foreign_canary_present": null,
+        "label": "cancellation",
+        "output_bytes": 1,
+        "producer_join_seconds": 0.015980292,
+        "reasoning_bytes": 0,
+        "seconds": 0.113073125
+      },
+      {
+        "answer_contains_reasoning_delimiters": false,
+        "cancellation_requested": false,
+        "completion": {
+          "generate_seconds": 0.25402605533599854,
+          "input_tokens": 49,
+          "output_tokens": 18,
+          "prompt_seconds": 0.10445499420166016,
+          "stop_reason": "stop"
+        },
+        "expected_json_matches": true,
+        "first_chunk_seconds": 0.105191334,
+        "foreign_canary_present": null,
+        "label": "after_cancellation",
+        "output_bytes": 63,
+        "producer_join_seconds": null,
+        "reasoning_bytes": 0,
+        "seconds": 0.363445209
+      }
+    ],
+    "runtime_revision": "c944f3c7dff879844967e737857c3d81d886331f"
+  }
+}
