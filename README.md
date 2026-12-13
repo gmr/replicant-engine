@@ -20,10 +20,13 @@ the host keeps a rebuildable projection. Scoped credentials, idempotent commands
 resumable event streams and separate encrypted reasoning storage are implemented.
 After selecting a life in the TUI, `status` shows its queue and budget,
 `decisions` shows policy outcomes and inference failures, and `more` pages the
-last timeline or decision view.
+last timeline or decision view. Global operators can use `host` to inspect the
+shared inference allowance. `pending` lists mutations whose outcome is unknown;
+`retry <id>` resends the original request safely within the current TUI session.
 
 The daemon runs a fixed reply provider through the bounded inference interface.
-Durable per-life token reservations, recorded decisions and failure events keep
+Durable host and per-life token reservations, bounded retries, recorded decisions
+and failure events keep
 continuity testable independently of model support. The [M1 guide](doc/m1-continuity.md)
 has the run commands, protocol, guarantees and remaining work. The
 [M0 report](doc/m0-feasibility.md) retains model compatibility measurements; the
@@ -44,6 +47,11 @@ it refuses to overwrite an existing token. Custom paths can be supplied with
 `just daemon` stays in the foreground until Ctrl-C.
 Optional arguments override the defaults: `just daemon <data-dir> <address> <delay-ms>`
 and `just tui <url> <token-file>`.
+
+To tune inference limits, copy `examples/engine.toml` to `data/engine/engine.toml`,
+edit it, and run `just config-check data/engine/engine.toml` before restarting the
+daemon. The file is optional; omitted fields retain defaults. Existing budget
+charges survive changes to these limits.
 
 ## Planned behavior
 
@@ -155,6 +163,7 @@ purge semantics remain open decisions in the PRD.
 - `doc/openapi.json`: implemented M1 HTTP contract.
 - `scripts/`: development scripts.
 - `scripts/probes/`: opt-in checkpoint inspection and MLX smoke probe.
+- `examples/engine.toml`: optional operator-owned inference and queue limits.
 - `examples/mara.toml`: the PRD's seed, accepted by `seed-check`.
 - `data/`: local runtime data, ignored by Git.
 

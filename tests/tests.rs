@@ -1,4 +1,5 @@
 mod clock;
+mod config;
 mod continuity;
 mod http;
 mod inference;

@@ -88,6 +88,8 @@ pub enum InferenceError {
     Cancelled,
     #[error("inference deadline exceeded")]
     Timeout,
+    #[error("inference provider temporarily unavailable")]
+    Unavailable,
     #[error("no scripted response for this request")]
     ScriptMismatch,
     #[error("invalid structured decision; output withheld")]

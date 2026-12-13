@@ -71,6 +71,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .await?
             .map_err(std::io::Error::other)?;
         }
+        ["config-check", path] => {
+            let config = replicant_engine::config::EngineConfig::read(Path::new(path))?;
+            println!("{}", serde_json::to_string_pretty(&config)?);
+        }
         ["seed-check", path] => {
             let source = std::fs::read_to_string(path)?;
             let timezone = iana_time_zone::get_timezone()?;
@@ -147,7 +151,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
         [] | ["--help"] => println!(
-            "replicant-engine\n  init <data-dir> <new-token-file>\n  serve <data-dir> <loopback-address:port> [scripted-delay-ms]\n  tui <http://127.0.0.1:port> <token-file>\n  credential <data-dir> <role> <life-id-or-*> <actor-id> <new-token-file>\n  seed-check <seed.toml>\n  demo\n  graph-probe <new-directory>"
+            "replicant-engine\n  init <data-dir> <new-token-file>\n  serve <data-dir> <loopback-address:port> [scripted-delay-ms]\n  tui <http://127.0.0.1:port> <token-file>\n  credential <data-dir> <role> <life-id-or-*> <actor-id> <new-token-file>\n  config-check <engine.toml>\n  seed-check <seed.toml>\n  demo\n  graph-probe <new-directory>"
         ),
         _ => return Err("unknown command; use --help".into()),
     }

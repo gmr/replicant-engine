@@ -8,6 +8,10 @@ test:
 compile:
     @cargo build --workspace --locked
 
+# Validate an engine configuration and print its effective limits.
+config-check path="examples/engine.toml":
+    @cargo run --locked -- config-check {{quote(path)}}
+
 # Initialize the local store and create a new private operator token (run once).
 initialize data_dir="data/engine" token_file="data/operator.token":
     @mkdir -p {{quote(parent_directory(absolute_path(token_file)))}}

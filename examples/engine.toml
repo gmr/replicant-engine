@@ -1,0 +1,10 @@
+# Optional operator configuration: copy to <data-dir>/engine.toml, then restart.
+# Omitted fields use these defaults. Token units are UTF-8 bytes for the fixture.
+context_tokens = 32768
+max_output_tokens = 1024
+timeout_ms = 61000
+max_inference_attempts = 3
+retry_backoff_ms = 1000
+max_pending_inputs = 64
+life_tokens_per_active_hour = 262144
+host_tokens_per_wall_hour = 524288

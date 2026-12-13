@@ -805,6 +805,34 @@
         ],
         "description": "Read-only inspection: does not wake the life, reserve work or append events. Removed lives return 404."
       }
+    },
+    "/v1/host/budget": {
+      "get": {
+        "summary": "Read aggregate host inference budget",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Committed result or authorized snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostBudget"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request/cursor"
+          },
+          "403": {
+            "description": "Missing credential or scope denied"
+          }
+        },
+        "x-roles": [
+          "operator"
+        ],
+        "description": "Requires a global operator grant (life_scope=*). Read-only totals contain no life IDs or private content. Wall-hour accounting clamps to the last committed reservation time after clock rollback."
+      }
     }
   },
   "components": {
@@ -1004,7 +1032,8 @@
           "work_state",
           "queue",
           "budget",
-          "latest_outcome"
+          "latest_outcome",
+          "inference_limits"
         ],
         "properties": {
           "life_id": {
@@ -1037,14 +1066,18 @@
               "queued",
               "processing",
               "paused",
-              "budget_exhausted"
+              "budget_exhausted",
+              "host_budget_exhausted",
+              "retry_backoff"
             ]
           },
           "queue": {
             "type": "object",
             "required": [
               "pending",
-              "processing"
+              "processing",
+              "delayed",
+              "next_retry_active_ms"
             ],
             "properties": {
               "pending": {
@@ -1054,6 +1087,16 @@
               "processing": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "delayed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "next_retry_active_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
               }
             }
           },
@@ -1133,6 +1176,45 @@
                 "type": "null"
               }
             ]
+          },
+          "inference_limits": {
+            "type": "object",
+            "required": [
+              "context_tokens",
+              "max_output_tokens",
+              "timeout_ms",
+              "max_pending_inputs",
+              "max_inference_attempts",
+              "retry_backoff_ms"
+            ],
+            "properties": {
+              "context_tokens": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "max_output_tokens": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "timeout_ms": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "max_pending_inputs": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "max_inference_attempts": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10
+              },
+              "retry_backoff_ms": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 60000
+              }
+            }
           }
         }
       },
@@ -1224,6 +1306,47 @@
           },
           "next_cursor": {
             "type": "string"
+          }
+        }
+      },
+      "HostBudget": {
+        "type": "object",
+        "required": [
+          "unit",
+          "limit",
+          "reserved",
+          "remaining",
+          "reservation_per_attempt",
+          "wall_hour",
+          "next_window_unix_ms"
+        ],
+        "properties": {
+          "unit": {
+            "const": "fixture_byte_tokens"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reserved": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "remaining": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reservation_per_attempt": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "wall_hour": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "next_window_unix_ms": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       }

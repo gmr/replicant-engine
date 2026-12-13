@@ -478,3 +478,99 @@ async fn operational_views_enforce_scope_page_results_and_exclude_private_conten
         );
     }
 }
+
+#[tokio::test]
+async fn host_budget_is_restricted_to_global_operators() {
+    let (_dir, store, token, _app, router, id) = fixture().await;
+    let (code, budget) = call(&router, "GET", "/v1/host/budget", &token, "", Value::Null).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(budget["limit"], 524288);
+    assert_eq!(budget["reserved"], 0);
+    for role in [
+        Role::Operator,
+        Role::Observer,
+        Role::Participant,
+        Role::Reasoning,
+    ] {
+        let scoped = store
+            .issue_credential(&Principal {
+                role,
+                life_scope: id.clone(),
+                ..owner()
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            call(&router, "GET", "/v1/host/budget", &scoped, "", Value::Null)
+                .await
+                .0,
+            StatusCode::FORBIDDEN
+        );
+    }
+    assert_eq!(
+        call(
+            &router,
+            "GET",
+            "/v1/host/budget",
+            "invalid",
+            "",
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
+async fn client_retry_replays_original_body_and_key_without_duplicate_delivery() {
+    use replicant_engine::tui::requests::RequestHistory;
+    let (_dir, store, token, _app, router, id) = fixture().await;
+    let mut history = RequestHistory::default();
+    let request = history
+        .prepare(
+            reqwest::Method::POST,
+            format!("/v1/threads/{id}/messages"),
+            Some(json!({"body":"private retry message"})),
+        )
+        .unwrap();
+    // The server committed; simulate losing its response by retaining the request.
+    let (_, first) = call(
+        &router,
+        request.method.as_str(),
+        &request.path,
+        &token,
+        &request.key,
+        request.body.clone().unwrap(),
+    )
+    .await;
+    assert!(
+        !history
+            .summary()
+            .to_string()
+            .contains("private retry message")
+    );
+    let retry = history.retry(&request.key).unwrap();
+    let (_, second) = call(
+        &router,
+        retry.method.as_str(),
+        &retry.path,
+        &token,
+        &retry.key,
+        retry.body.unwrap(),
+    )
+    .await;
+    assert_eq!(first, second);
+    assert_eq!(
+        store
+            .events(&owner(), &id, 0)
+            .await
+            .unwrap()
+            .iter()
+            .filter(|e| e.kind == "message")
+            .count(),
+        1
+    );
+    history.resolve(&request.key);
+    assert!(history.retry(&request.key).is_err());
+}

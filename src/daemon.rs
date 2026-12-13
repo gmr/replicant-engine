@@ -169,6 +169,7 @@ pub fn router(app: App) -> Router {
             get(|| async { Json(json!({"status":"ok", "provider":"scripted-fixture"})) }),
         )
         .route("/v1/me", get(me))
+        .route("/v1/host/budget", get(host_budget))
         .route("/v1/replicants", post(create).get(list))
         .route("/v1/replicants/{id}", get(show).delete(remove))
         .route("/v1/replicants/{id}/pause", post(pause))
@@ -267,6 +268,13 @@ async fn timeline(
     let events = app.store.events(&p, &id, after).await?;
     let next = events.last().map_or(after, |e| e.sequence);
     value(json!({"items": events, "next_cursor": app.store.encode_cursor(&p, &id, next)?}))
+}
+async fn host_budget(State(app): State<App>, headers: HeaderMap) -> ApiResult {
+    value(
+        app.store
+            .inspect_host_budget(&principal(&app, &headers).await?)
+            .await?,
+    )
 }
 async fn inspect_status(
     State(app): State<App>,

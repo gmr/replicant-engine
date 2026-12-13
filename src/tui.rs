@@ -1,4 +1,5 @@
 //! Basic creator/management client. Every operation goes through HTTP.
+pub mod requests;
 use crossterm::{
     event::{self, Event, KeyCode, KeyEventKind},
     execute,
@@ -55,6 +56,7 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
     execute!(io::stdout(), EnterAlternateScreen)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     let mut input = String::new();
+    let mut history = requests::RequestHistory::default();
     let mut scroll = 0u16;
     let mut next_cursor = String::new();
     let mut page_kind = "timeline";
@@ -63,7 +65,7 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
     loop {
         terminal.draw(|frame| {
             let regions = Layout::vertical([Constraint::Length(6), Constraint::Min(2), Constraint::Length(3)]).split(frame.area());
-            frame.render_widget(Paragraph::new(format!("replicant-engine · {identity}\nSelected: {}\nlist | create <path> | select <id> | say <text> | timeline | status | decisions | more | pause | resume | remove | quit · PgUp/PgDn", sanitize(&selected))).wrap(Wrap { trim: true }).block(Block::bordered()), regions[0]);
+            frame.render_widget(Paragraph::new(format!("replicant-engine · {identity}\nSelected: {}\nlist | host | create <path> | select <id> | say <text> | timeline | status | decisions | more | pause | resume | remove | pending | retry <id> | quit · PgUp/PgDn", sanitize(&selected))).wrap(Wrap { trim: true }).block(Block::bordered()), regions[0]);
             frame.render_widget(Paragraph::new(sanitize(&output)).wrap(Wrap { trim: false }).scroll((scroll, 0)).block(Block::bordered().title("Authorized API response")), regions[1]);
             frame.render_widget(Paragraph::new(sanitize(&input)).block(Block::bordered().title("Command")), regions[2]);
         })?;
@@ -101,56 +103,114 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
                         }
                         continue;
                     }
-                    let request: Result<(Method, String, Option<Value>), String> = match cmd {
-                        "list" => Ok((Method::GET, "/v1/replicants".into(), None)),
-                        "create" => std::fs::read_to_string(arg)
-                            .map(|seed| {
-                                (
-                                    Method::POST,
-                                    "/v1/replicants".into(),
-                                    Some(json!({"seed": seed})),
-                                )
-                            })
-                            .map_err(|_| "Cannot read seed file.".into()),
-                        _ if selected.is_empty() => Err("Select a life first.".into()),
-                        "say" => Ok((
-                            Method::POST,
-                            format!("/v1/threads/{selected}/messages"),
-                            Some(json!({"body":arg})),
-                        )),
-                        "timeline" | "status" | "decisions" => Ok((
-                            Method::GET,
-                            format!("/v1/replicants/{selected}/{cmd}"),
-                            None,
-                        )),
-                        "more" if !next_cursor.is_empty() => Ok((
-                            Method::GET,
-                            format!("/v1/replicants/{selected}/{page_kind}?cursor={next_cursor}"),
-                            None,
-                        )),
-                        "pause" | "resume" => Ok((
-                            Method::POST,
-                            format!("/v1/replicants/{selected}/{cmd}"),
-                            None,
-                        )),
-                        "remove" => {
-                            Ok((Method::DELETE, format!("/v1/replicants/{selected}"), None))
-                        }
-                        _ => Err("Unknown command.".into()),
+                    if cmd == "pending" {
+                        output = serde_json::to_string_pretty(&history.summary())?;
+                        continue;
+                    }
+                    let request = if cmd == "retry" {
+                        history.retry(arg).map_err(str::to_owned)
+                    } else {
+                        let request: Result<(Method, String, Option<Value>), String> = match cmd {
+                            "list" => Ok((Method::GET, "/v1/replicants".into(), None)),
+                            "host" => Ok((Method::GET, "/v1/host/budget".into(), None)),
+                            "create" => std::fs::read_to_string(arg)
+                                .map(|seed| {
+                                    (
+                                        Method::POST,
+                                        "/v1/replicants".into(),
+                                        Some(json!({"seed": seed})),
+                                    )
+                                })
+                                .map_err(|_| "Cannot read seed file.".into()),
+                            _ if selected.is_empty() => Err("Select a life first.".into()),
+                            "say" => Ok((
+                                Method::POST,
+                                format!("/v1/threads/{selected}/messages"),
+                                Some(json!({"body":arg})),
+                            )),
+                            "timeline" | "status" | "decisions" => Ok((
+                                Method::GET,
+                                format!("/v1/replicants/{selected}/{cmd}"),
+                                None,
+                            )),
+                            "more" if !next_cursor.is_empty() => Ok((
+                                Method::GET,
+                                format!(
+                                    "/v1/replicants/{selected}/{page_kind}?cursor={next_cursor}"
+                                ),
+                                None,
+                            )),
+                            "pause" | "resume" => Ok((
+                                Method::POST,
+                                format!("/v1/replicants/{selected}/{cmd}"),
+                                None,
+                            )),
+                            "remove" => {
+                                Ok((Method::DELETE, format!("/v1/replicants/{selected}"), None))
+                            }
+                            _ => Err("Unknown command.".into()),
+                        };
+                        request.and_then(|(method, path, body)| {
+                            history.prepare(method, path, body).map_err(str::to_owned)
+                        })
                     };
                     output = match request {
                         Err(message) => message,
-                        Ok((method, path, body)) => {
+                        Ok(request) => {
                             let mut req = client
-                                .request(method, format!("{}{path}", url.trim_end_matches('/')))
+                                .request(
+                                    request.method.clone(),
+                                    format!("{}{}", url.trim_end_matches('/'), request.path),
+                                )
                                 .bearer_auth(token.trim())
-                                .header("Idempotency-Key", Uuid::new_v4().to_string());
-                            if let Some(body) = body {
-                                req = req.json(&body);
+                                .header("Idempotency-Key", &request.key);
+                            if let Some(body) = &request.body {
+                                req = req.json(body);
                             }
+                            let uncertain = if request.method == Method::GET {
+                                "Read failed. Try the command again.".to_string()
+                            } else {
+                                format!(
+                                    "Outcome unknown. Use retry {} to resend the same request. Pending requests are retained until this TUI exits.",
+                                    request.key
+                                )
+                            };
                             match req.send() {
-                                Ok(response) => { let status = response.status(); match response.json::<Value>() { Ok(body) => { if let Some(cursor) = body["next_cursor"].as_str() { next_cursor = cursor.to_owned(); if cmd == "timeline" || cmd == "decisions" { page_kind = if cmd == "decisions" { "decisions" } else { "timeline" }; } } format!("{status}\n{}", serde_json::to_string_pretty(&body)?) }, Err(_) => "Invalid API response.".into() } }
-                                Err(_) => "Request failed. The daemon may be unavailable; a mutation's outcome may be unknown.".into()
+                                Ok(response) => {
+                                    let status = response.status();
+                                    match response.json::<Value>() {
+                                        Ok(body) => {
+                                            if !status.is_server_error()
+                                                && status != reqwest::StatusCode::REQUEST_TIMEOUT
+                                            {
+                                                history.resolve(&request.key);
+                                            }
+                                            if let Some(cursor) = body["next_cursor"].as_str() {
+                                                next_cursor = cursor.to_owned();
+                                                if cmd == "timeline" || cmd == "decisions" {
+                                                    page_kind = if cmd == "decisions" {
+                                                        "decisions"
+                                                    } else {
+                                                        "timeline"
+                                                    };
+                                                }
+                                            }
+                                            let suffix = if status.is_server_error()
+                                                || status == reqwest::StatusCode::REQUEST_TIMEOUT
+                                            {
+                                                format!("\n{uncertain}")
+                                            } else {
+                                                String::new()
+                                            };
+                                            format!(
+                                                "{status}\n{}{suffix}",
+                                                serde_json::to_string_pretty(&body)?
+                                            )
+                                        }
+                                        Err(_) => uncertain,
+                                    }
+                                }
+                                Err(_) => uncertain,
                             }
                         }
                     };

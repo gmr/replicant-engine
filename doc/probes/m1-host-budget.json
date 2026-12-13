@@ -1,0 +1,16 @@
+{
+  "pause_ms": 3.27,
+  "sigkill_restarts": 2,
+  "messages": 2,
+  "reply_audits": 1,
+  "receipt_stable": true,
+  "creator_preserved": true,
+  "tui_host_rendered": true,
+  "tui_list_rendered": true,
+  "tui_status_rendered": true,
+  "tui_decisions_rendered": true,
+  "tui_decisions_paged": true,
+  "rust_tests_passed": 37,
+  "python_tests_passed": 6,
+  "scope": "Disposable loopback daemon and PTY; host budget inspection and lifecycle recovery; no user data used."
+}

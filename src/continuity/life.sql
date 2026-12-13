@@ -68,4 +68,10 @@ CREATE TABLE IF NOT EXISTS decisions (
     usage TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
-PRAGMA user_version = 2;
+CREATE TABLE IF NOT EXISTS inbox_attempts (
+    receipt_id TEXT PRIMARY KEY REFERENCES inbox(receipt_id),
+    reservation_id TEXT NOT NULL,
+    failure_count INTEGER NOT NULL DEFAULT 0,
+    retry_after_active_ms INTEGER NOT NULL DEFAULT 0
+);
+PRAGMA user_version = 3;

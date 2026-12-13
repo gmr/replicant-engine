@@ -24,6 +24,7 @@ TUI commands:
 ```text
 create examples/mara.toml
 list
+host
 select <life-id>
 say Hello Mara
 timeline
@@ -54,8 +55,8 @@ synchronous writes; SQLx executes SQLite work on dedicated threads. A transactio
 checks authoritative state before accepting input, committing a reply or handling
 lifecycle changes. No transaction spans the delayed fixture generation.
 
-The host SQLite file contains credential hashes and an ID/status/epoch projection
-only. It contains no seed, messages or reasoning. Startup enumerates life stores,
+The host SQLite file contains credential hashes, an ID/status/epoch projection
+and an opaque token-reservation ledger. It contains no seed, messages or reasoning. Startup enumerates life stores,
 increments live epochs, resets abandoned claims and rebuilds host rows from
 life authority. No model call or delivery is performed by the recovery operation.
 The worker can then process accepted, unfinished inputs once the life is running.
@@ -159,14 +160,13 @@ receipt survived, and history contained exactly one input, one reply and one
 reply policy audit. A pseudo-terminal run authenticated the TUI, rendered Mara
 in the list and exited normally. This is a local observation, not a general
 latency guarantee. The provider/budget extension adds recovery, exhaustion,
-invalid-output and schema upgrade tests; all 32 Rust tests and six offline Python
-tests pass, along with formatting and Clippy with warnings denied.
+invalid-output, schema upgrade and host-budget tests; all 45 Rust tests and six
+offline Python tests pass, along with formatting and Clippy with warnings denied.
 
 The worker runs one fixture at a time, rotates eligible life claims and bounds
-each inbox at 64 pending/processing inputs. Request bodies and pages are bounded.
-Host aggregate budgets, configurable limits, policy evidence for arbitrary
-proposals, first-wake scheduling, richer contact/thread
-controls, reasoning retention automation, migration/backup tooling and launchd
+each inbox at 64 pending/processing inputs by default. Request bodies and pages are bounded.
+Policy evidence for arbitrary proposals, first-wake scheduling,
+richer contact/thread controls, reasoning retention automation, migration/backup tooling and launchd
 integration remain M1/later work. The TUI is deliberately a small HTTP client,
 not the final participant/observer experience. Model support is not blocking any
 of this continuity work.
@@ -185,7 +185,7 @@ policy evaluator for general model output.
 
 Each claim reserves 32,768 byte tokens against a 262,144-token allowance per
 active-life hour (eight attempts). The fixture uses exact UTF-8 byte counting,
-with a 1,024-token output cap. These are fixed incoming-message demonstration
+with a 1,024-token output cap. These are default incoming-message demonstration
 limits, separate from the PRD's future autonomous-decision allowance. Reservations
 are committed alongside claims and are never refunded, including cancellation,
 invalid output and crashes. This conservative accounting prevents restart loops
@@ -195,12 +195,13 @@ that window. Running downtime counts as elapsed active time on recovery.
 `work_reserved` observer events expose the remaining allowance and next window
 in active milliseconds. Reads and lifecycle controls never reserve inference.
 
-Provider failures append a content-free `inference_failed` event and complete the
-input without a reply or automatic retry. A future bounded repair/backoff policy
-is still needed. Decisions and reported usage are stored privately alongside the
+Provider failures append a content-free `inference_failed` event. Timeouts and
+temporary provider unavailability get bounded retries with durable backoff; other
+errors complete the input without a reply. Schema-repair prompting remains future
+work. Decisions and reported usage are stored privately alongside the
 atomic reply transaction; reported usage does not reduce the reservation.
-Existing life stores upgrade transactionally to schema version 2 by adding these
-tables. Host schema remains version 1. No aggregate host budget is implemented yet.
+Existing life stores upgrade transactionally to schema version 3, adding budget,
+decision and attempt-tracking tables. Host stores upgrade transactionally to version 2 for the aggregate budget ledger.
 
 ## Operational inspection
 
@@ -228,3 +229,112 @@ The [inspection smoke result](probes/m1-inspection.json) records a disposable
 loopback run with two SIGKILL restarts and a real TUI pseudo-terminal. Status,
 decisions and pagination rendered successfully; pause acknowledged in 1.95 ms.
 This is a local measurement, not a latency guarantee.
+
+## Host inference allowance
+
+The shared host has a default allowance of 524,288 fixture byte tokens per wall-clock
+hour: sixteen full-context attempts across all lives. Each attempt still needs
+its own per-life active-hour allowance. `status` shows `host_budget_exhausted`
+when a pending life has its own allowance but the host has none. Paused lives stay
+paused, and in-progress reservations may finish after the allowance is exhausted.
+Pending inputs remain durable until a future window. Lifecycle controls and reads
+consume no tokens. Limits are configurable demonstration defaults.
+
+Use `host` in the TUI or `GET /v1/host/budget` to see the shared allowance, reserved
+and remaining tokens, and the next window in Unix milliseconds. This requires a
+global operator credential. Scoped operators and observers see only whether their
+life is blocked; they cannot read aggregate host usage.
+
+A claim first commits an opaque host reservation, then commits its corresponding
+life reservation and lifecycle-fenced claim. These are separate transactions.
+Failure or a crash between them retains the host charge without running inference;
+recovery never refunds it. This deliberately permits overcharging, not overspending.
+The host ledger stores no life IDs, message bodies, prompts or decision payloads.
+A persisted clock high-water mark prevents clock rollback from reopening an earlier
+budget window. Host projections can still be rebuilt independently of this ledger.
+Backups must preserve the host budget ledger along with credentials and life stores.
+Upgrading a version-1 host starts the new aggregate ledger empty; existing per-life
+reservations remain enforced.
+
+Tests cover fair allocation across three lives, twenty concurrent claim requests,
+restart and clock rollback, a forced life-commit failure after host charging,
+version-1 migration and scope restrictions on host inspection.
+
+The [host-budget smoke result](probes/m1-host-budget.json) records a disposable
+run with the `host`, `status`, `decisions` and pagination commands rendered in a
+real TUI pseudo-terminal, plus two SIGKILL restarts. Pause acknowledged in 3.27 ms
+in that local run; this is not a latency guarantee.
+
+## Configuring the daemon
+
+An optional `<data-dir>/engine.toml` configures inference and queue limits. Copy
+`examples/engine.toml` to `data/engine/engine.toml`, edit it, then validate:
+
+```sh
+just config-check data/engine/engine.toml
+```
+
+The checker prints the effective configuration without opening stores. Restart
+`just daemon` to apply changes; there is no hot reload. Missing configuration or
+omitted fields use defaults. Unknown fields, invalid types and out-of-range values
+fail startup before the lock, database migrations or recovery mutations. Files
+are limited to 64 KiB. Configuration cannot change model identity or policy.
+
+| Setting | Default | Accepted values |
+| --- | ---: | --- |
+| `context_tokens` | 32,768 | 2–1,048,576 |
+| `max_output_tokens` | 1,024 | Positive and smaller than context |
+| `timeout_ms` | 61,000 | 1–300,000 |
+| `max_inference_attempts` | 3 | 1–10 failed attempts before stopping retries |
+| `retry_backoff_ms` | 1,000 | 1–60,000 |
+| `max_pending_inputs` | 64 | 1–1,024 |
+| `life_tokens_per_active_hour` | 262,144 | At least one context; at most 1,000,000,000 |
+| `host_tokens_per_wall_hour` | 524,288 | At least one context; at most 1,000,000,000 |
+
+The reservation per attempt equals `context_tokens`. The request profile, provider
+bounds and response validation use the same configuration. Token units remain
+UTF-8 bytes for the fixture. A context too small for the visible identity, laws
+and incoming message produces a bounded inference failure; a timeout shorter than
+the fixture delay likewise fails the attempt.
+
+Existing reservations keep their original token amounts after a limit or context
+change. Lowering a limit below usage blocks new claims until a future window;
+raising it allows work within the new ceiling. Reducing the queue limit preserves
+accepted inputs but blocks new deliveries while the queue is full. Pausing and
+removal remain available. `status` reports effective context, output, timeout and
+queue settings; `status` and `host` show current budget ceilings.
+
+## Failure recovery and safe client retries
+
+Timeouts and temporary provider unavailability may retry the same accepted input.
+By default, retries stop after three reported failures. The first delay is one
+second of active-life time; subsequent delays double up to a 60-second ceiling.
+Failure count and due time are persisted in the life store. Pause freezes the
+countdown, restart preserves it, and removal cancels the pending input. Other
+eligible messages can run while a retry waits. Malformed output, invalid requests,
+missing scripts and context/output budget errors are terminal. Cancellation does
+not count as a reported failure, but every new claim still charges both budgets.
+
+Each claim has a distinct reservation ID as well as its lifecycle epoch. Result
+commits, failure handling, cancellation release, prompt construction and reasoning
+capture reject an earlier attempt after a replacement claim. This also fences late
+results from two attempts within the same epoch. `status` reports `retry_backoff`,
+delayed queue count and the next retry time in active milliseconds. Failure entries
+in `decisions` retain their own null action/usage even if a later attempt succeeds.
+
+The TUI retains up to 64 uncertain mutations in memory, including their original
+method, path, body and idempotency key. Transport errors, invalid response bodies,
+HTTP 408 and server errors leave the request available for replay. Use `pending`
+to list IDs and `retry <id>` to resend an identical request; changing the selected
+life does not change the saved target. A valid successful response or definitive
+client-error response resolves it. Do not retype the original mutation to retry it,
+since that creates a new key. Reads do not consume pending-mutation slots.
+
+This client history lasts only until the TUI exits; it is not a durable credential
+or request spool. After restarting a client, inspect the timeline to determine an
+uncertain outcome. The server's receipts remain durable independently of the TUI.
+
+The [retry smoke report](probes/m1-retry.json) records a dropped response after
+server acceptance, followed by a TUI retry returning the original receipt with
+one input event. It also covers two forced daemon restarts and operational TUI
+views. Pause took 1.88 ms in that disposable local run, not a latency guarantee.

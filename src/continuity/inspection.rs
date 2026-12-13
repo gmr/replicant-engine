@@ -34,13 +34,24 @@ impl Store {
             sqlx::query_scalar("SELECT COUNT(*) FROM inbox WHERE job_status = 'processing'")
                 .fetch_one(&mut *tx)
                 .await?;
-        let remaining = (WORK_TOKEN_LIMIT - reserved).max(0);
+        let delayed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM inbox JOIN inbox_attempts USING (receipt_id) WHERE job_status = 'pending' AND retry_after_active_ms > ?")
+            .bind(active_ms).fetch_one(&mut *tx).await?;
+        let next_retry: Option<i64> = sqlx::query_scalar("SELECT MIN(retry_after_active_ms) FROM inbox JOIN inbox_attempts USING (receipt_id) WHERE job_status = 'pending' AND retry_after_active_ms > ?")
+            .bind(active_ms).fetch_one(&mut *tx).await?;
+        let remaining = (self.config.life_tokens_per_active_hour - reserved).max(0);
+        let host_budget = self.host_budget_snapshot().await?;
+        let host_exhausted =
+            host_budget["remaining"].as_i64().ok_or(Error::Invalid)? < self.config.reservation();
         let work_state = if life.status == "paused" {
             "paused"
         } else if processing > 0 {
             "processing"
-        } else if pending > 0 && remaining < WORK_RESERVATION {
+        } else if pending > 0 && remaining < self.config.reservation() {
             "budget_exhausted"
+        } else if pending > 0 && host_exhausted {
+            "host_budget_exhausted"
+        } else if pending > 0 && delayed == pending {
+            "retry_backoff"
         } else if pending > 0 {
             "queued"
         } else {
@@ -62,10 +73,11 @@ impl Store {
         Ok(
             json!({"life_id": id, "name": life.name, "lifecycle_status": life.status,
             "epoch": life.epoch, "sequence": life.sequence, "active_ms": active_ms,
-            "work_state": work_state, "queue": {"pending": pending, "processing": processing},
-            "budget": {"unit": "fixture_byte_tokens", "limit": WORK_TOKEN_LIMIT,
-                "reserved": reserved, "remaining": remaining, "reservation_per_attempt": WORK_RESERVATION,
+            "work_state": work_state, "queue": {"pending": pending, "processing": processing, "delayed": delayed, "next_retry_active_ms": next_retry},
+            "budget": {"unit": "fixture_byte_tokens", "limit": self.config.life_tokens_per_active_hour,
+                "reserved": reserved, "remaining": remaining, "reservation_per_attempt": self.config.reservation(),
                 "active_hour": active_hour, "next_window_active_ms": (active_hour + 1) * 3_600_000},
+            "inference_limits": {"context_tokens": self.config.context_tokens, "max_output_tokens": self.config.max_output_tokens, "timeout_ms": self.config.timeout_ms, "max_inference_attempts": self.config.max_inference_attempts, "retry_backoff_ms": self.config.retry_backoff_ms, "max_pending_inputs": self.config.max_pending_inputs},
             "latest_outcome": latest_outcome}),
         )
     }
@@ -86,7 +98,7 @@ impl Store {
         let rows = sqlx::query(
             "SELECT e.event_seq, e.observed_at, e.cause_id, e.event_kind, e.payload,
                     d.epoch, d.decision, d.usage
-             FROM events AS e LEFT JOIN decisions AS d ON d.decision_id = e.cause_id
+             FROM events AS e LEFT JOIN decisions AS d ON d.decision_id = e.cause_id AND e.event_kind = 'policy_audit'
              WHERE e.event_seq > ? AND e.event_kind IN ('policy_audit', 'inference_failed')
              ORDER BY e.event_seq LIMIT 100",
         )

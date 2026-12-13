@@ -1,0 +1,17 @@
+{
+  "pause_ms": 1.88,
+  "sigkill_restarts": 2,
+  "messages": 2,
+  "reply_audits": 1,
+  "receipt_stable": true,
+  "creator_preserved": true,
+  "lost_response_retried_once": true,
+  "tui_host_rendered": true,
+  "tui_list_rendered": true,
+  "tui_status_rendered": true,
+  "tui_decisions_rendered": true,
+  "tui_decisions_paged": true,
+  "rust_tests_passed": 45,
+  "python_tests_passed": 6,
+  "scope": "Disposable loopback daemon, response-dropping proxy and PTY; same-key retry returned the original receipt with one input event; no user data used."
+}

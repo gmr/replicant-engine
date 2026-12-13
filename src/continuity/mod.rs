@@ -1,7 +1,6 @@
 //! Durable M1 continuity. Life SQLite transactions are the authorization fence.
+mod budget;
 mod inspection;
-const WORK_RESERVATION: i64 = 32768;
-const WORK_TOKEN_LIMIT: i64 = 262144;
 use std::{
     collections::BTreeMap,
     fs::OpenOptions,
@@ -32,12 +31,15 @@ use uuid::Uuid;
 
 use crate::{
     clock::Clock,
+    config::EngineConfig,
     policy::{self, Action, ActionKind, Context, Proposal, Risk},
     seed::{Creator, Seed},
 };
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error(transparent)]
+    Configuration(#[from] crate::config::ConfigError),
     #[error("access denied")]
     Denied,
     #[error("not found")]
@@ -115,6 +117,7 @@ pub struct Event {
 pub struct Job {
     pub life_id: String,
     pub receipt_id: String,
+    pub reservation_id: String,
     pub epoch: i64,
     pub creator_id: String,
 }
@@ -129,6 +132,7 @@ impl Clock for WallClock {
 }
 pub struct Store {
     root: PathBuf,
+    config: EngineConfig,
     host: SqlitePool,
     lives: RwLock<BTreeMap<String, SqlitePool>>,
     key: [u8; 32],
@@ -187,6 +191,7 @@ impl Store {
         Self::with_clock(root, Arc::new(WallClock)).await
     }
     pub async fn with_clock(root: &Path, clock: Arc<dyn Clock + Send + Sync>) -> Result<Arc<Self>> {
+        let config = EngineConfig::load(root)?;
         std::fs::create_dir_all(root.join("lives"))?;
         std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700))?;
         let lock = OpenOptions::new()
@@ -219,7 +224,7 @@ impl Store {
             file.sync_all()?;
             bytes
         };
-        let host = connect(&root.join("host.sqlite"), include_str!("host.sql"), 1).await?;
+        let host = connect(&root.join("host.sqlite"), include_str!("host.sql"), 2).await?;
         let mut lives = BTreeMap::new();
         for entry in std::fs::read_dir(root.join("lives"))? {
             let entry = entry?;
@@ -230,7 +235,7 @@ impl Store {
             let pool = connect(
                 &entry.path().join("life.sqlite"),
                 include_str!("life.sql"),
-                2,
+                3,
             )
             .await?;
             let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM identity")
@@ -242,6 +247,7 @@ impl Store {
         }
         let store = Arc::new(Self {
             root: root.into(),
+            config,
             host,
             lives: RwLock::new(lives),
             key,
@@ -415,7 +421,7 @@ impl Store {
         let dir = self.root.join("lives").join(&id);
         std::fs::create_dir_all(&dir)?;
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
-        let pool = connect(&dir.join("life.sqlite"), include_str!("life.sql"), 2).await?;
+        let pool = connect(&dir.join("life.sqlite"), include_str!("life.sql"), 3).await?;
         let creator = Creator {
             id: p.actor_id.clone(),
             display_name: p.display_name.clone(),
@@ -541,7 +547,7 @@ impl Store {
         )
         .fetch_one(&mut *tx)
         .await?;
-        if count >= 64 {
+        if count >= self.config.max_pending_inputs as i64 {
             return Err(Error::Overloaded);
         }
         tick(&mut tx, self.now()).await?;
@@ -581,7 +587,7 @@ impl Store {
             let reserved: i64 = sqlx::query_scalar(
                 "SELECT COALESCE(SUM(reserved_tokens), 0) FROM work_reservations WHERE active_hour = ?",
             ).bind(life.active_ms / 3_600_000).fetch_one(&mut *tx).await?;
-            if reserved + WORK_RESERVATION > WORK_TOKEN_LIMIT {
+            if reserved + self.config.reservation() > self.config.life_tokens_per_active_hour {
                 continue;
             }
             let active: i64 =
@@ -591,18 +597,26 @@ impl Store {
             if active != 0 {
                 continue;
             }
-            let receipt: Option<String> = sqlx::query_scalar("SELECT receipt_id FROM inbox WHERE job_status = 'pending' ORDER BY created_at, receipt_id LIMIT 1").fetch_optional(&mut *tx).await?;
+            let receipt: Option<String> = sqlx::query_scalar("SELECT i.receipt_id FROM inbox AS i LEFT JOIN inbox_attempts AS a USING (receipt_id) WHERE i.job_status = 'pending' AND COALESCE(a.retry_after_active_ms, 0) <= ? ORDER BY i.created_at, i.receipt_id LIMIT 1").bind(life.active_ms).fetch_optional(&mut *tx).await?;
             if let Some(receipt) = receipt {
+                let reservation_id = Uuid::new_v4().to_string();
+                // Host commits first. A crash may overcharge, but never creates
+                // unbudgeted inference. The life transaction remains the fence.
+                if !self.reserve_host_tokens(&reservation_id).await? {
+                    return Ok(None);
+                }
                 sqlx::query("UPDATE inbox SET job_status = 'processing', claim_epoch = ? WHERE receipt_id = ?").bind(life.epoch).bind(&receipt).execute(&mut *tx).await?;
                 sqlx::query("INSERT INTO work_reservations (reservation_id, receipt_id, epoch, active_hour, reserved_tokens) VALUES (?, ?, ?, ?, ?)")
-                    .bind(Uuid::new_v4().to_string()).bind(&receipt).bind(life.epoch)
-                    .bind(life.active_ms / 3_600_000).bind(WORK_RESERVATION).execute(&mut *tx).await?;
+                    .bind(&reservation_id).bind(&receipt).bind(life.epoch)
+                    .bind(life.active_ms / 3_600_000).bind(self.config.reservation()).execute(&mut *tx).await?;
+                sqlx::query("INSERT INTO inbox_attempts (receipt_id, reservation_id) VALUES (?, ?) ON CONFLICT(receipt_id) DO UPDATE SET reservation_id = excluded.reservation_id")
+                    .bind(&receipt).bind(&reservation_id).execute(&mut *tx).await?;
                 event(
                     &mut tx,
                     "work_reserved",
                     "observer",
                     &receipt,
-                    json!({"reserved_tokens": WORK_RESERVATION, "remaining_tokens": WORK_TOKEN_LIMIT - reserved - WORK_RESERVATION,
+                    json!({"reserved_tokens": self.config.reservation(), "remaining_tokens": self.config.life_tokens_per_active_hour - reserved - self.config.reservation(),
                         "next_window_active_ms": (life.active_ms / 3_600_000 + 1) * 3_600_000}),
                 )
                 .await?;
@@ -610,6 +624,7 @@ impl Store {
                 return Ok(Some(Job {
                     life_id: id.to_string(),
                     receipt_id: receipt,
+                    reservation_id,
                     epoch: life.epoch,
                     creator_id: life.creator_id,
                 }));
@@ -618,7 +633,7 @@ impl Store {
         Ok(None)
     }
     pub async fn release(&self, job: &Job) -> Result<()> {
-        sqlx::query("UPDATE inbox SET job_status = 'pending', claim_epoch = NULL WHERE receipt_id = ? AND claim_epoch = ? AND job_status = 'processing'").bind(&job.receipt_id).bind(job.epoch).execute(&self.pool(&job.life_id).await?).await?;
+        sqlx::query("UPDATE inbox SET job_status = 'pending', claim_epoch = NULL WHERE receipt_id = ? AND claim_epoch = ? AND job_status = 'processing' AND EXISTS (SELECT 1 FROM inbox_attempts WHERE receipt_id = inbox.receipt_id AND reservation_id = ?)").bind(&job.receipt_id).bind(job.epoch).bind(&job.reservation_id).execute(&self.pool(&job.life_id).await?).await?;
         Ok(())
     }
     /// Builds context only from the claimed life and its visible identity.
@@ -629,8 +644,8 @@ impl Store {
         if life.status != "running" || life.epoch != job.epoch {
             return Err(Error::Stale);
         }
-        let body: String = sqlx::query_scalar("SELECT body FROM inbox WHERE receipt_id = ? AND claim_epoch = ? AND job_status = 'processing'")
-            .bind(&job.receipt_id).bind(job.epoch).fetch_optional(&mut *tx).await?.ok_or(Error::Stale)?;
+        let body: String = sqlx::query_scalar("SELECT body FROM inbox WHERE receipt_id = ? AND claim_epoch = ? AND job_status = 'processing' AND EXISTS (SELECT 1 FROM inbox_attempts WHERE receipt_id = inbox.receipt_id AND reservation_id = ?)")
+            .bind(&job.receipt_id).bind(job.epoch).bind(&job.reservation_id).fetch_optional(&mut *tx).await?.ok_or(Error::Stale)?;
         let visible: String = sqlx::query_scalar("SELECT visible_identity FROM identity")
             .fetch_one(&mut *tx)
             .await?;
@@ -646,13 +661,13 @@ impl Store {
                 template_version: "visible-message-v1".into(),
                 temperature: 0.0,
                 seed: 0,
-                context_tokens: 32768,
-                max_output_tokens: 1024,
-                timeout_ms: 61000,
+                context_tokens: self.config.context_tokens,
+                max_output_tokens: self.config.max_output_tokens,
+                timeout_ms: self.config.timeout_ms,
             },
         })
     }
-    /// Terminal provider failures are recorded without storing raw output.
+    /// Retry transient failures with durable active-time backoff; withhold raw output.
     pub async fn fail_inference(
         &self,
         job: &Job,
@@ -664,18 +679,42 @@ impl Store {
         if life.status != "running" || life.epoch != job.epoch {
             return Err(Error::Stale);
         }
-        let changed = sqlx::query("UPDATE inbox SET job_status = 'done' WHERE receipt_id = ? AND claim_epoch = ? AND job_status = 'processing'")
-            .bind(&job.receipt_id).bind(job.epoch).execute(&mut *tx).await?.rows_affected();
-        if changed == 1 {
-            event(
-                &mut tx,
-                "inference_failed",
-                "observer",
-                &job.receipt_id,
-                json!({"error": error.to_string()}),
-            )
+        let failures: Option<i64> = sqlx::query_scalar("SELECT a.failure_count FROM inbox_attempts AS a JOIN inbox AS i USING (receipt_id) WHERE a.receipt_id = ? AND a.reservation_id = ? AND i.claim_epoch = ? AND i.job_status = 'processing'")
+            .bind(&job.receipt_id).bind(&job.reservation_id).bind(job.epoch).fetch_optional(&mut *tx).await?;
+        let Some(failures) = failures else {
+            return Err(Error::Stale);
+        };
+        let failures = failures + 1;
+        let transient = matches!(
+            error,
+            crate::inference::InferenceError::Timeout
+                | crate::inference::InferenceError::Unavailable
+        );
+        let retry = transient && failures < i64::from(self.config.max_inference_attempts);
+        tick(&mut tx, self.now()).await?;
+        let active_ms = state(&mut tx).await?.active_ms;
+        let delay = self
+            .config
+            .retry_backoff_ms
+            .saturating_mul(1u64 << (failures - 1).min(10))
+            .min(60000);
+        let next = active_ms.saturating_add(delay as i64);
+        sqlx::query("UPDATE inbox_attempts SET failure_count = ?, retry_after_active_ms = ? WHERE receipt_id = ?")
+            .bind(failures).bind(if retry { next } else { 0 }).bind(&job.receipt_id).execute(&mut *tx).await?;
+        sqlx::query("UPDATE inbox SET job_status = ?, claim_epoch = NULL WHERE receipt_id = ?")
+            .bind(if retry { "pending" } else { "done" })
+            .bind(&job.receipt_id)
+            .execute(&mut *tx)
             .await?;
-        }
+        event(
+            &mut tx,
+            "inference_failed",
+            "observer",
+            &job.receipt_id,
+            json!({"error": error.to_string(), "failure_count": failures, "retry_scheduled": retry,
+                "retry_after_active_ms": if retry { Some(next) } else { None }}),
+        )
+        .await?;
         tx.commit().await?;
         Ok(())
     }
@@ -703,13 +742,23 @@ impl Store {
         if response.life_id != job.life_id || response.epoch != job.epoch as u64 {
             return Err(Error::Stale);
         }
-        if response.usage.input_tokens > 31744 || response.usage.output_tokens > 1024 {
+        if response.usage.input_tokens > self.config.context_tokens - self.config.max_output_tokens
+            || response.usage.output_tokens > self.config.max_output_tokens
+        {
             return Err(Error::Invalid);
         }
         let pool = self.pool(&job.life_id).await?;
         let mut tx = pool.begin().await?;
         let life = state(&mut tx).await?;
         if life.status != "running" || life.epoch != job.epoch {
+            return Err(Error::Stale);
+        }
+        let current: Option<String> =
+            sqlx::query_scalar("SELECT reservation_id FROM inbox_attempts WHERE receipt_id = ?")
+                .bind(&job.receipt_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if current.as_deref() != Some(&job.reservation_id) {
             return Err(Error::Stale);
         }
         let status: Option<(String, Option<i64>)> =
@@ -921,6 +970,11 @@ impl Store {
         let mut tx = pool.begin().await?;
         let life = state(&mut tx).await?;
         if life.status != "running" || life.epoch != job.epoch {
+            return Err(Error::Stale);
+        }
+        let current: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM inbox_attempts AS a JOIN inbox AS i USING (receipt_id) WHERE a.receipt_id = ? AND a.reservation_id = ? AND i.job_status = 'processing' AND i.claim_epoch = ?")
+            .bind(&job.receipt_id).bind(&job.reservation_id).bind(job.epoch).fetch_one(&mut *tx).await?;
+        if current != 1 {
             return Err(Error::Stale);
         }
         let mut nonce = [0u8; 12];
