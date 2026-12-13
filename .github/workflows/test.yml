@@ -15,6 +15,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v5
+        env:
+          # Checkout initializes a repository before fetching our SHA-256 commit.
+          GIT_DEFAULT_HASH: sha256
       - name: Rust toolchain
         run: |
           rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy --component llvm-tools-preview
