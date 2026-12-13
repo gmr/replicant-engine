@@ -715,6 +715,96 @@
           "reasoning"
         ]
       }
+    },
+    "/v1/replicants/{id}/status": {
+      "get": {
+        "summary": "Read lifecycle, queue and durable budget status",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Committed result or authorized snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationalStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request/cursor"
+          },
+          "403": {
+            "description": "Missing credential or scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/record"
+          }
+        },
+        "x-roles": [
+          "operator",
+          "observer"
+        ],
+        "description": "Read-only inspection: does not wake the life, reserve work or append events. Removed lives return 404."
+      }
+    },
+    "/v1/replicants/{id}/decisions": {
+      "get": {
+        "summary": "Page policy outcomes and provider failures without private content",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor bound to actor, role, scope and life."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Committed result or authorized snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request/cursor"
+          },
+          "403": {
+            "description": "Missing credential or scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/record"
+          }
+        },
+        "x-roles": [
+          "operator",
+          "observer"
+        ],
+        "description": "Read-only inspection: does not wake the life, reserve work or append events. Removed lives return 404."
+      }
     }
   },
   "components": {
@@ -898,6 +988,241 @@
             "type": "string"
           },
           "template_version": {
+            "type": "string"
+          }
+        }
+      },
+      "OperationalStatus": {
+        "type": "object",
+        "required": [
+          "life_id",
+          "name",
+          "lifecycle_status",
+          "epoch",
+          "sequence",
+          "active_ms",
+          "work_state",
+          "queue",
+          "budget",
+          "latest_outcome"
+        ],
+        "properties": {
+          "life_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "lifecycle_status": {
+            "enum": [
+              "running",
+              "paused"
+            ]
+          },
+          "epoch": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sequence": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "active_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "work_state": {
+            "enum": [
+              "idle",
+              "queued",
+              "processing",
+              "paused",
+              "budget_exhausted"
+            ]
+          },
+          "queue": {
+            "type": "object",
+            "required": [
+              "pending",
+              "processing"
+            ],
+            "properties": {
+              "pending": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "processing": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "budget": {
+            "type": "object",
+            "required": [
+              "unit",
+              "limit",
+              "reserved",
+              "remaining",
+              "reservation_per_attempt",
+              "active_hour",
+              "next_window_active_ms"
+            ],
+            "properties": {
+              "unit": {
+                "const": "fixture_byte_tokens"
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "reserved": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "remaining": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "reservation_per_attempt": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "active_hour": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "next_window_active_ms": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "latest_outcome": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "sequence",
+                  "observed_at",
+                  "result"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "policy_audit",
+                      "inference_failed"
+                    ]
+                  },
+                  "sequence": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "observed_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "result": {
+                    "type": "object",
+                    "description": "Host policy audit or safe provider error; contains no raw provider output."
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "DecisionSummary": {
+        "type": "object",
+        "required": [
+          "kind",
+          "sequence",
+          "observed_at",
+          "result",
+          "decision_id",
+          "epoch",
+          "action_kind",
+          "usage"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "policy_audit",
+              "inference_failed"
+            ]
+          },
+          "sequence": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "observed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "result": {
+            "type": "object",
+            "description": "Host policy audit or safe provider error; contains no raw provider output."
+          },
+          "decision_id": {
+            "type": "string"
+          },
+          "epoch": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "action_kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "input_tokens",
+                  "output_tokens"
+                ],
+                "properties": {
+                  "input_tokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "output_tokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "DecisionPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/DecisionSummary"
+            }
+          },
+          "next_cursor": {
             "type": "string"
           }
         }

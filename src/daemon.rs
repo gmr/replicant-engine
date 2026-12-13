@@ -174,6 +174,8 @@ pub fn router(app: App) -> Router {
         .route("/v1/replicants/{id}/pause", post(pause))
         .route("/v1/replicants/{id}/resume", post(resume))
         .route("/v1/replicants/{id}/timeline", get(timeline))
+        .route("/v1/replicants/{id}/status", get(inspect_status))
+        .route("/v1/replicants/{id}/decisions", get(inspect_decisions))
         .route("/v1/threads/{id}/messages", post(deliver).get(timeline))
         .route("/v1/events", get(stream))
         .route(
@@ -265,6 +267,32 @@ async fn timeline(
     let events = app.store.events(&p, &id, after).await?;
     let next = events.last().map_or(after, |e| e.sequence);
     value(json!({"items": events, "next_cursor": app.store.encode_cursor(&p, &id, next)?}))
+}
+async fn inspect_status(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult {
+    value(
+        app.store
+            .inspect_status(&principal(&app, &headers).await?, &id)
+            .await?,
+    )
+}
+async fn inspect_decisions(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    Query(page): Query<Page>,
+    headers: HeaderMap,
+) -> ApiResult {
+    let p = principal(&app, &headers).await?;
+    let after = app.store.decode_cursor(&p, &id, page.cursor.as_deref())?;
+    let items = app.store.inspect_decisions(&p, &id, after).await?;
+    let next = items
+        .last()
+        .and_then(|item| item["sequence"].as_i64())
+        .unwrap_or(after);
+    value(json!({"items": items, "next_cursor": app.store.encode_cursor(&p, &id, next)?}))
 }
 async fn reasoning(
     State(app): State<App>,

@@ -3,3 +3,20 @@ test:
     @python3 -m unittest discover -s scripts/probes -p 'test_*.py'
     @cargo llvm-cov --workspace --locked --html --color auto --no-cfg-coverage
     @cargo llvm-cov report --summary-only
+
+# Compile the workspace using the locked dependencies.
+compile:
+    @cargo build --workspace --locked
+
+# Initialize the local store and create a new private operator token (run once).
+initialize data_dir="data/engine" token_file="data/operator.token":
+    @mkdir -p {{quote(parent_directory(absolute_path(token_file)))}}
+    @cargo run --locked -- init {{quote(data_dir)}} {{quote(token_file)}}
+
+# Run the daemon in the foreground; Ctrl-C stops it.
+daemon data_dir="data/engine" address="127.0.0.1:8080" delay_ms="2000":
+    @cargo run --locked -- serve {{quote(data_dir)}} {{quote(address)}} {{quote(delay_ms)}}
+
+# Launch the terminal client in a separate terminal.
+tui url="http://127.0.0.1:8080" token_file="data/operator.token":
+    @cargo run --locked -- tui {{quote(url)}} {{quote(token_file)}}

@@ -57,12 +57,13 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
     let mut input = String::new();
     let mut scroll = 0u16;
     let mut next_cursor = String::new();
+    let mut page_kind = "timeline";
     let mut selected = String::new();
     let mut output = "Use list or create <seed-path>, then select <id>.".to_string();
     loop {
         terminal.draw(|frame| {
-            let regions = Layout::vertical([Constraint::Length(4), Constraint::Min(2), Constraint::Length(3)]).split(frame.area());
-            frame.render_widget(Paragraph::new(format!("replicant-engine · {identity}\nSelected: {}\nlist | create <path> | select <id> | say <text> | timeline | more | pause | resume | remove | quit · PgUp/PgDn", sanitize(&selected))).block(Block::bordered()), regions[0]);
+            let regions = Layout::vertical([Constraint::Length(6), Constraint::Min(2), Constraint::Length(3)]).split(frame.area());
+            frame.render_widget(Paragraph::new(format!("replicant-engine · {identity}\nSelected: {}\nlist | create <path> | select <id> | say <text> | timeline | status | decisions | more | pause | resume | remove | quit · PgUp/PgDn", sanitize(&selected))).wrap(Wrap { trim: true }).block(Block::bordered()), regions[0]);
             frame.render_widget(Paragraph::new(sanitize(&output)).wrap(Wrap { trim: false }).scroll((scroll, 0)).block(Block::bordered().title("Authorized API response")), regions[1]);
             frame.render_widget(Paragraph::new(sanitize(&input)).block(Block::bordered().title("Command")), regions[2]);
         })?;
@@ -92,7 +93,9 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
                         if Uuid::parse_str(arg).is_ok() {
                             selected = arg.into();
                             next_cursor.clear();
-                            output = "Life selected. Use timeline to inspect it.".into();
+                            output =
+                                "Life selected. Use status, timeline or decisions to inspect it."
+                                    .into();
                         } else {
                             output = "Invalid life ID.".into();
                         }
@@ -115,14 +118,14 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
                             format!("/v1/threads/{selected}/messages"),
                             Some(json!({"body":arg})),
                         )),
-                        "timeline" => Ok((
+                        "timeline" | "status" | "decisions" => Ok((
                             Method::GET,
-                            format!("/v1/replicants/{selected}/timeline"),
+                            format!("/v1/replicants/{selected}/{cmd}"),
                             None,
                         )),
                         "more" if !next_cursor.is_empty() => Ok((
                             Method::GET,
-                            format!("/v1/replicants/{selected}/timeline?cursor={next_cursor}"),
+                            format!("/v1/replicants/{selected}/{page_kind}?cursor={next_cursor}"),
                             None,
                         )),
                         "pause" | "resume" => Ok((
@@ -146,7 +149,7 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
                                 req = req.json(&body);
                             }
                             match req.send() {
-                                Ok(response) => { let status = response.status(); match response.json::<Value>() { Ok(body) => { if let Some(cursor) = body["next_cursor"].as_str() { next_cursor = cursor.to_owned(); } format!("{status}\n{}", serde_json::to_string_pretty(&body)?) }, Err(_) => "Invalid API response.".into() } }
+                                Ok(response) => { let status = response.status(); match response.json::<Value>() { Ok(body) => { if let Some(cursor) = body["next_cursor"].as_str() { next_cursor = cursor.to_owned(); if cmd == "timeline" || cmd == "decisions" { page_kind = if cmd == "decisions" { "decisions" } else { "timeline" }; } } format!("{status}\n{}", serde_json::to_string_pretty(&body)?) }, Err(_) => "Invalid API response.".into() } }
                                 Err(_) => "Request failed. The daemon may be unavailable; a mutation's outcome may be unknown.".into()
                             }
                         }

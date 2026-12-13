@@ -8,16 +8,15 @@ The standalone MLX probe is unchanged and is not a daemon dependency.
 ## Run
 
 ```sh
-cargo build --workspace --locked
-mkdir -p data
-cargo run -- init data/engine data/operator.token
-cargo run -- serve data/engine 127.0.0.1:8080 2000
+just compile
+just initialize
+just daemon
 ```
 
 In another terminal:
 
 ```sh
-cargo run -- tui http://127.0.0.1:8080 data/operator.token
+just tui
 ```
 
 TUI commands:
@@ -28,14 +27,17 @@ list
 select <life-id>
 say Hello Mara
 timeline
+status
+decisions
+more
 pause
 resume
-more
 ```
 
 The selected role and actor appear in the header. Page Up/Down scroll the
 response. `timeline` starts from the beginning; `more` fetches the next bounded
-page. `remove` tombstones the selected life immediately; it cannot be resumed.
+timeline or decision page. `remove` tombstones the selected life immediately;
+it cannot be resumed.
 Escape or `quit` closes the client without stopping the daemon. Ctrl-C stops the
 daemon. The data directory lock prevents a second writer process.
 
@@ -157,13 +159,13 @@ receipt survived, and history contained exactly one input, one reply and one
 reply policy audit. A pseudo-terminal run authenticated the TUI, rendered Mara
 in the list and exited normally. This is a local observation, not a general
 latency guarantee. The provider/budget extension adds recovery, exhaustion,
-invalid-output and schema upgrade tests; all 30 Rust tests and six offline Python
+invalid-output and schema upgrade tests; all 32 Rust tests and six offline Python
 tests pass, along with formatting and Clippy with warnings denied.
 
 The worker runs one fixture at a time, rotates eligible life claims and bounds
 each inbox at 64 pending/processing inputs. Request bodies and pages are bounded.
 Host aggregate budgets, configurable limits, policy evidence for arbitrary
-proposals, decision inspection endpoints, first-wake scheduling, richer contact/thread
+proposals, first-wake scheduling, richer contact/thread
 controls, reasoning retention automation, migration/backup tooling and launchd
 integration remain M1/later work. The TUI is deliberately a small HTTP client,
 not the final participant/observer experience. Model support is not blocking any
@@ -199,3 +201,30 @@ is still needed. Decisions and reported usage are stored privately alongside the
 atomic reply transaction; reported usage does not reduce the reservation.
 Existing life stores upgrade transactionally to schema version 2 by adding these
 tables. Host schema remains version 1. No aggregate host budget is implemented yet.
+
+## Operational inspection
+
+After selecting a life, `status` shows its lifecycle epoch, projected active time,
+pending/processing queue counts, current token reservations and next active-hour
+budget window. Work state distinguishes idle, queued, processing, paused and
+budget exhaustion. The latest policy outcome or provider failure is shown
+separately, so an idle queue does not imply a successful reply.
+
+`decisions` lists policy outcomes and inference failures with journal sequence,
+receipt/decision ID, timestamp, available epoch, action kind and reported usage.
+Failure records have null decision epoch, action kind and usage because no
+structured response was committed. `more` continues whichever timeline or
+decision page was last opened successfully. Pages contain at most 100 records.
+
+The routes are `GET /v1/replicants/{id}/status` and
+`GET /v1/replicants/{id}/decisions?cursor=...`. They require an operator or a
+life-scoped observer; participant and reasoning-only grants do not grant access.
+Removed lives return 404. All queries run against the life store and do not
+append events, tick persisted time, reserve work or trigger inference. Status
+projects elapsed running time at read time; paused time stays frozen. Decision
+summaries omit message bodies, raw provider notes and private reasoning.
+
+The [inspection smoke result](probes/m1-inspection.json) records a disposable
+loopback run with two SIGKILL restarts and a real TUI pseudo-terminal. Status,
+decisions and pagination rendered successfully; pause acknowledged in 1.95 ms.
+This is a local measurement, not a latency guarantee.

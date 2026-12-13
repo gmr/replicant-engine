@@ -340,3 +340,141 @@ fn terminal_output_cannot_emit_control_sequences() {
     assert!(!text.contains(['\x1b', '\x07', '\r', '\x08']));
     assert!(text.contains('\n'));
 }
+
+#[tokio::test]
+async fn operational_views_enforce_scope_page_results_and_exclude_private_content() {
+    use replicant_engine::inference::{InferenceError, Response, Usage, fixture_decision};
+    let (_dir, store, token, _app, router, id) = fixture().await;
+    let status_path = format!("/v1/replicants/{id}/status");
+    let decisions_path = format!("/v1/replicants/{id}/decisions");
+    let observer = store
+        .issue_credential(&Principal {
+            role: Role::Observer,
+            life_scope: id.clone(),
+            ..owner()
+        })
+        .await
+        .unwrap();
+    for role in [Role::Participant, Role::Reasoning] {
+        let restricted = store
+            .issue_credential(&Principal {
+                role,
+                life_scope: id.clone(),
+                ..owner()
+            })
+            .await
+            .unwrap();
+        for path in [&status_path, &decisions_path] {
+            assert_eq!(
+                call(&router, "GET", path, &restricted, "", Value::Null)
+                    .await
+                    .0,
+                StatusCode::FORBIDDEN
+            );
+        }
+    }
+    let other = store.create(&owner(), "other", SEED, "UTC").await.unwrap();
+    for suffix in ["status", "decisions"] {
+        assert_eq!(
+            call(
+                &router,
+                "GET",
+                &format!("/v1/replicants/{}/{}", other.id, suffix),
+                &observer,
+                "",
+                Value::Null
+            )
+            .await
+            .0,
+            StatusCode::FORBIDDEN
+        );
+    }
+    store
+        .deliver(&owner(), &id, "first", "private input")
+        .await
+        .unwrap();
+    let job = store.claim().await.unwrap().unwrap();
+    let mut decision = fixture_decision("creator");
+    decision.note = "private provider note".into();
+    store
+        .finish_response(
+            &job,
+            Response {
+                life_id: id.clone(),
+                epoch: job.epoch as u64,
+                decision,
+                usage: Usage {
+                    input_tokens: 250,
+                    output_tokens: 30,
+                },
+            },
+        )
+        .await
+        .unwrap();
+    let (code, page) = call(&router, "GET", &decisions_path, &observer, "", Value::Null).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    assert_eq!(page["items"][0]["action_kind"], "send");
+    assert_eq!(page["items"][0]["usage"]["input_tokens"], 250);
+    assert!(!page.to_string().contains("private provider note"));
+    assert!(!page.to_string().contains("private input"));
+    let next = format!(
+        "{decisions_path}?cursor={}",
+        page["next_cursor"].as_str().unwrap()
+    );
+    assert!(
+        call(&router, "GET", &next, &observer, "", Value::Null)
+            .await
+            .1["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    store
+        .deliver(&owner(), &id, "second", "hello")
+        .await
+        .unwrap();
+    let job = store.claim().await.unwrap().unwrap();
+    store
+        .fail_inference(&job, &InferenceError::InvalidDecision)
+        .await
+        .unwrap();
+    let (_, page) = call(&router, "GET", &next, &observer, "", Value::Null).await;
+    assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    assert_eq!(page["items"][0]["kind"], "inference_failed");
+    assert!(page["items"][0]["usage"].is_null());
+    let before = store.get(&owner(), &id).await.unwrap();
+    let (code, status) = call(&router, "GET", &status_path, &observer, "", Value::Null).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(status["latest_outcome"]["kind"], "inference_failed");
+    assert_eq!(status["work_state"], "idle");
+    assert_eq!(
+        before.sequence,
+        store.get(&owner(), &id).await.unwrap().sequence
+    );
+    assert_eq!(
+        call(
+            &router,
+            "GET",
+            &format!("{decisions_path}?cursor=bad"),
+            &token,
+            "",
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    store
+        .transition(&owner(), &id, "remove", "removed")
+        .await
+        .unwrap();
+    for path in [&status_path, &decisions_path] {
+        assert_eq!(
+            call(&router, "GET", path, &observer, "", Value::Null)
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
+    }
+}

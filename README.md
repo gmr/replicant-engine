@@ -8,16 +8,19 @@ It can read, reflect, create, initiate contact or choose silence while clients a
 disconnected. Success means tracing an experience to a later, unprompted choice.
 The engine simulates behavior; the experiment makes no claim about consciousness.
 
-The [PRD](replicant-engine-PRD.md) (draft 0.4) defines the requirements,
+The [PRD](doc/replicant-engine-PRD.md) (draft 0.4) defines the requirements,
 experimental defaults, release gates and open decisions.
 
 ## Status
 
 **M0 feasibility is complete; M1 continuity is underway.** A loopback daemon and
-basic Ratatui client now support creation, creator messages, timeline inspection,
+basic Ratatui client now support creation, creator messages, timeline and decision inspection,
 pause/resume and removal. Each life owns its SQLite journal and lifecycle epoch;
 the host keeps a rebuildable projection. Scoped credentials, idempotent commands,
 resumable event streams and separate encrypted reasoning storage are implemented.
+After selecting a life in the TUI, `status` shows its queue and budget,
+`decisions` shows policy outcomes and inference failures, and `more` pages the
+last timeline or decision view.
 
 The daemon runs a fixed reply provider through the bounded inference interface.
 Durable per-life token reservations, recorded decisions and failure events keep
@@ -28,12 +31,19 @@ Swift MLX probe is separate from the daemon. No external effects or autonomous
 behavior are implemented yet.
 
 ```sh
-mkdir -p data
-cargo run -- init data/engine data/operator.token
-cargo run -- serve data/engine 127.0.0.1:8080 2000
+just compile
+just initialize
+just daemon
 # In another terminal:
-cargo run -- tui http://127.0.0.1:8080 data/operator.token
+just tui
 ```
+
+Run `just initialize` once to create `data/engine` and `data/operator.token`;
+it refuses to overwrite an existing token. Custom paths can be supplied with
+`just initialize <data-dir> <token-file>`.
+`just daemon` stays in the foreground until Ctrl-C.
+Optional arguments override the defaults: `just daemon <data-dir> <address> <delay-ms>`
+and `just tui <url> <token-file>`.
 
 ## Planned behavior
 
@@ -64,16 +74,16 @@ The initial target is one Apple Silicon Mac Studio with an M4 Max and 128 GB of
 unified memory. Two active lives and an eight-life stress run are benchmark
 scenarios, not established capacity limits.
 
-| Component | Direction in the PRD |
-| --- | --- |
-| Daemon | Async Rust with Tokio; one logical writer per life, bounded mailboxes and a fair shared inference queue. |
-| Client | Ratatui TUI using the same scoped API as other human and agent clients. |
-| Protocol | Loopback-only, versioned HTTP/JSON, OpenAPI and resumable Server-Sent Events; idempotent mutations. |
-| Inference | Configurable local MLX behind a Rust interface; scripted provider for tests. Prefer native Rust after compatibility validation, with a private local worker as fallback. |
-| Authoritative state | Separate SQLite journal and operational store per life, owning lifecycle state and epochs, transactional state updates and durable pending effects. |
-| Recall | Separate embedded Grafeo graph and vector/text indexes per life, rebuilt from committed events; configurable local embedding encoder. |
-| Host coordination | Minimal shared routing, credentials, rebuildable lifecycle state and epoch projections, aggregate budgets and opaque delivery metadata. |
-| Research and portability | Host-controlled Brave Search adapter and explicitly approved OKF 0.3 imports/exports. |
+| Component                | Direction in the PRD                                                                                                                                                     |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Daemon                   | Async Rust with Tokio; one logical writer per life, bounded mailboxes and a fair shared inference queue.                                                                 |
+| Client                   | Ratatui TUI using the same scoped API as other human and agent clients.                                                                                                  |
+| Protocol                 | Loopback-only, versioned HTTP/JSON, OpenAPI and resumable Server-Sent Events; idempotent mutations.                                                                      |
+| Inference                | Configurable local MLX behind a Rust interface; scripted provider for tests. Prefer native Rust after compatibility validation, with a private local worker as fallback. |
+| Authoritative state      | Separate SQLite journal and operational store per life, owning lifecycle state and epochs, transactional state updates and durable pending effects.                      |
+| Recall                   | Separate embedded Grafeo graph and vector/text indexes per life, rebuilt from committed events; configurable local embedding encoder.                                    |
+| Host coordination        | Minimal shared routing, credentials, rebuildable lifecycle state and epoch projections, aggregate budgets and opaque delivery metadata.                                  |
+| Research and portability | Host-controlled Brave Search adapter and explicitly approved OKF 0.3 imports/exports.                                                                                    |
 
 Each life's SQLite store is the sole authority for its lifecycle state and
 monotonically increasing epoch. The host projection supports scheduling and
@@ -110,15 +120,15 @@ and explicit decision records are separate from that channel.
 
 ## Delivery plan
 
-| Milestone | Scope |
-| --- | --- |
-| M0 · Feasibility | Small async Rust workspace, immutable policy tests, validated seeds, test clock, scripted inference, isolated Grafeo persistence/vector probes and an opt-in checkpoint probe. |
-| M1 · Continuity | Daemon, lifecycle controls, policy enforcement, isolated journals, scoped HTTP/events and basic TUI. |
-| M2 · Initiative | Unattended decisions, subjective time, sleep interruption, mood, drives, fading recall and goals. First useful product. |
-| M3 · Identity and graph | Sleep reviews, dreams, self-image, graph projection, hybrid retrieval and historical inspection. |
-| M4 · Social life | Snapshot sharing, attachment, introductions, agent participants, proactive contact and boundaries. |
-| M5 · Exploration and creation | OKF, Brave Search, source controls, creative revisions and capability requests. |
-| M6 · Evaluation | Replay, paired experiments, unattended runs, backup/restore and an operating report. |
+| Milestone                     | Scope                                                                                                                                                                          |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| M0 · Feasibility              | Small async Rust workspace, immutable policy tests, validated seeds, test clock, scripted inference, isolated Grafeo persistence/vector probes and an opt-in checkpoint probe. |
+| M1 · Continuity               | Daemon, lifecycle controls, policy enforcement, isolated journals, scoped HTTP/events and basic TUI.                                                                           |
+| M2 · Initiative               | Unattended decisions, subjective time, sleep interruption, mood, drives, fading recall and goals. First useful product.                                                        |
+| M3 · Identity and graph       | Sleep reviews, dreams, self-image, graph projection, hybrid retrieval and historical inspection.                                                                               |
+| M4 · Social life              | Snapshot sharing, attachment, introductions, agent participants, proactive contact and boundaries.                                                                             |
+| M5 · Exploration and creation | OKF, Brave Search, source controls, creative revisions and capability requests.                                                                                                |
+| M6 · Evaluation               | Replay, paired experiments, unattended runs, backup/restore and an operating report.                                                                                           |
 
 The experimental release includes M0–M6. Each milestone needs a runnable
 demonstration, automated checks and measured results. CI must run without Apple
@@ -135,8 +145,7 @@ purge semantics remain open decisions in the PRD.
 
 ## Structure
 
-Following the conventions in `../dotilla`:
-
+- `AGENT.md`: project guidance for coding agents.
 - `src/lib.rs`: library entry point; feature modules will live under `src/`.
 - `src/main.rs`: binary entry point.
 - `src/continuity/`: isolated SQLite stores, credentials, lifecycle fences and private capture.
@@ -164,7 +173,7 @@ cargo test --workspace --locked
 python3 -m unittest discover -s scripts/probes -p 'test_*.py'
 ```
 
-`just test` runs Dotilla's Clippy and HTML coverage workflow. It requires `just`,
+`just test` runs Clippy, offline probe tests, and HTML coverage. It requires `just`,
 `cargo-llvm-cov`, and matching LLVM tools. With Homebrew Rust, set `LLVM_COV`
 and `LLVM_PROFDATA` to the matching LLVM installation if automatic discovery
 fails; see the M0 report for the verified local command.

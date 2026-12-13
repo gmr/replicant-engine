@@ -570,3 +570,62 @@ async fn existing_life_schema_upgrades_without_losing_pending_input() {
     );
     store.finish_scripted(&job).await.unwrap();
 }
+
+#[tokio::test]
+async fn operational_status_is_read_only_and_tracks_active_budget_windows() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = TestClock::default();
+    let store = Store::with_clock(dir.path(), Arc::new(clock.clone()))
+        .await
+        .unwrap();
+    let life = store.create(&owner(), "status", SEED, "UTC").await.unwrap();
+    let observer = scoped(&life.id, Role::Observer);
+    assert_eq!(
+        store.inspect_status(&observer, &life.id).await.unwrap()["work_state"],
+        "idle"
+    );
+    store
+        .deliver(&owner(), &life.id, "m", "hello")
+        .await
+        .unwrap();
+    assert_eq!(
+        store.inspect_status(&observer, &life.id).await.unwrap()["work_state"],
+        "queued"
+    );
+    for _ in 0..8 {
+        let job = store.claim().await.unwrap().unwrap();
+        assert_eq!(
+            store.inspect_status(&observer, &life.id).await.unwrap()["work_state"],
+            "processing"
+        );
+        store.release(&job).await.unwrap();
+    }
+    let before = store.get(&owner(), &life.id).await.unwrap();
+    clock.advance(Duration::from_secs(30));
+    let status = store.inspect_status(&observer, &life.id).await.unwrap();
+    assert_eq!(status["work_state"], "budget_exhausted");
+    assert_eq!(status["budget"]["remaining"], 0);
+    assert_eq!(status["queue"]["pending"], 1);
+    assert_eq!(status["active_ms"], 30000);
+    let after = store.get(&owner(), &life.id).await.unwrap();
+    assert_eq!(before.sequence, after.sequence);
+    assert_eq!(before.active_ms, after.active_ms);
+    store
+        .transition(&owner(), &life.id, "pause", "paused")
+        .await
+        .unwrap();
+    clock.advance(Duration::from_secs(3600));
+    let status = store.inspect_status(&observer, &life.id).await.unwrap();
+    assert_eq!(status["work_state"], "paused");
+    assert_eq!(status["active_ms"], 30000);
+    assert_eq!(status["budget"]["remaining"], 0);
+    store
+        .transition(&owner(), &life.id, "resume", "running")
+        .await
+        .unwrap();
+    clock.advance(Duration::from_secs(3600));
+    let status = store.inspect_status(&observer, &life.id).await.unwrap();
+    assert_eq!(status["work_state"], "queued");
+    assert_eq!(status["budget"]["reserved"], 0);
+    assert_eq!(status["budget"]["remaining"], 262144);
+}

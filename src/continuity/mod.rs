@@ -1,4 +1,7 @@
 //! Durable M1 continuity. Life SQLite transactions are the authorization fence.
+mod inspection;
+const WORK_RESERVATION: i64 = 32768;
+const WORK_TOKEN_LIMIT: i64 = 262144;
 use std::{
     collections::BTreeMap,
     fs::OpenOptions,
@@ -578,7 +581,7 @@ impl Store {
             let reserved: i64 = sqlx::query_scalar(
                 "SELECT COALESCE(SUM(reserved_tokens), 0) FROM work_reservations WHERE active_hour = ?",
             ).bind(life.active_ms / 3_600_000).fetch_one(&mut *tx).await?;
-            if reserved + 32768 > 262144 {
+            if reserved + WORK_RESERVATION > WORK_TOKEN_LIMIT {
                 continue;
             }
             let active: i64 =
@@ -591,15 +594,15 @@ impl Store {
             let receipt: Option<String> = sqlx::query_scalar("SELECT receipt_id FROM inbox WHERE job_status = 'pending' ORDER BY created_at, receipt_id LIMIT 1").fetch_optional(&mut *tx).await?;
             if let Some(receipt) = receipt {
                 sqlx::query("UPDATE inbox SET job_status = 'processing', claim_epoch = ? WHERE receipt_id = ?").bind(life.epoch).bind(&receipt).execute(&mut *tx).await?;
-                sqlx::query("INSERT INTO work_reservations (reservation_id, receipt_id, epoch, active_hour, reserved_tokens) VALUES (?, ?, ?, ?, 32768)")
+                sqlx::query("INSERT INTO work_reservations (reservation_id, receipt_id, epoch, active_hour, reserved_tokens) VALUES (?, ?, ?, ?, ?)")
                     .bind(Uuid::new_v4().to_string()).bind(&receipt).bind(life.epoch)
-                    .bind(life.active_ms / 3_600_000).execute(&mut *tx).await?;
+                    .bind(life.active_ms / 3_600_000).bind(WORK_RESERVATION).execute(&mut *tx).await?;
                 event(
                     &mut tx,
                     "work_reserved",
                     "observer",
                     &receipt,
-                    json!({"reserved_tokens": 32768, "remaining_tokens": 262144 - reserved - 32768,
+                    json!({"reserved_tokens": WORK_RESERVATION, "remaining_tokens": WORK_TOKEN_LIMIT - reserved - WORK_RESERVATION,
                         "next_window_active_ms": (life.active_ms / 3_600_000 + 1) * 3_600_000}),
                 )
                 .await?;
