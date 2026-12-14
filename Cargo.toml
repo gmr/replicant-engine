@@ -32,6 +32,7 @@ tokio-util = "0.7"
 toml = "0.9"
 tempfile = "3"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
+scraper = { version = "0.22.0", default-features = false }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

@@ -410,7 +410,10 @@ api_key="test-openai-key"
         let job = store.claim().await.unwrap().unwrap();
         let request = store.inference_request(&job).await.unwrap();
         let prompt: Value = serde_json::from_str(&request.prompt).unwrap();
-        assert_eq!(prompt["web_tools"], json!(["brave_search", "openai_fetch"]));
+        assert_eq!(
+            prompt["web_tools"],
+            json!(["brave_search", "openai_fetch", "download_reading"])
+        );
         assert!(!request.prompt.contains("test-brave-key"));
         assert!(!request.prompt.contains("test-openai-key"));
         assert!(!request.prompt.contains("OTHER_LIFE_CANARY"));

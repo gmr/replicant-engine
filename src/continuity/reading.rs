@@ -146,31 +146,49 @@ impl Store {
         if let Some(prior) = replay(&mut tx, &cid, &hash).await? {
             return Ok(prior);
         }
+        let result = Self::record_work(&mut tx, work, &cid, self.now(), true).await?;
+        save_command(&mut tx, &cid, &hash, &result).await?;
+        tx.commit().await?;
+        Ok(result)
+    }
+
+    pub(super) async fn record_work(
+        tx: &mut Transaction<'_, Sqlite>,
+        work: &WorkInput,
+        cause: &str,
+        now: i64,
+        operator_grant: bool,
+    ) -> Result<Value> {
+        work.validate()?;
+        let revision = work.revision();
         let existing: Option<(String, bool)> =
             sqlx::query_as("SELECT revision, granted FROM works WHERE work_id = ?")
                 .bind(&work.work_id)
-                .fetch_optional(&mut *tx)
+                .fetch_optional(&mut **tx)
                 .await?;
         if existing.as_ref().is_some_and(|(r, _)| r != &revision) {
             return Err(Error::Conflict);
         }
+        if !operator_grant && existing.as_ref().is_some_and(|(_, granted)| !granted) {
+            return Err(Error::Denied);
+        }
         let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM works")
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut **tx)
             .await?;
         if existing.is_none() && count >= 32 {
             return Err(Error::Overloaded);
         }
         let changed = !existing.is_some_and(|(_, active)| active);
         sqlx::query("INSERT INTO works (work_id, revision, title, creator, provenance, body) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(work_id) DO UPDATE SET granted = 1")
-            .bind(&work.work_id).bind(&revision).bind(&work.title).bind(&work.creator).bind(&work.provenance).bind(&work.body).execute(&mut *tx).await?;
+            .bind(&work.work_id).bind(&revision).bind(&work.title).bind(&work.creator).bind(&work.provenance).bind(&work.body).execute(&mut **tx).await?;
         let result = json!({"work_id": work.work_id, "revision": revision, "granted": true});
         if changed {
-            tick(&mut tx, self.now()).await?;
-            event(&mut tx, "work_granted", "observer", &cid, result.clone()).await?;
-            Self::schedule_wake(&mut tx, &cid, 0).await?;
+            tick(tx, now).await?;
+            event(tx, "work_granted", "observer", cause, result.clone()).await?;
+            if operator_grant {
+                Self::schedule_wake(tx, cause, 0).await?;
+            }
         }
-        save_command(&mut tx, &cid, &hash, &result).await?;
-        tx.commit().await?;
         Ok(result)
     }
 

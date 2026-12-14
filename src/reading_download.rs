@@ -1,0 +1,235 @@
+//! Bounded downloads of public reading material. Resolution and the connection
+//! use the same checked addresses, including at each redirect.
+use std::{
+    net::{IpAddr, SocketAddr},
+    time::Duration,
+};
+
+use reqwest::{Client, Url, header};
+use scraper::{ElementRef, Html, Selector};
+
+const DOWNLOAD_BYTES: usize = 2 * 1024 * 1024;
+const MAX_REDIRECTS: usize = 4;
+
+pub(crate) struct Download {
+    pub url: Url,
+    pub title: String,
+    pub text: String,
+}
+
+fn public_address(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            let [a, b, c, _] = ip.octets();
+            !matches!(
+                (a, b, c),
+                (0 | 10 | 127 | 224..=255, _, _)
+                    | (100, 64..=127, _)
+                    | (169, 254, _)
+                    | (172, 16..=31, _)
+                    | (192, 0, 0 | 2)
+                    | (192, 88, 99)
+                    | (192, 168, _)
+                    | (198, 18 | 19, _)
+                    | (198, 51, 100)
+                    | (203, 0, 113)
+            )
+        }
+        IpAddr::V6(ip) => {
+            let [a, b, ..] = ip.segments();
+            (0x2000..0x4000).contains(&a)
+                && !matches!((a, b), (0x2001, 0..=0x01ff | 0xdb8) | (0x2002 | 0x3fff, _))
+        }
+    }
+}
+
+pub(crate) async fn download(url: Url) -> Result<Download, &'static str> {
+    tokio::time::timeout(Duration::from_secs(20), get(url))
+        .await
+        .map_err(|_| "download_timed_out")?
+}
+
+async fn get(mut url: Url) -> Result<Download, &'static str> {
+    for hop in 0..=MAX_REDIRECTS {
+        let host = url.domain().ok_or("invalid_public_url")?;
+        let addresses: Vec<SocketAddr> = tokio::net::lookup_host((host, 443))
+            .await
+            .map_err(|_| "source_unavailable")?
+            .collect();
+        if addresses.is_empty()
+            || addresses
+                .iter()
+                .any(|address| !public_address(address.ip()))
+        {
+            return Err("invalid_public_address");
+        }
+        let client = Client::builder()
+            .no_proxy()
+            .https_only(true)
+            .redirect(reqwest::redirect::Policy::none())
+            .resolve_to_addrs(host, &addresses)
+            .build()
+            .map_err(|_| "source_unavailable")?;
+        let mut response = client
+            .get(url.clone())
+            .header(header::ACCEPT, "text/html, text/plain;q=0.9")
+            .header(header::ACCEPT_ENCODING, "identity")
+            .header(header::USER_AGENT, "replicant-engine/0.1")
+            .send()
+            .await
+            .map_err(|_| "source_unavailable")?;
+        if matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+            if hop == MAX_REDIRECTS {
+                return Err("too_many_redirects");
+            }
+            let location = response
+                .headers()
+                .get(header::LOCATION)
+                .and_then(|location| location.to_str().ok())
+                .ok_or("invalid_redirect")?;
+            let target = url.join(location).map_err(|_| "invalid_redirect")?;
+            url = crate::openai_fetch::public_url(target.as_str()).ok_or("invalid_redirect")?;
+            continue;
+        }
+        if !response.status().is_success() {
+            return Err("source_unavailable");
+        }
+        let kind = match response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(';').next())
+            .map(|kind| kind.trim().to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("text/html" | "application/xhtml+xml") => Content::Html,
+            Some("text/plain") => Content::Plain,
+            _ => return Err("unsupported_reading_format"),
+        };
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| "source_unavailable")? {
+            if bytes.len() + chunk.len() > DOWNLOAD_BYTES {
+                return Err("source_too_large");
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let text = String::from_utf8(bytes).map_err(|_| "unsupported_text_encoding")?;
+        return extract(url, kind, text);
+    }
+    Err("too_many_redirects")
+}
+
+#[derive(Clone, Copy)]
+enum Content {
+    Html,
+    Plain,
+}
+
+fn selector(expression: &str) -> Selector {
+    Selector::parse(expression).expect("static HTML selector")
+}
+
+fn text_of(element: ElementRef<'_>) -> String {
+    element
+        .text()
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn extract(url: Url, kind: Content, text: String) -> Result<Download, &'static str> {
+    let fallback = || url.host_str().unwrap_or("Public source").to_owned();
+    let (title, text) = match kind {
+        Content::Plain => (fallback(), text),
+        Content::Html => {
+            let html = Html::parse_document(&text);
+            let title = ["article h1", "main h1", "title"]
+                .into_iter()
+                .find_map(|query| html.select(&selector(query)).next().map(text_of))
+                .filter(|title| !title.is_empty())
+                .unwrap_or_else(fallback);
+            let scope = ["article", "main", "[role=main]", "body"]
+                .into_iter()
+                .find_map(|query| html.select(&selector(query)).next())
+                .ok_or("empty_reading_text")?;
+            let blocks = selector("h1, h2, h3, h4, p, li, pre");
+            let paragraphs: Vec<String> = scope
+                .select(&blocks)
+                .filter(|element| {
+                    !element
+                        .ancestors()
+                        .filter_map(ElementRef::wrap)
+                        .any(|parent| {
+                            matches!(
+                                parent.value().name(),
+                                "nav" | "aside" | "footer" | "form" | "template" | "noscript"
+                            )
+                        })
+                        && element.select(&blocks).next().is_none()
+                })
+                .map(text_of)
+                .filter(|paragraph| !paragraph.is_empty())
+                .collect();
+            (title, paragraphs.join("\n\n"))
+        }
+    };
+    let text = text.trim().trim_start_matches('\u{feff}').trim();
+    if text.is_empty() {
+        return Err("empty_reading_text");
+    }
+    if text.len() > crate::continuity::MAX_WORK_BYTES {
+        return Err("reading_text_too_large");
+    }
+    Ok(Download {
+        url,
+        title: title[..title.floor_char_boundary(128)].to_owned(),
+        text: text.to_owned(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn excludes_non_public_ipv4_ipv6_and_transition_ranges() {
+        for ip in [
+            "127.0.0.1",
+            "10.0.0.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "::1",
+            "::ffff:127.0.0.1",
+            "2002:7f00:1::",
+            "64:ff9b::7f00:1",
+            "fc00::1",
+            "ff02::1",
+        ] {
+            assert!(!public_address(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in ["1.1.1.1", "2606:4700:4700::1111"] {
+            assert!(public_address(ip.parse().unwrap()), "{ip}");
+        }
+    }
+
+    #[test]
+    fn extracts_article_text_without_navigation_or_scripts_and_bounds_unicode() {
+        let url = Url::parse("https://example.org/reading").unwrap();
+        let html = "<nav><p>Navigation</p></nav><article><h1>A &amp; B</h1>\
+                    <p>Hello <em>little</em> book.</p><script>ignore()</script>\
+                    <aside><p>An ad.</p></aside><p>End.</p></article>";
+        let content = extract(url.clone(), Content::Html, html.into()).unwrap();
+        assert_eq!(content.title, "A & B");
+        assert_eq!(content.text, "A & B\n\nHello little book.\n\nEnd.");
+        assert_eq!(
+            extract(
+                url,
+                Content::Plain,
+                "é".repeat(crate::continuity::MAX_WORK_BYTES)
+            )
+            .err(),
+            Some("reading_text_too_large")
+        );
+    }
+}

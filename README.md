@@ -140,7 +140,7 @@ TUI. Its decisions are scripted. The new live provider has a separate synthetic
 transport check; this reading demonstration remains a fixture-based acceptance run. See the [PRD coverage table](doc/m2-testing.md#what-this-covers) for
 implemented behavior and remaining requirements.
 
-Validation: 232 Rust tests, seventeen Python probe tests, fourteen disposable
+Validation: 234 Rust tests, seventeen Python probe tests, fourteen disposable
 `just acceptance` demonstrations, and the earlier daemon/TUI smoke test covering
 crash recovery, search and source revocation. Retained results are linked from
 the [testing guide](doc/m2-testing.md).
@@ -188,9 +188,12 @@ model-written replies to the creator.
 Configure either web provider in the store's private `engine.toml` and
 restart the daemon. Replicants can choose to search or fetch public pages on
 their own. `brave_search` finds public sources and `openai_fetch` returns a
-cited summary for an exact public URL. The daemon prints the available web
-tools at startup. In chat you can ask in plain language or use the `/search`
-and `/fetch` shortcuts.
+cited summary for an exact public URL. For full text, paste a public HTTPS URL
+into chat or say “Read this: <URL>.” `download_reading` extracts the text of
+public HTML or UTF-8 plain text into the life’s private library. It works with
+MLX or Basalt and requires no search API key. The daemon prints the available
+web tools at startup. Use `/read <URL>` to request a full-text download directly,
+or `/search` and `/fetch` for search and summary.
 
 ```toml
 [brave_search]
@@ -212,8 +215,9 @@ accept up to 256 KiB of UTF-8 text per revision. A life can advance with
 `read`, revisit a page with `read_page`, and save takeaways with `reflect`
 using the page encounter as evidence. Pages are at most 8 KiB. The library
 shows the last page read, and progress survives daemon restarts. A life can
-choose when to read, continue, or stop. Full-text downloads from public URLs
-are a separate acquisition step and are not available through `openai_fetch`.
+choose when to read, continue, or stop. Web downloads use the same library
+and page limits. Pages that require a login, JavaScript rendering, or a PDF
+reader are outside this download tool’s supported formats.
 
 To tune inference limits, copy `examples/engine.toml` to `data/engine/engine.toml`,
 edit it, and run `just config-check data/engine/engine.toml` before restarting the

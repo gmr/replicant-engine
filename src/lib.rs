@@ -29,3 +29,5 @@ mod brave;
 mod openai_fetch;
 
 mod research_http;
+
+mod reading_download;
