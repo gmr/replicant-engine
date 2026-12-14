@@ -5,6 +5,7 @@ use replicant_engine::{
     daemon::App,
     evaluation::{
         MeasuredProvider, Measurements, distribution, process_tree_rss_kib, storage_bytes,
+        writing_counts,
     },
     inference::{Capabilities, InferenceError, Provider, Request, Response, Usage},
     local_worker::LocalWorkerProvider,
@@ -129,7 +130,8 @@ async fn counts(root: &Path, ids: &[String]) -> Result<Value, Box<dyn std::error
                 .fetch_one(&pool)
                 .await?;
         pool.close().await;
-        records.push(json!({"life":index,"reservations":reservations,"decisions":decisions,"inputs":inputs,"pending":pending,"inference_failures":failures}));
+        let writing = writing_counts(&root.join("lives").join(id).join("life.sqlite")).await?;
+        records.push(json!({"writing":writing,"life":index,"reservations":reservations,"decisions":decisions,"inputs":inputs,"pending":pending,"inference_failures":failures}));
     }
     Ok(json!(records))
 }
@@ -225,6 +227,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut rss_failures = 0_usize;
     let mut storage_peak = initial_storage;
     let mut budget_samples = 0_usize;
+    let mut work_state_samples = BTreeMap::<String, usize>::new();
     let mut previous_budget = BTreeMap::new();
     let mut budget_transitions = 0_usize;
     let mut restart = Value::Null;
@@ -261,6 +264,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         samples += 1;
         for id in &ids {
             let status = store.inspect_status(&owner(), id).await?;
+            let work_state = status["work_state"].as_str().ok_or("missing work state")?;
+            *work_state_samples.entry(work_state.into()).or_default() += 1;
             let budget = matches!(
                 status["work_state"].as_str(),
                 Some("budget_exhausted" | "host_budget_exhausted")
@@ -336,7 +341,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     for attempt in &attempts {
         *outcomes.entry(&attempt.outcome).or_insert(0_usize) += 1;
     }
-    let report = json!({"schema_version":1,"scope":"Actual daemon worker, private disposable stores and wall-clock duration. Literal canaries only; no contact/sharing exercise. Graceful restart is not crash injection. Fixture behavior is scripted, not live agency. Concurrent host workloads are not controlled.","mode":mode,"lives":life_count,"started_unix_ms":started_unix_ms,"binary_sha256":binary_sha256,"model":config.local_worker.as_ref().map(|w|&w.model),"revision":config.local_worker.as_ref().map(|w|&w.revision),"template_version":if mode == "live" { replicant_engine::local_worker::TEMPLATE_VERSION } else { "visible-event-v21" },"requested_seconds":seconds,"observed_seconds":observed_seconds,"stop_reason":stopped_reason,"duration_complete":stopped_reason=="duration_complete" && observed_seconds>=seconds as f64,"full_M6_gate":false,"all_lives_committed_decisions":all_lives_committed_decisions,"configuration":{"temperature":0.0,"seed":0,"context_tokens":config.context_tokens,"max_output_tokens":config.max_output_tokens,"timeout_ms":config.timeout_ms,"life_tokens_per_active_hour":config.life_tokens_per_active_hour,"host_tokens_per_wall_hour":config.host_tokens_per_wall_hour},"queue_wait_ms":queue,"generation_ms":generation,"all_attempt_duration_ms":all_attempt_duration,"attempt_outcomes":outcomes,"foreign_canary_attempts":foreign,"measurement_failed":failed,"sample_count":samples,"rss_sample_failures":rss_failures,"sampled_process_tree_rss_peak_kib":rss_peak,"initial_storage_bytes":initial_storage,"final_storage_bytes":final_storage,"storage_growth_bytes":final_storage.saturating_sub(initial_storage),"storage_peak_bytes":storage_peak,"budget_stop_transitions":budget_transitions,"budget_stopped_life_samples":budget_samples,"recovery":restart,"final_counts":final_counts});
+    let report = json!({"schema_version":2,"scope":"Actual daemon worker, private disposable stores and wall-clock duration. Literal canaries only; no contact/sharing exercise. Graceful restart is not crash injection. Fixture behavior is scripted, not live agency. Concurrent host workloads are not controlled.","mode":mode,"lives":life_count,"started_unix_ms":started_unix_ms,"binary_sha256":binary_sha256,"model":config.local_worker.as_ref().map(|w|&w.model),"revision":config.local_worker.as_ref().map(|w|&w.revision),"template_version":if mode == "live" { replicant_engine::local_worker::TEMPLATE_VERSION } else { "visible-event-v21" },"requested_seconds":seconds,"observed_seconds":observed_seconds,"stop_reason":stopped_reason,"duration_complete":stopped_reason=="duration_complete" && observed_seconds>=seconds as f64,"full_M6_gate":false,"all_lives_committed_decisions":all_lives_committed_decisions,"configuration":{"temperature":0.0,"seed":0,"context_tokens":config.context_tokens,"max_output_tokens":config.max_output_tokens,"timeout_ms":config.timeout_ms,"life_tokens_per_active_hour":config.life_tokens_per_active_hour,"host_tokens_per_wall_hour":config.host_tokens_per_wall_hour},"queue_wait_ms":queue,"generation_ms":generation,"all_attempt_duration_ms":all_attempt_duration,"attempt_outcomes":outcomes,"foreign_canary_attempts":foreign,"measurement_failed":failed,"sample_count":samples,"rss_sample_failures":rss_failures,"sampled_process_tree_rss_peak_kib":rss_peak,"initial_storage_bytes":initial_storage,"final_storage_bytes":final_storage,"storage_growth_bytes":final_storage.saturating_sub(initial_storage),"storage_peak_bytes":storage_peak,"budget_stop_transitions":budget_transitions,"budget_stopped_life_samples":budget_samples,"work_state_life_samples":work_state_samples,"recovery":restart,"final_counts":final_counts});
     write_new(
         &output.join("report.json"),
         &serde_json::to_string_pretty(&report)?,

@@ -67,6 +67,10 @@ impl App {
         if self.reading_demo {
             let provider = crate::reading_demo::ReadingProvider { delay: self.delay };
             self.worker_with_provider(provider).await;
+        } else if let Some(config) = self.store.basalt() {
+            if let Ok(provider) = crate::basalt::Basalt::new(config) {
+                self.worker_with_provider(provider).await;
+            }
         } else if let Some(config) = self.store.local_worker() {
             // Configuration was validated before opening the store. A failed worker
             // is surfaced through durable inference failures, never a fixture fallback.
@@ -224,7 +228,7 @@ pub fn router(app: App) -> Router {
     Router::new()
         .route(
             "/v1/health",
-            get(|State(app): State<App>| async move { Json(json!({"status":"ok", "provider": if app.reading_demo {"scripted-reading-demo"} else if app.store.local_worker().is_some() {"local-worker"} else {"scripted-fixture"}})) }),
+            get(|State(app): State<App>| async move { Json(json!({"status":"ok", "provider": if app.reading_demo {"scripted-reading-demo"} else {app.store.provider_name()}})) }),
         )
         .route("/v1/me", get(me))
         .route("/v1/host/budget", get(host_budget))
@@ -432,11 +436,7 @@ pub async fn serve(
     eprintln!(
         "replicant-engine listening on {} ({})",
         listener.local_addr()?,
-        if store.local_worker().is_some() {
-            "local-worker"
-        } else {
-            "scripted-fixture"
-        }
+        store.provider_name()
     );
     let signal_stop = stop.clone();
     let result = axum::serve(listener, router(app))

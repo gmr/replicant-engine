@@ -183,3 +183,71 @@ async fn foreign_prompt_is_withheld_before_calling_provider() {
         .unwrap();
     assert_eq!(provider.measurements.snapshot().0[1].outcome, "returned");
 }
+
+#[tokio::test]
+async fn writing_measurements_count_committed_outcomes_without_disclosing_content() {
+    use replicant_engine::{
+        continuity::{Principal, Role, Store},
+        policy::Action,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(temp.path()).await.unwrap();
+    let owner = Principal {
+        actor_id: "creator".into(),
+        display_name: "Creator".into(),
+        role: Role::Operator,
+        life_scope: "*".into(),
+    };
+    let id = store
+        .create(
+            &owner,
+            "create",
+            include_str!("../../examples/mara.toml"),
+            "UTC",
+        )
+        .await
+        .unwrap()
+        .id;
+    let path = temp.path().join("lives").join(&id).join("life.sqlite");
+    assert_eq!(
+        writing_counts(&path).await.unwrap(),
+        serde_json::json!({"drafts":0,"revisions":0,"completion_decisions":0,"completion_wait_decisions":0})
+    );
+    for action in [
+        Action::Create {
+            title: "PRIVATE_TITLE".into(),
+            body: "PRIVATE_BODY".into(),
+            inspirations: vec![],
+        },
+        Action::Wait {},
+    ] {
+        let job = store.claim().await.unwrap().unwrap();
+        let mut decision = fixture_decision("creator");
+        decision.action = action;
+        store
+            .finish_response(
+                &job,
+                Response {
+                    life_id: id.clone(),
+                    epoch: job.epoch as u64,
+                    decision,
+                    usage: Usage {
+                        input_tokens: 1,
+                        output_tokens: 1,
+                    },
+                },
+            )
+            .await
+            .unwrap();
+    }
+    let sequence = store.get(&owner, &id).await.unwrap().sequence;
+    let expected = serde_json::json!({"drafts":1,"revisions":1,"completion_decisions":1,"completion_wait_decisions":1});
+    assert_eq!(writing_counts(&path).await.unwrap(), expected);
+    assert_eq!(store.get(&owner, &id).await.unwrap().sequence, sequence);
+    assert!(store.claim().await.unwrap().is_none());
+    store.close().await;
+    assert_eq!(writing_counts(&path).await.unwrap(), expected);
+    let missing = temp.path().join("missing.sqlite");
+    assert!(writing_counts(&missing).await.is_err());
+    assert!(!missing.exists());
+}

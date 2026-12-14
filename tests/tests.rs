@@ -37,3 +37,7 @@ mod vector_index;
 mod semantic;
 
 mod evaluation;
+
+mod tui;
+
+mod basalt;

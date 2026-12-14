@@ -39,7 +39,8 @@
                       "enum": [
                         "scripted-fixture",
                         "scripted-reading-demo",
-                        "local-worker"
+                        "local-worker",
+                        "basalt"
                       ]
                     }
                   }
@@ -2345,7 +2346,8 @@
               "unit": {
                 "enum": [
                   "fixture_byte_tokens",
-                  "checkpoint_tokens"
+                  "checkpoint_tokens",
+                  "server_reported_tokens"
                 ]
               },
               "limit": {
@@ -2622,7 +2624,8 @@
           "unit": {
             "enum": [
               "fixture_byte_tokens",
-              "checkpoint_tokens"
+              "checkpoint_tokens",
+              "server_reported_tokens"
             ]
           },
           "limit": {

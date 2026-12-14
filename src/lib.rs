@@ -21,3 +21,5 @@ mod private_worker;
 pub mod vector_index;
 
 pub mod evaluation;
+
+pub mod basalt;

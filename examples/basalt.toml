@@ -1,0 +1,9 @@
+context_tokens = 16384
+max_output_tokens = 512
+timeout_ms = 120000
+
+[basalt]
+address = "127.0.0.1:18080"
+# Replace both values with your server's model ID and deployed revision.
+model = "your-served-model"
+revision = "your-deployed-revision"

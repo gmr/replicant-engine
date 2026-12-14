@@ -1170,3 +1170,73 @@ async fn share_permissions_require_operator_review_and_scoped_inspection() {
     );
     s.close().await;
 }
+
+#[tokio::test]
+async fn chat_uses_authenticated_thread_and_only_renders_visible_text() {
+    use ratatui::{Terminal, backend::TestBackend};
+    use replicant_engine::tui::chat::{Chat, draw};
+    let (_dir, store, token, _app, router, id) = fixture().await;
+    let mut chat = Chat {
+        actor: "creator".into(),
+        role: "operator".into(),
+        ..Default::default()
+    };
+    let read = |path: &'static str| call(&router, "GET", path, &token, "read", Value::Null);
+    chat.apply_lives(&read("/v1/replicants").await.1);
+    chat.conversations
+        .get_mut(&id)
+        .unwrap()
+        .composer
+        .insert("Hello Mara");
+    let msg = chat.prepare_send(false).unwrap();
+    let (status, _) = call(
+        &router,
+        "POST",
+        &msg.path,
+        &token,
+        &msg.key,
+        msg.body.unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    chat.sent(&id, Some(status.as_u16()));
+    let job = store.claim().await.unwrap().unwrap();
+    let status = call(
+        &router,
+        "GET",
+        &format!("/v1/replicants/{id}/status"),
+        &token,
+        "read",
+        Value::Null,
+    )
+    .await
+    .1;
+    chat.update_activity(&id, &status);
+    let render = |chat: &Chat| {
+        let mut terminal = Terminal::new(TestBackend::new(110, 26)).unwrap();
+        terminal.draw(|frame| draw(frame, chat)).unwrap();
+        terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect::<String>()
+    };
+    assert!(render(&chat).contains("Thinking…"));
+    chat.toggle_thinking();
+    chat.update_activity(&id, &status);
+    assert!(!render(&chat).contains("Thinking…"));
+    store.finish_scripted(&job).await.unwrap();
+    let before = store.get(&owner(), &id).await.unwrap().sequence;
+    let page = call(&router, "GET", &msg.path, &token, "read", Value::Null)
+        .await
+        .1;
+    chat.apply_page(&id, &page);
+    let display = render(&chat);
+    assert!(display.contains("Hello Mara"));
+    assert!(display.contains("I received your message."));
+    assert!(!display.contains("receipt_id") && !display.contains("policy_audit"));
+    assert_eq!(store.get(&owner(), &id).await.unwrap().sequence, before);
+    store.close().await;
+}

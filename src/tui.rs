@@ -1,5 +1,10 @@
 //! Basic creator/management client. Every operation goes through HTTP.
+pub mod chat;
 pub mod requests;
+
+pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    chat::run(url, token_file)
+}
 use crossterm::{
     event::{self, Event, KeyCode, KeyEventKind},
     execute,
@@ -25,10 +30,18 @@ struct TerminalGuard;
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
         let _ = disable_raw_mode();
-        let _ = execute!(io::stdout(), LeaveAlternateScreen);
+        let _ = execute!(
+            io::stdout(),
+            event::DisableBracketedPaste,
+            LeaveAlternateScreen
+        );
     }
 }
-pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error>> {
+pub fn run_commands(
+    url: &str,
+    token_file: &Path,
+    initial_selection: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
     let parsed = reqwest::Url::parse(url)?;
     if parsed.scheme() != "http"
         || !matches!(parsed.host_str(), Some("127.0.0.1" | "[::1]" | "localhost"))
@@ -66,14 +79,14 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
     let mut scroll = 0u16;
     let mut next_cursor = String::new();
     let mut page_kind = "timeline";
-    let mut selected = String::new();
+    let mut selected = initial_selection.to_owned();
     let mut output = "Use list or create <seed-path>, then select <id>.".to_string();
     loop {
         terminal.draw(|frame| {
             let regions = Layout::vertical([Constraint::Length(6), Constraint::Min(2), Constraint::Length(3)]).split(frame.area());
             frame.render_widget(Paragraph::new(format!("replicant-engine · {identity}\nSelected: {}\nlist | select <id> | say <text> | timeline | status | decisions | library | goals | self | graph | contacts | invitations | introduce <other-id> <note> | block | unblock | mute | unmute | drafts | memories | search <text> | help | quit · PgUp/PgDn", sanitize(&selected))).wrap(Wrap { trim: true }).block(Block::bordered()), regions[0]);
             frame.render_widget(Paragraph::new(sanitize(&output)).wrap(Wrap { trim: false }).scroll((scroll, 0)).block(Block::bordered().title("Authorized API response")), regions[1]);
-            frame.render_widget(Paragraph::new(sanitize(&input)).block(Block::bordered().title("Command")), regions[2]);
+            frame.render_widget(Paragraph::new(sanitize(&input)).block(Block::bordered().title("Advanced command · Esc returns to chat")), regions[2]);
         })?;
         if !event::poll(Duration::from_millis(250))? {
             continue;

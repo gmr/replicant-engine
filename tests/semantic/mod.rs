@@ -915,3 +915,93 @@ async fn search_rejects_unbounded_controls_and_forged_filters() {
     }
     store.close().await;
 }
+
+#[tokio::test]
+async fn backup_restore_requires_regrant_and_fresh_index_even_with_old_snapshots_present() {
+    use replicant_engine::continuity::{create_backup_key, restore_backup};
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source");
+    let restored_root = temp.path().join("restored");
+    let store = Store::with_clock(&source, Arc::new(TestClock::default()))
+        .await
+        .unwrap();
+    let id = life(&store, "a", true).await;
+    let encoder = Fixture::good();
+    store
+        .rebuild_semantic_index(&owner(), &id, &encoder, CancellationToken::new())
+        .await
+        .unwrap();
+    store
+        .transition(&owner(), &id, "pause", "paused")
+        .await
+        .unwrap();
+    let archive = temp.path().join("backup.rebackup");
+    let key = temp.path().join("backup.key");
+    create_backup_key(&key).unwrap();
+    store
+        .backup_life(&owner(), &id, &archive, &key)
+        .await
+        .unwrap();
+    store.close().await;
+    drop(store);
+    restore_backup(
+        &archive,
+        &key,
+        &source.join("reasoning.key"),
+        &restored_root,
+    )
+    .await
+    .unwrap();
+    // Even mistakenly retained index files cannot restore revoked authority.
+    let old_indexes = source.join("lives").join(&id).join("semantic");
+    let restored_indexes = restored_root.join("lives").join(&id).join("semantic");
+    std::fs::create_dir_all(&restored_indexes).unwrap();
+    for entry in std::fs::read_dir(old_indexes).unwrap() {
+        let entry = entry.unwrap();
+        std::fs::copy(entry.path(), restored_indexes.join(entry.file_name())).unwrap();
+    }
+    let restored = Store::with_clock(&restored_root, Arc::new(TestClock::default()))
+        .await
+        .unwrap();
+    let before = restored.get(&owner(), &id).await.unwrap().sequence;
+    let hidden = restored
+        .search_semantic_memories(&owner(), &id, "lantern", &encoder, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(hidden["semantic_available"], false);
+    assert!(hidden["items"].as_array().unwrap().is_empty());
+    assert_eq!(restored.get(&owner(), &id).await.unwrap().sequence, before);
+    assert!(restored.claim().await.unwrap().is_none());
+    restored
+        .grant_work(&owner(), &id, "regrant", &story())
+        .await
+        .unwrap();
+    let lexical = restored
+        .search_semantic_memories(&owner(), &id, "lantern", &encoder, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(lexical["semantic_available"], false);
+    assert!(!lexical["items"].as_array().unwrap().is_empty());
+    restored
+        .transition(&owner(), &id, "resume", "running")
+        .await
+        .unwrap();
+    restored
+        .rebuild_semantic_index(&owner(), &id, &encoder, CancellationToken::new())
+        .await
+        .unwrap();
+    let result = restored
+        .search_semantic_memories(
+            &owner(),
+            &id,
+            "unmatched paraphrase",
+            &encoder,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result["semantic_available"], true);
+    assert_eq!(result["items"].as_array().unwrap().len(), 1);
+    assert_eq!(std::fs::read_dir(&restored_indexes).unwrap().count(), 2);
+    restored.close().await;
+}

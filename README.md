@@ -19,7 +19,7 @@ just demo
 just demo-tui
 ```
 
-Select Mara's printed ID, then use `memories`, `decisions`, `timeline` and
+Press F2 for Mara’s advanced tools, then use `memories`, `decisions`, `timeline` and
 `search shared care`. In about 25 seconds she reads a story, revisits it, changes
 her opinion, reflects privately and chooses silence. This is an explicit scripted
 acceptance scenario using a separate store, not a live-model demonstration. See the
@@ -140,7 +140,7 @@ TUI. Its decisions are scripted. The new live provider has a separate synthetic
 transport check; this reading demonstration remains a fixture-based acceptance run. See the [PRD coverage table](doc/m2-testing.md#what-this-covers) for
 implemented behavior and remaining requirements.
 
-Validation: 208 Rust tests, seventeen Python probe tests, fourteen disposable
+Validation: 218 Rust tests, seventeen Python probe tests, fourteen disposable
 `just acceptance` demonstrations, and the earlier daemon/TUI smoke test covering
 crash recovery, search and source revocation. Retained results are linked from
 the [testing guide](doc/m2-testing.md).
@@ -159,6 +159,22 @@ it refuses to overwrite an existing token. Custom paths can be supplied with
 `just daemon` stays in the foreground until Ctrl-C.
 Optional arguments override the defaults: `just daemon <data-dir> <address> <delay-ms>`
 and `just tui <url> <token-file>`.
+
+Chat opens with the message editor focused. Type directly and press Enter to
+send. Tab moves to the life list, ↑ and ↓ select a life, and Enter returns to
+the editor. Use Ctrl+J for a newline, PgUp/PgDn for history and Ctrl+Q to quit.
+F2 opens advanced commands such as `create examples/mara.toml`, `timeline`
+and `pause`. Esc returns from advanced commands. F3 opens help.
+If delivery is uncertain, Ctrl+R retries the same message with its original ID.
+Unsent drafts and retry IDs last only for this session.
+
+F4 shows or hides life activity for operators and observers. “Thinking…” means
+the selected life is processing work, which may be unrelated to your message.
+Private reasoning is excluded. Chat shows delivered messages only. The scripted
+provider acknowledges messages. General model-authored replies are still held
+by the existing outbound policy, so a live life may appear silent.
+
+For remote inference, see [Using Basalt](doc/basalt.md).
 
 To tune inference limits, copy `examples/engine.toml` to `data/engine/engine.toml`,
 edit it, and run `just config-check data/engine/engine.toml` before restarting the

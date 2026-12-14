@@ -6,6 +6,7 @@ use std::{io::Read, path::Path};
 #[serde(default, deny_unknown_fields)]
 pub struct EngineConfig {
     pub embedding: Option<crate::embedding::EmbeddingConfig>,
+    pub basalt: Option<crate::basalt::BasaltConfig>,
     pub local_worker: Option<crate::local_worker::WorkerLaunch>,
     pub context_tokens: usize,
     pub max_output_tokens: usize,
@@ -20,6 +21,7 @@ impl Default for EngineConfig {
     fn default() -> Self {
         Self {
             embedding: None,
+            basalt: None,
             local_worker: None,
             context_tokens: 32768,
             max_output_tokens: 1024,
@@ -48,6 +50,10 @@ pub enum ConfigError {
         "local_worker requires an absolute executable path, model identity, revision and bounded arguments"
     )]
     Worker,
+    #[error(
+        "basalt requires a loopback socket, model and revision and cannot coexist with local_worker"
+    )]
+    Basalt,
     #[error("invalid local embedding worker configuration")]
     Embedding,
     #[error("timeout_ms must be between 1 and 300000")]
@@ -85,6 +91,11 @@ impl EngineConfig {
         }
     }
     pub fn validate(&self) -> Result<(), ConfigError> {
+        if let Some(config) = &self.basalt
+            && (self.local_worker.is_some() || !config.valid())
+        {
+            return Err(ConfigError::Basalt);
+        }
         if self
             .embedding
             .as_ref()

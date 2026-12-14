@@ -293,3 +293,31 @@ pub fn storage_bytes(root: &Path) -> std::io::Result<u64> {
     }
     Ok(total)
 }
+
+/// Read durable workload evidence without returning authored content or event payloads.
+pub async fn writing_counts(path: &Path) -> Result<serde_json::Value, sqlx::Error> {
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(path)
+                .read_only(true),
+        )
+        .await?;
+    // One SELECT gives all counters the same SQLite read snapshot.
+    let result: Result<(i64, i64, i64, i64), _> = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM drafts),
+                (SELECT COUNT(*) FROM draft_revisions),
+                (SELECT COUNT(*) FROM decisions d JOIN wake_inputs w ON w.receipt_id=d.decision_id
+                 WHERE EXISTS (SELECT 1 FROM draft_revisions r WHERE r.decision_id=w.cause_id)),
+                (SELECT COUNT(*) FROM decisions d JOIN wake_inputs w ON w.receipt_id=d.decision_id
+                 WHERE json_extract(d.decision, '$.action.kind')='wait'
+                 AND EXISTS (SELECT 1 FROM draft_revisions r WHERE r.decision_id=w.cause_id))",
+    )
+    .fetch_one(&pool)
+    .await;
+    pool.close().await;
+    let (drafts, revisions, observations, waits) = result?;
+    Ok(serde_json::json!({"drafts":drafts,"revisions":revisions,
+        "completion_decisions":observations,"completion_wait_decisions":waits}))
+}
