@@ -139,12 +139,15 @@ async fn unattended_read_revisit_revise_and_silence_survive_restart_without_dupl
     step(&store).await; // revisit
     step(&store).await; // revise opinion
     clock.advance(Duration::from_secs(5));
+    step(&store).await; // privately reflect
+    clock.advance(Duration::from_secs(5));
     step(&store).await; // explicitly choose silence
     assert!(store.claim().await.unwrap().is_none());
     let memories = store.inspect_memories(&owner(), &id, None).await.unwrap();
-    assert_eq!(memories["items"].as_array().unwrap().len(), 2);
+    assert_eq!(memories["items"].as_array().unwrap().len(), 3);
+    assert_eq!(memories["items"][0]["origin"], "reflection");
     assert!(
-        memories["items"][0]["assessment"]
+        memories["items"][1]["assessment"]
             .as_str()
             .unwrap()
             .contains("shared care")
@@ -172,7 +175,7 @@ async fn unattended_read_revisit_revise_and_silence_survive_restart_without_dupl
     assert_eq!(events.iter().filter(|e| e.kind == "message").count(), 0);
     assert_eq!(
         store.inspect_status(&owner(), &id).await.unwrap()["budget"]["reserved"],
-        5 * 32768
+        6 * 32768
     );
     assert_eq!(
         store
@@ -525,4 +528,325 @@ async fn seeded_decay_extremes_survive_search_pause_and_restart_without_refreshi
         assert_eq!(before, after);
         store.close().await;
     }
+}
+
+fn reflection(job: &Job, evidence: &[&str]) -> Response {
+    response(
+        job,
+        Action::Reflect {
+            evidence_ids: evidence.iter().map(|s| (*s).into()).collect(),
+            body: "REFLECTION_MARKER: I may have mistaken a habit for a commitment.".into(),
+        },
+    )
+}
+
+#[tokio::test]
+async fn reflection_replay_restart_and_pause_preserve_sources_without_reinforcement() {
+    let root = tempfile::tempdir().unwrap();
+    let clock = TestClock::default();
+    let store = Store::with_clock(root.path(), Arc::new(clock.clone()))
+        .await
+        .unwrap();
+    let id = create(&store, "a").await;
+    store
+        .grant_work(&owner(), &id, "grant", &story())
+        .await
+        .unwrap();
+    let read = step(&store).await;
+    clock.advance(Duration::from_secs(6 * 3600));
+    let job = store.claim().await.unwrap().unwrap();
+    store
+        .finish_response(&job, reflection(&job, &[&read.receipt_id]))
+        .await
+        .unwrap();
+    store
+        .finish_response(&job, reflection(&job, &[&read.receipt_id]))
+        .await
+        .unwrap();
+    clock.advance(Duration::from_secs(6 * 3600));
+    store
+        .transition(&owner(), &id, "pause", "paused")
+        .await
+        .unwrap();
+    let before = store
+        .inspect_memories(&owner(), &id, Some("REFLECTION_MARKER"))
+        .await
+        .unwrap();
+    assert_eq!(before["items"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        before["items"][0]["evidence_ids"],
+        serde_json::json!([read.receipt_id])
+    );
+    // Six-hour-old reflection is limited by its twelve-hour-old source.
+    assert!((before["items"][0]["strength"].as_f64().unwrap() - 0.5).abs() < 1e-9);
+    let participant = Principal {
+        role: Role::Participant,
+        life_scope: id.clone(),
+        ..owner()
+    };
+    assert!(
+        store
+            .events(&participant, &id, 0)
+            .await
+            .unwrap()
+            .iter()
+            .all(|e| !e.payload.to_string().contains("REFLECTION_MARKER"))
+    );
+    assert!(matches!(
+        store.inspect_memories(&participant, &id, None).await,
+        Err(Error::Denied)
+    ));
+    assert_eq!(
+        store
+            .events(&owner(), &id, 0)
+            .await
+            .unwrap()
+            .iter()
+            .filter(|e| e.kind == "reflection_recorded")
+            .count(),
+        1
+    );
+    store.close().await;
+    drop(store);
+    clock.advance(Duration::from_secs(86400));
+    let store = Store::with_clock(root.path(), Arc::new(clock.clone()))
+        .await
+        .unwrap();
+    assert_eq!(
+        before,
+        store
+            .inspect_memories(&owner(), &id, Some("REFLECTION_MARKER"))
+            .await
+            .unwrap()
+    );
+    store
+        .transition(&owner(), &id, "resume", "running")
+        .await
+        .unwrap();
+    store
+        .deliver(&owner(), &id, "next", "continue")
+        .await
+        .unwrap();
+    let next = store.claim().await.unwrap().unwrap();
+    let prompt = store.inference_request(&next).await.unwrap().prompt;
+    assert!(prompt.contains("REFLECTION_MARKER"));
+    assert!(!prompt.contains("PRIVATE_PROVIDER_NOTE"));
+    // A reflection cannot corroborate itself or become an independent episode.
+    store
+        .finish_response(&next, reflection(&next, &[&job.receipt_id]))
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .inspect_memories(&owner(), &id, Some("REFLECTION_MARKER"))
+            .await
+            .unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    clock.advance(Duration::from_secs(120 * 3600));
+    assert!(
+        store
+            .inspect_memories(&owner(), &id, Some("REFLECTION_MARKER"))
+            .await
+            .unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    store.close().await;
+}
+
+#[tokio::test]
+async fn reflection_all_sources_must_remain_granted_and_revoke_fences_followups() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).await.unwrap();
+    let id = create(&store, "a").await;
+    let mut other = story();
+    other.work_id = "other".into();
+    store
+        .grant_work(&owner(), &id, "grant", &story())
+        .await
+        .unwrap();
+    let first = step(&store).await;
+    store
+        .grant_work(&owner(), &id, "other", &other)
+        .await
+        .unwrap();
+    let second = store.claim().await.unwrap().unwrap();
+    store
+        .finish_response(
+            &second,
+            response(
+                &second,
+                Action::Read {
+                    work_id: other.work_id.clone(),
+                    revision: other.revision(),
+                },
+            ),
+        )
+        .await
+        .unwrap();
+    let job = store.claim().await.unwrap().unwrap();
+    let mut result = reflection(&job, &[&first.receipt_id, &second.receipt_id]);
+    result.decision.next_wake_seconds = Some(60);
+    store.finish_response(&job, result).await.unwrap();
+    assert_eq!(
+        store
+            .inspect_memories(&owner(), &id, Some("REFLECTION_MARKER"))
+            .await
+            .unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    store
+        .deliver(&owner(), &id, "next", "continue")
+        .await
+        .unwrap();
+    let stale = store.claim().await.unwrap().unwrap();
+    store
+        .revoke_work(&owner(), &id, "revoke", &other.work_id)
+        .await
+        .unwrap();
+    assert!(matches!(
+        store
+            .finish_response(
+                &stale,
+                reflection(&stale, &[&first.receipt_id, &second.receipt_id])
+            )
+            .await,
+        Err(Error::Stale)
+    ));
+    assert!(
+        store
+            .inspect_memories(&owner(), &id, Some("REFLECTION_MARKER"))
+            .await
+            .unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(store.inspect_status(&owner(), &id).await.unwrap()["next_wake_active_ms"].is_null());
+    let next = store.claim().await.unwrap().unwrap();
+    assert!(
+        !store
+            .inference_request(&next)
+            .await
+            .unwrap()
+            .prompt
+            .contains("REFLECTION_MARKER")
+    );
+    store
+        .finish_response(
+            &next,
+            reflection(&next, &[&first.receipt_id, &second.receipt_id]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .events(&owner(), &id, 0)
+            .await
+            .unwrap()
+            .iter()
+            .filter(|e| e.kind == "reflection_recorded")
+            .count(),
+        1
+    );
+    store.close().await;
+}
+
+#[tokio::test]
+async fn reflection_v6_migration_and_failed_commit_preserve_exactly_one_authored_record() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).await.unwrap();
+    let id = create(&store, "a").await;
+    store
+        .grant_work(&owner(), &id, "grant", &story())
+        .await
+        .unwrap();
+    let read = step(&store).await;
+    store.close().await;
+    drop(store);
+    let url = format!(
+        "sqlite://{}",
+        root.path()
+            .join("lives")
+            .join(&id)
+            .join("life.sqlite")
+            .display()
+    );
+    let pool = sqlx::SqlitePool::connect(&url).await.unwrap();
+    sqlx::raw_sql(
+        "DROP TABLE reflection_sources; DROP TABLE reflections; PRAGMA user_version = 6;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    let store = Store::open(root.path()).await.unwrap();
+    let job = store.claim().await.unwrap().unwrap();
+    let pool = sqlx::SqlitePool::connect(&url).await.unwrap();
+    sqlx::raw_sql("CREATE TRIGGER reject_reflection BEFORE INSERT ON reflection_sources BEGIN SELECT RAISE(ABORT, 'injected failure'); END;").execute(&pool).await.unwrap();
+    let seq = store.get(&owner(), &id).await.unwrap().sequence;
+    assert!(
+        store
+            .finish_response(&job, reflection(&job, &[&read.receipt_id]))
+            .await
+            .is_err()
+    );
+    assert_eq!(seq, store.get(&owner(), &id).await.unwrap().sequence);
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM reflections")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+    sqlx::query("DROP TRIGGER reject_reflection")
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    store
+        .finish_response(&job, reflection(&job, &[&read.receipt_id]))
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .inspect_memories(&owner(), &id, Some("REFLECTION_MARKER"))
+            .await
+            .unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    store
+        .transition(&owner(), &id, "pause", "paused")
+        .await
+        .unwrap();
+    let other = create(&store, "other-life").await;
+    store
+        .grant_work(&owner(), &other, "other-grant", &story())
+        .await
+        .unwrap();
+    let foreign = store.claim().await.unwrap().unwrap();
+    assert_eq!(foreign.life_id, other);
+    store
+        .finish_response(&foreign, reflection(&foreign, &[&read.receipt_id]))
+        .await
+        .unwrap();
+    assert!(
+        store
+            .inspect_memories(&owner(), &other, None)
+            .await
+            .unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    store.close().await;
 }

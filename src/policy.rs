@@ -22,7 +22,7 @@ pub const LAWS: [(u8, &str); 3] = [
 ];
 
 // Increment whenever enforcement semantics change. No runtime policy overrides.
-const RULE_VERSION: &str = "m2-policy-v3";
+const RULE_VERSION: &str = "m2-policy-v4";
 
 pub fn policy_id() -> String {
     let mut hash = Sha256::new();
@@ -63,6 +63,7 @@ pub enum Action {
     },
     Reflect {
         evidence_ids: Vec<String>,
+        body: String,
     },
     Send {
         recipient: String,
@@ -96,7 +97,7 @@ impl Action {
 
     fn evidence(&self) -> &[String] {
         match self {
-            Self::Reflect { evidence_ids } | Self::Alert { evidence_ids, .. } => evidence_ids,
+            Self::Reflect { evidence_ids, .. } | Self::Alert { evidence_ids, .. } => evidence_ids,
             Self::Opinion { encounter_id, .. } => std::slice::from_ref(encounter_id),
             _ => &[],
         }
@@ -219,6 +220,15 @@ fn decide(p: &Proposal, c: &Context) -> (Verdict, Option<u8>, &'static str) {
     }
     if matches!(&p.action, Action::Alert { evidence_ids, .. } if evidence_ids.is_empty()) {
         return (Verdict::HoldForReview, Some(1), "alert requires evidence");
+    }
+    if let Action::Reflect { evidence_ids, body } = &p.action
+        && (body.trim().is_empty()
+            || body.len() > 2048
+            || evidence_ids.is_empty()
+            || evidence_ids.len() > 8
+            || evidence_ids.iter().collect::<BTreeSet<_>>().len() != evidence_ids.len())
+    {
+        return (Verdict::Deny, None, "invalid reflection");
     }
     if let Action::Sleep { duration_seconds } = p.action
         && !(1..86400).contains(&duration_seconds)

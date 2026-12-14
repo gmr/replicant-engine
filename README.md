@@ -20,9 +20,9 @@ just demo-tui
 ```
 
 Select Mara's printed ID, then use `memories`, `decisions`, `timeline` and
-`search shared care`. In about 20 seconds she reads a story, revisits it, changes
-her opinion and chooses silence. This is an explicit scripted acceptance scenario
-using a separate store, not a live-model demonstration. See the
+`search shared care`. In about 25 seconds she reads a story, revisits it, changes
+her opinion, reflects privately and chooses silence. This is an explicit scripted
+acceptance scenario using a separate store, not a live-model demonstration. See the
 [testing walkthrough and PRD coverage](doc/m2-testing.md) for expected results,
 pause/restart experiments, and remaining work. `just acceptance` runs disposable
 offline reading and sleep scenarios.
@@ -50,19 +50,19 @@ Swift MLX probe is separate from the daemon. The [scheduler slice](doc/m2-initia
 follow-ups, atomic first wakes, explicit wait decisions and durable sleep
 interrupted by creator messages. The default fixture does not choose sleep; a
 [scripted demo](doc/m2-initiative.md#sleep-and-conversation-interruption) exercises it.
-Local granted reading, encounter-linked opinions and bounded recall with seeded
-decay now run through the policy boundary. External effects, semantic recall,
+Local granted reading, encounter-linked opinions, authored reflections and bounded
+recall with seeded decay now run through the policy boundary. External effects, semantic recall,
 sleep-pressure routines, changing drives and general model initiative remain
 unimplemented.
 
 The current acceptance slice is **read → opinion → revisit → revised opinion →
-silence**, available with `just demo` and `just demo-tui`. It survives pause and
-daemon restart and exposes granted sources, memories and lexical search in the
+reflection → silence**, available with `just demo` and `just demo-tui`. It survives
+pause and daemon restart and exposes granted sources, memories and lexical search in the
 TUI. Its decisions are scripted; live-model behavior has not been validated in
 the daemon. See the [PRD coverage table](doc/m2-testing.md#what-this-covers) for
 implemented behavior and remaining requirements.
 
-Validation for this slice: 69 Rust tests, six Python probe tests, both disposable
+Validation for this slice: 73 Rust tests, six Python probe tests, both disposable
 `just acceptance` demonstrations, and a real daemon/TUI smoke test covering
 crash recovery, search and source revocation. Retained results are linked from
 the [testing guide](doc/m2-testing.md).
@@ -182,7 +182,7 @@ experimental result.
 Current progress: M0 feasibility is complete. M1 has runnable continuity,
 isolation and operational controls, with broader policy evidence and operational
 tooling still outstanding. M2 has runnable scheduling, sleep interruption and
-reading/memory slices; mutable mood and drives, goals, reflection and general
+reading/memory slices; mutable mood and drives, goals and general
 model initiative remain. M3–M6 are planned, with only supporting foundations
 implemented. Neither M1 nor M2 is being treated as a completed milestone.
 

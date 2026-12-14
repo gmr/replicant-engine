@@ -1,12 +1,14 @@
 # M2 initiative: scheduling, sleep and reading
 
 M2 now has runnable slices for scheduled follow-ups, durable sleep and creator
-interruption, granted reading, encounter-linked opinions and fading recall. It
+interruption, granted reading, encounter-linked opinions, authored reflections
+and fading recall. It
 is not a completed milestone. An approved structured decision can request a
 future wake and later choose silence with no client connected. The default
 daemon uses a deterministic fixture that replies to incoming messages and waits
 quietly on scheduled wakes. The separate `just demo` provider reads a story,
-revisits it, revises its opinion and chooses silence using scripted decisions.
+revisits it, revises its opinion, reflects privately and chooses silence using
+scripted decisions.
 See the [testing guide and PRD coverage table](m2-testing.md) for the interactive
 walkthrough, retained results and remaining requirements.
 
@@ -74,7 +76,7 @@ or relevant memories into context.
 Due work reports queued or its budget blockage. Merely reading status, timeline
 or decisions neither enqueues a wake nor consumes inference. Observer events
 record scheduling and wake execution; participant timelines contain no synthetic
-messages for them. The life schema now upgrades additively to version 6;
+messages for them. The life schema now upgrades additively to version 7;
 existing lives gain no invented pending work.
 
 ## Validation and remaining work
@@ -86,9 +88,10 @@ worker test runs without an HTTP client and ends idle after choosing silence.
 First-wake tests also cover create replay, an injected insert failure rolling
 back the entire creation, message-burst merging and removal before first claim.
 
-Sleep pressure, bedtime routines, interruption appraisal, mood and drives, goals,
-private reflection and bounded semantic recall still need implementation.
-Local reading and short-term seeded decay are covered in the testing walkthrough.
+Sleep pressure, bedtime routines, interruption appraisal, mood and drives, goals
+and bounded semantic recall still need implementation.
+Local reading, source-linked authored reflection and short-term seeded decay are
+covered in the testing walkthrough.
 The scripted story/opinion/follow-up demonstration is runnable through
 [just demo](m2-testing.md); the target-model comparison remains outstanding.
 The deterministic scheduler is a prerequisite,
@@ -105,8 +108,8 @@ An approved structured action can request sleep:
 The duration must be 1–86,399 seconds, and a sleep decision cannot also request
 `next_wake_seconds`. Policy must authorize sleep, and credible imminent danger
 with an available protective response prevents it. The compiled policy
-introduced sleep semantics in `m2-policy-v2`; reading and opinion actions now
-use `m2-policy-v3`. As with wait, general natural-language risk detection is
+introduced sleep semantics in `m2-policy-v2`; reading, opinion and reflection actions now
+use `m2-policy-v4`. As with wait, general natural-language risk detection is
 not implemented. The default provider never proposes sleep; use the scripted
 disposable demonstration:
 

@@ -46,14 +46,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     step(&store).await?;
     clock.advance(Duration::from_secs(5));
     step(&store).await?;
+    clock.advance(Duration::from_secs(5));
+    step(&store).await?;
     let events = store.events(&owner, &life.id, 0).await?;
     let reads = events.iter().filter(|e| e.kind == "work_read").count();
     let opinions = store.inspect_memories(&owner, &life.id, None).await?;
     let decisions = store.inspect_decisions(&owner, &life.id, 0).await?;
     let status = store.inspect_status(&owner, &life.id).await?;
     assert_eq!(reads, 2);
-    assert_eq!(opinions["items"].as_array().expect("items").len(), 2);
-    assert_eq!(decisions.len(), 5);
+    assert_eq!(opinions["items"].as_array().expect("items").len(), 3);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e.kind == "reflection_recorded")
+            .count(),
+        1
+    );
+    assert_eq!(decisions.len(), 6);
     assert_eq!(decisions.last().expect("last")["action_kind"], "wait");
     assert_eq!(status["work_state"], "idle");
     assert!(store.claim().await?.is_none());
@@ -61,7 +70,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "{}",
         serde_json::to_string_pretty(&serde_json::json!({
             "scope": "Scripted reading acceptance; disposable data and injected time, no live model",
-            "reads": reads, "opinions": opinions["items"], "decision_kinds": decisions.iter().map(|d| d["action_kind"].clone()).collect::<Vec<_>>(),
+            "reads": reads, "memories": opinions["items"], "decision_kinds": decisions.iter().map(|d| d["action_kind"].clone()).collect::<Vec<_>>(),
             "restarts": 1, "messages": events.iter().filter(|e| e.kind == "message").count(),
             "final_work_state": status["work_state"], "reserved_tokens": status["budget"]["reserved"],
             "semantic_recall": false, "passed": true

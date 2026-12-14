@@ -4,39 +4,53 @@
     "opinion",
     "read",
     "opinion",
+    "reflect",
     "wait"
   ],
   "final_work_state": "idle",
-  "messages": 0,
-  "opinions": [
+  "memories": [
+    {
+      "active_ms": 15000,
+      "assessment": "I changed my interpretation when I paid attention to the matches. My first impression was incomplete; I want to leave room for another reading. This is a reflection on my two encounters, not new evidence about the story.",
+      "evidence_ids": [
+        "edd7ff04-120e-48eb-ad80-7142f62d674d",
+        "cd81ae51-0eac-41df-bc45-7be80fdc4082"
+      ],
+      "memory_id": "556b91c4-1a16-4a2d-8153-8d06d98c67d7",
+      "origin": "reflection",
+      "stage": "short_term",
+      "strength": 0.9996791500108889,
+      "title": "Private reflection"
+    },
     {
       "active_ms": 10000,
       "assessment": "On rereading, the box of matches changes my view: Iona passes responsibility to someone else. I now read the final lantern as shared care, not merely solitary habit. The unknown keeper makes the ending stronger for me.",
-      "encounter_id": "cce2108b-c02f-4270-b751-2a0653750058",
-      "memory_id": "bbe35b04-3944-4319-b11e-0b0a505a82a6",
+      "encounter_id": "edd7ff04-120e-48eb-ad80-7142f62d674d",
+      "memory_id": "f8ccea95-5e8c-43e6-a0ac-d6030bc0af73",
       "origin": "opinion",
       "revision": "8e4c9c8f8ac81fbbbaf10c03b5d07ca8002ff62c9376f86af7b36fd2a5d51cc1",
       "stage": "short_term",
-      "strength": 0.9999197778498484,
+      "strength": 0.9998395621352902,
       "title": "The Last Lantern",
       "work_id": "the-last-lantern"
     },
     {
       "active_ms": 0,
       "assessment": "My first impression is that Iona's lantern represents a solitary habit. I like the spare ending, but I am uncertain whether her departure resolves anything.",
-      "encounter_id": "fe460752-fe8c-4cc9-806a-fb61fce506bc",
-      "memory_id": "184cc9fc-cb47-4cd1-9c67-d362efb62927",
+      "encounter_id": "cd81ae51-0eac-41df-bc45-7be80fdc4082",
+      "memory_id": "eb4ff68a-129e-4d6d-a578-47722b22748e",
       "origin": "opinion",
       "revision": "8e4c9c8f8ac81fbbbaf10c03b5d07ca8002ff62c9376f86af7b36fd2a5d51cc1",
       "stage": "short_term",
-      "strength": 0.9997593528558091,
+      "strength": 0.9996791500108889,
       "title": "The Last Lantern",
       "work_id": "the-last-lantern"
     }
   ],
+  "messages": 0,
   "passed": true,
   "reads": 2,
-  "reserved_tokens": 163840,
+  "reserved_tokens": 196608,
   "restarts": 1,
   "scope": "Scripted reading acceptance; disposable data and injected time, no live model",
   "semantic_recall": false

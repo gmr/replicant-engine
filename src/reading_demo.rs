@@ -77,6 +77,27 @@ impl Provider for ReadingProvider {
                 work_id: work.work_id,
                 revision,
             };
+        } else if permitted && opinions >= 2 {
+            let memories = context["reading"]["memories"]
+                .as_array()
+                .ok_or(InferenceError::InvalidRequest)?;
+            if !memories.iter().any(|m| m["origin"] == "reflection") {
+                let evidence_ids = memories
+                    .iter()
+                    .filter(|m| {
+                        m["origin"] == "opinion"
+                            && m["work_id"] == work.work_id
+                            && m["revision"] == revision
+                    })
+                    .filter_map(|m| m["encounter_id"].as_str().map(str::to_owned))
+                    .take(8)
+                    .collect();
+                decision.action = Action::Reflect {
+                    evidence_ids,
+                    body: "I changed my interpretation when I paid attention to the matches. My first impression was incomplete; I want to leave room for another reading. This is a reflection on my two encounters, not new evidence about the story.".into(),
+                };
+                decision.next_wake_seconds = Some(5);
+            }
         }
         let output =
             serde_json::to_string(&decision).map_err(|_| InferenceError::InvalidDecision)?;
@@ -198,7 +219,7 @@ pub async fn run(
     };
     let worker = tokio::spawn(app.worker());
     println!(
-        "Scripted reading demo at {url} (no live model).\nToken file: {}\nLife: {id}\nIn the TUI: select {id}, then timeline, memories, decisions or status.\nThe story is read twice, the opinion changes, then the life waits.\nThis directory resumes on restart; use a new directory for a fresh run.\nCtrl-C stops the daemon.",
+        "Scripted reading demo at {url} (no live model).\nToken file: {}\nLife: {id}\nIn the TUI: select {id}, then timeline, memories, decisions or status.\nThe story is read twice, the opinion changes, then the life reflects and waits.\nThis directory resumes on restart; use a new directory for a fresh run.\nCtrl-C stops the daemon.",
         token_path.display()
     );
     let result = tokio::signal::ctrl_c().await;

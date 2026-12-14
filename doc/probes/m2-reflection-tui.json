@@ -1,0 +1,22 @@
+{
+  "scope": "Real loopback reading-demo daemon and TUI; disposable data; no live model",
+  "decision_kinds": [
+    "read",
+    "opinion",
+    "read",
+    "opinion",
+    "reflect",
+    "wait"
+  ],
+  "reads": 2,
+  "opinions": 2,
+  "reflections": 1,
+  "messages": 0,
+  "sigkill_restarts": 1,
+  "paused_time_preserved": true,
+  "lexical_search_hits": 1,
+  "tui_library_memories_search_rendered": true,
+  "tui_revoke_removed_recall": true,
+  "final_work_state_before_revoke": "idle",
+  "passed": true
+}

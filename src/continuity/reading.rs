@@ -126,6 +126,8 @@ impl Store {
                 .bind(work_id).execute(&mut *tx).await?;
             sqlx::query("DELETE FROM scheduled_wakes WHERE cause_id IN (SELECT encounter_id FROM encounters WHERE work_id = ? UNION SELECT o.opinion_id FROM opinions AS o JOIN encounters AS e USING (encounter_id) WHERE e.work_id = ?)")
                 .bind(work_id).bind(work_id).execute(&mut *tx).await?;
+            sqlx::query("DELETE FROM scheduled_wakes WHERE cause_id IN (SELECT s.reflection_id FROM reflection_sources AS s JOIN encounters AS e USING (encounter_id) WHERE e.work_id = ?)")
+                .bind(work_id).execute(&mut *tx).await?;
             event(
                 &mut tx,
                 "work_revoked",
@@ -177,7 +179,7 @@ impl Store {
         let f = Self::forgetfulness(tx).await?;
         let rows = sqlx::query("SELECT e.encounter_id, e.work_id, e.revision, e.active_ms, w.title, o.opinion_id, o.assessment, o.active_ms AS opinion_active_ms FROM encounters AS e JOIN works AS w ON w.work_id = e.work_id AND w.revision = e.revision LEFT JOIN opinions AS o ON o.encounter_id = e.encounter_id WHERE w.granted = 1 ORDER BY COALESCE(o.active_ms, e.active_ms) DESC, e.rowid DESC, o.rowid DESC LIMIT 64")
             .fetch_all(&mut **tx).await?;
-        Ok(rows.into_iter().filter_map(|r| {
+        let mut memories: Vec<Value> = rows.into_iter().filter_map(|r| {
             let opinion: Option<String> = r.get("opinion_id");
             let at = r.get::<Option<i64>,_>("opinion_active_ms").unwrap_or(r.get("active_ms"));
             let strength = Self::strength(f, active_ms, at).min(Self::strength(f, active_ms, r.get("active_ms")));
@@ -187,7 +189,29 @@ impl Store {
                 "revision": r.get::<String,_>("revision"), "title": r.get::<String,_>("title"),
                 "origin": if opinion.is_some() { "opinion" } else { "encounter" },
                 "assessment": r.get::<Option<String>,_>("assessment"), "active_ms": at, "strength": strength, "stage": "short_term"}))
-        }).collect())
+        }).collect();
+        // Reflections inherit every source restriction and cannot outlive the
+        // oldest supporting encounter. They never reinforce that encounter.
+        let reflections = sqlx::query("SELECT r.reflection_id, r.body, r.active_ms, MIN(e.active_ms) AS source_active_ms, json_group_array(s.encounter_id) AS evidence_ids FROM reflections AS r JOIN reflection_sources AS s USING (reflection_id) JOIN encounters AS e USING (encounter_id) JOIN works AS w ON w.work_id = e.work_id AND w.revision = e.revision GROUP BY r.reflection_id HAVING MIN(w.granted) = 1 ORDER BY r.active_ms DESC, r.rowid DESC LIMIT 64")
+            .fetch_all(&mut **tx).await?;
+        for r in reflections {
+            let strength = Self::strength(f, active_ms, r.get("active_ms")).min(Self::strength(
+                f,
+                active_ms,
+                r.get("source_active_ms"),
+            ));
+            if strength < 0.05 {
+                continue;
+            }
+            let evidence: Value = serde_json::from_str(&r.get::<String, _>("evidence_ids"))?;
+            memories.push(json!({"memory_id": r.get::<String,_>("reflection_id"),
+                "title": "Private reflection", "origin": "reflection", "evidence_ids": evidence,
+                "assessment": r.get::<String,_>("body"), "active_ms": r.get::<i64,_>("active_ms"),
+                "strength": strength, "stage": "short_term"}));
+        }
+        memories.sort_by(|a, b| b["active_ms"].as_i64().cmp(&a["active_ms"].as_i64()));
+        memories.truncate(64);
+        Ok(memories)
     }
     pub async fn inspect_memories(
         &self,
@@ -261,6 +285,30 @@ impl Store {
         action: &Action,
     ) -> Result<Option<Vec<String>>> {
         match action {
+            Action::Reflect { evidence_ids, body } => {
+                if body.trim().is_empty()
+                    || body.len() > 2048
+                    || evidence_ids.is_empty()
+                    || evidence_ids.len() > 8
+                    || evidence_ids
+                        .iter()
+                        .collect::<std::collections::BTreeSet<_>>()
+                        .len()
+                        != evidence_ids.len()
+                {
+                    return Ok(None);
+                }
+                let f = Self::forgetfulness(tx).await?;
+                let now = state(tx).await?.active_ms;
+                for id in evidence_ids {
+                    let at: Option<i64> = sqlx::query_scalar("SELECT e.active_ms FROM encounters AS e JOIN works AS w ON w.work_id = e.work_id AND w.revision = e.revision WHERE e.encounter_id = ? AND w.granted = 1")
+                        .bind(id).fetch_optional(&mut **tx).await?;
+                    if !at.is_some_and(|at| Self::strength(f, now, at) >= 0.05) {
+                        return Ok(None);
+                    }
+                }
+                Ok(Some(evidence_ids.clone()))
+            }
             Action::Read { work_id, revision } => {
                 let count: i64 = sqlx::query_scalar(
                     "SELECT COUNT(*) FROM works WHERE work_id = ? AND revision = ? AND granted = 1",
@@ -299,6 +347,29 @@ impl Store {
     ) -> Result<()> {
         let life = state(tx).await?;
         match action {
+            Action::Reflect { evidence_ids, body } => {
+                sqlx::query(
+                    "INSERT INTO reflections (reflection_id, body, active_ms) VALUES (?, ?, ?)",
+                )
+                .bind(receipt)
+                .bind(body)
+                .bind(life.active_ms)
+                .execute(&mut **tx)
+                .await?;
+                for id in evidence_ids {
+                    sqlx::query("INSERT INTO reflection_sources (reflection_id, encounter_id) VALUES (?, ?)")
+                        .bind(receipt).bind(id).execute(&mut **tx).await?;
+                }
+                event(
+                    tx,
+                    "reflection_recorded",
+                    "observer",
+                    receipt,
+                    json!({"reflection_id": receipt, "body": body, "evidence_ids": evidence_ids,
+                        "origin": "authored_reflection", "independent_evidence": false}),
+                )
+                .await?;
+            }
             Action::Read { work_id, revision } => {
                 // Fetch the granted text as the local read effect. It is delivered
                 // only to this life's next observation, never to a participant.

@@ -118,4 +118,14 @@ CREATE TABLE IF NOT EXISTS opinions (
     assessment TEXT NOT NULL,
     active_ms INTEGER NOT NULL
 );
-PRAGMA user_version = 6;
+CREATE TABLE IF NOT EXISTS reflections (
+    reflection_id TEXT PRIMARY KEY REFERENCES inbox(receipt_id),
+    body TEXT NOT NULL,
+    active_ms INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS reflection_sources (
+    reflection_id TEXT NOT NULL REFERENCES reflections(reflection_id),
+    encounter_id TEXT NOT NULL REFERENCES encounters(encounter_id),
+    PRIMARY KEY (reflection_id, encounter_id)
+);
+PRAGMA user_version = 7;

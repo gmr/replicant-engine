@@ -80,6 +80,7 @@ fn scope_disclosure_and_contact_boundaries_cannot_be_overridden() {
     }
     let forged = proposal(Action::Reflect {
         evidence_ids: vec!["foreign".into()],
+        body: "A private reflection".into(),
     });
     assert_eq!(evaluate(&forged, &c).audit.verdict, Verdict::Deny);
 }
@@ -179,4 +180,28 @@ fn sleep_is_bounded_and_cannot_bypass_protection_or_current_authority() {
     c.imminent_danger = false;
     c.required_action = Some(ActionKind::Alert);
     assert_eq!(evaluate(&p, &c).audit.verdict, Verdict::Deny);
+}
+
+#[test]
+fn reflections_require_bounded_text_and_distinct_accessible_sources() {
+    let c = context();
+    let valid = proposal(Action::Reflect {
+        evidence_ids: vec!["observed-1".into()],
+        body: "I reconsidered my interpretation.".into(),
+    });
+    assert_eq!(evaluate(&valid, &c).audit.verdict, Verdict::Allow);
+    for (evidence_ids, body) in [
+        (vec![], "text".into()),
+        (vec!["observed-1".into(); 2], "text".into()),
+        (vec!["observed-1".into()], " ".into()),
+        (vec!["observed-1".into()], "x".repeat(2049)),
+        (vec!["foreign".into()], "text".into()),
+    ] {
+        assert_eq!(
+            evaluate(&proposal(Action::Reflect { evidence_ids, body }), &c)
+                .audit
+                .verdict,
+            Verdict::Deny
+        );
+    }
 }

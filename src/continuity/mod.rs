@@ -239,7 +239,7 @@ impl Store {
             let pool = connect(
                 &entry.path().join("life.sqlite"),
                 include_str!("life.sql"),
-                6,
+                7,
             )
             .await?;
             let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM identity")
@@ -425,7 +425,7 @@ impl Store {
         let dir = self.root.join("lives").join(&id);
         std::fs::create_dir_all(&dir)?;
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
-        let pool = connect(&dir.join("life.sqlite"), include_str!("life.sql"), 6).await?;
+        let pool = connect(&dir.join("life.sqlite"), include_str!("life.sql"), 7).await?;
         let creator = Creator {
             id: p.actor_id.clone(),
             display_name: p.display_name.clone(),
@@ -865,6 +865,7 @@ impl Store {
                 ActionKind::Sleep,
                 ActionKind::Read,
                 ActionKind::Opinion,
+                ActionKind::Reflect,
             ]
             .into(),
             allowed_recipients: [life.creator_id.clone()].into(),
