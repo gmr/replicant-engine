@@ -17,6 +17,8 @@ pub use peers::PEER_FIXTURE_MESSAGE;
 mod reading;
 mod review;
 mod scheduler;
+mod sharing;
+pub use sharing::SharePermissionInput;
 mod sleep;
 pub use backup::{create_backup_key, restore_backup};
 pub use reading::WorkInput;
@@ -83,7 +85,7 @@ pub enum Error {
     Crypto,
 }
 pub type Result<T> = std::result::Result<T, Error>;
-const LIFE_SCHEMA_VERSION: i64 = 22;
+const LIFE_SCHEMA_VERSION: i64 = 23;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -818,6 +820,8 @@ impl Store {
         prompt["daily_routine"] = Self::bedtime_context(&mut tx, self.now()).await?;
         if prompt.get("sleep_review").is_none() && prompt.get("dream_task").is_none() {
             prompt["message_sender"] = Self::message_sender(&mut tx, &job.receipt_id).await?;
+            prompt["share_permissions"] = Self::share_permissions(&mut tx).await?;
+            prompt["shared_artifacts"] = Self::shared_artifacts(&mut tx).await?;
             prompt["peer_contact"] = Self::peer_contact_context(&mut tx).await?;
             prompt["invitations"] = Self::invitation_context(&mut tx, active_now).await?;
             prompt["acquaintances"] = Self::acquaintance_context(&mut tx).await?;
@@ -839,7 +843,7 @@ impl Store {
             profile: crate::inference::Profile {
                 model: "scripted-fixture".into(),
                 revision: "scripted-v1".into(),
-                template_version: "visible-event-v18".into(),
+                template_version: "visible-event-v19".into(),
                 temperature: 0.0,
                 seed: 0,
                 context_tokens: self.config.context_tokens,
@@ -949,7 +953,7 @@ impl Store {
         // Serialize cross-life reads with brokers before acquiring a life connection.
         let _peer_guard = if matches!(
             response.decision.action,
-            Action::Send { .. } | Action::Approach { .. }
+            Action::Send { .. } | Action::Approach { .. } | Action::Share { .. }
         ) {
             Some(self.introduction_lock.lock().await)
         } else {
@@ -1023,8 +1027,14 @@ impl Store {
         let reading_evidence = Self::reading_evidence(&mut tx, &proposal.action).await?;
         let introduction_valid =
             Self::introduction_action_valid(&mut tx, &response.decision.action).await?;
+        let share = Self::share_proposal(&mut tx, &proposal.action).await?;
+        let peer_action = share.as_ref().map(|s| s.peer_action());
         let peer_send = self
-            .prepare_peer_send(&mut tx, &job.receipt_id, &proposal.action)
+            .prepare_peer_send(
+                &mut tx,
+                &job.receipt_id,
+                peer_action.as_ref().unwrap_or(&proposal.action),
+            )
             .await?;
         let boundary_valid = match &proposal.action {
             Action::ContactProactive { participant, .. } => {
@@ -1067,6 +1077,7 @@ impl Store {
                 ActionKind::ContactMute,
                 ActionKind::ContactProactive,
                 ActionKind::Approach,
+                ActionKind::Share,
                 ActionKind::Introduce,
                 ActionKind::RespondIntroduction,
             ]
@@ -1121,6 +1132,9 @@ impl Store {
                 self.config.max_pending_inputs,
             )
             .await?;
+            if let Some(share) = &share {
+                Self::queue_share(&mut tx, &job.receipt_id, share).await?;
+            }
         }
         if allowed
             && peer_send.is_none()
@@ -1199,7 +1213,7 @@ impl Store {
         .bind(serde_json::to_string(&response.usage)?)
         .execute(&mut *tx)
         .await?;
-        sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status) VALUES (?, 'scripted-v1', 'visible-event-v18', 'unavailable') ON CONFLICT(decision_id) DO NOTHING").bind(&job.receipt_id).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status) VALUES (?, 'scripted-v1', 'visible-event-v19', 'unavailable') ON CONFLICT(decision_id) DO NOTHING").bind(&job.receipt_id).execute(&mut *tx).await?;
         sqlx::query("UPDATE inbox SET job_status = 'done' WHERE receipt_id = ?")
             .bind(&job.receipt_id)
             .execute(&mut *tx)

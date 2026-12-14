@@ -310,6 +310,9 @@ pub async fn restore_backup(
         )
         .await?;
     }
+    sqlx::query("UPDATE share_permissions SET active = 0")
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("UPDATE contact_proactive SET enabled = 0")
         .execute(&mut *tx)
         .await?;

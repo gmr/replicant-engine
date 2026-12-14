@@ -104,7 +104,10 @@ and introductions between a known replicant's contacts. Use `introduce <other-li
 <note>` and `invitations` in the TUI. Agent credentials cannot introduce lives.
 [Peer messaging](doc/m4-peer-messaging.md) now has durable delivery, proactive opt-in,
 rate limits and a six-message exchange limit. `just acceptance` exercises it with
-fixed, assessed text; general model-authored messages and shared artifacts remain
+fixed, assessed text. [Exact snapshot sharing](doc/m4-snapshot-sharing.md) now transfers
+an approved library revision under recipient-local IDs, with no onward permission.
+Use `share-permissions`, `approve-share` and `revoke-share` to manage scoped export
+assessments. General messages, private draft exports and outbound composition remain
 pending.
 
 The current acceptance slice is **read → opinion → revisit → revised opinion →
@@ -114,7 +117,7 @@ TUI. Its decisions are scripted; live-model behavior has not been validated in
 the daemon. See the [PRD coverage table](doc/m2-testing.md#what-this-covers) for
 implemented behavior and remaining requirements.
 
-Validation: 158 Rust tests, six Python probe tests, twelve disposable
+Validation: 165 Rust tests, six Python probe tests, thirteen disposable
 `just acceptance` demonstrations, and the earlier daemon/TUI smoke test covering
 crash recovery, search and source revocation. Retained results are linked from
 the [testing guide](doc/m2-testing.md).
@@ -241,9 +244,10 @@ model initiative remain. M3 has runnable sleep reviews, staged recall, optional 
 trait development, private graph projection and historical inspection; hybrid
 retrieval and richer evidence remain. M4 has directional blocks, muting, deferred creator replies and mutual-consent
 introductions, plus scripted peer delivery with proactive consent and exchange
-limits; general messaging, sharing and relationship development remain. M5 has an
+limits and approved library snapshots; general messaging, draft sharing and
+relationship development remain. M5 has an
 initial private-writing slice; research,
-sharing and the remaining social work remain outstanding. M6 now has encrypted
+draft sharing and the remaining social work remain outstanding. M6 now has encrypted
 per-life recovery; paired experiments, sustained unattended runs and the operating
 benchmark remain outstanding. None of
 M1–M6 is being treated as a completed milestone.

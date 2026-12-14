@@ -1,0 +1,12 @@
+{
+  "duplicate_copies": 0,
+  "exact_text_reached_recipient_model": true,
+  "local_redaction_removed_recall_access": true,
+  "passed": true,
+  "private_draft_exposed": false,
+  "recipient_local_ids": true,
+  "recipient_snapshots": 1,
+  "restarts": 1,
+  "scope": "Scripted exact-text sharing after scoped operator export assessment; no live model or draft export",
+  "source_revocation_erased_received_copy": false
+}

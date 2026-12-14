@@ -1,8 +1,8 @@
 # Mutual-consent introductions
 
 This slice implements separate invitations and directed acquaintances in each
-life's authoritative SQLite store. [Peer delivery](m4-peer-messaging.md) now uses these consent receipts. Artifact
-sharing, relationship appraisals and production model decisions remain pending.
+life's authoritative SQLite store. [Peer delivery](m4-peer-messaging.md) now uses these consent receipts. [Approved library snapshots](m4-snapshot-sharing.md) also use the routes. Private
+draft sharing, relationship appraisals and production model decisions remain pending.
 
 An authenticated human creator can introduce two lives they created, with a
 credential scoped to both. Operator status alone does not establish a social
@@ -84,8 +84,8 @@ active-time expiry, restart and recovery. Deferred SQLite foreign-key failures
 force crashes between recipient commits for both invitation delivery and
 acquaintance establishment; replay completes the missing side exactly once.
 
-Life schema 21 introduced these social tables; schema 22 adds peer delivery.
-Current policy is `m4-policy-v4` and prompt context is `visible-event-v18`. Existing stores acquire empty social tables, without
+Life schema 21 introduced these social tables; schema 22 adds peer delivery and schema 23 adds snapshot sharing.
+Current policy is `m4-policy-v5` and prompt context is `visible-event-v19`. Existing stores acquire empty social tables, without
 invented relationships. Human-to-human invitations, arbitrary known human/agent
 participants and trust/affection/attachment changes remain M4 work. Proactive
 consent and exchange limits are implemented for peer messaging.

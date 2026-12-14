@@ -199,6 +199,8 @@ pub fn router(app: App) -> Router {
         .route("/v1/replicants/{id}/contacts", get(contacts))
         .route("/v1/introductions", post(introduce))
         .route("/v1/replicants/{id}/invitations", get(invitations))
+        .route("/v1/replicants/{id}/share-permissions", get(share_permissions).post(permit_sharing))
+        .route("/v1/replicants/{id}/share-permissions/{permission}", axum::routing::delete(revoke_sharing))
         .route("/v1/replicants/{id}/contact-mute", post(contact_mute))
         .route("/v1/replicants/{id}/contact-boundary", post(contact_boundary))
         .route("/v1/replicants/{id}/graph", get(graph))
@@ -647,4 +649,47 @@ async fn invitations(
             .inspect_invitations(&principal(&app, &headers).await?, &id)
             .await?,
     )
+}
+
+async fn share_permissions(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult {
+    value(
+        app.store
+            .inspect_share_permissions(&principal(&app, &headers).await?, &id)
+            .await?,
+    )
+}
+async fn permit_sharing(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<crate::continuity::SharePermissionInput>,
+) -> ApiResult {
+    value(
+        app.store
+            .permit_sharing(
+                &principal(&app, &headers).await?,
+                &id,
+                key(&headers)?,
+                &body,
+            )
+            .await?,
+    )
+}
+async fn revoke_sharing(
+    State(app): State<App>,
+    Path((id, permission)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> ApiResult {
+    let p = principal(&app, &headers).await?;
+    let result = app
+        .store
+        .revoke_sharing(&p, &id, key(&headers)?, &permission)
+        .await?;
+    let life = app.store.get(&p, &id).await?;
+    app.cancel(&id, life.epoch).await;
+    value(result)
 }

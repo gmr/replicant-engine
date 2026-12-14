@@ -1089,3 +1089,84 @@ async fn introductions_require_human_identity_both_scopes_and_keep_recipient_his
     );
     store.close().await;
 }
+
+#[tokio::test]
+async fn share_permissions_require_operator_review_and_scoped_inspection() {
+    use super::peers::{finish, setup};
+    let (_dir, _clock, s, a, b) = setup().await;
+    let w = replicant_engine::reading_demo::story();
+    s.grant_work(&owner(), &a, "work", &w).await.unwrap();
+    finish(&s, replicant_engine::policy::Action::Wait {}).await;
+    let app = App::new(s.clone(), Duration::ZERO);
+    let router = replicant_engine::daemon::router(app);
+    let token = s.issue_credential(&owner()).await.unwrap();
+    let participant = s
+        .issue_credential(&Principal {
+            role: Role::Participant,
+            life_scope: a.clone(),
+            ..owner()
+        })
+        .await
+        .unwrap();
+    let path = format!("/v1/replicants/{a}/share-permissions");
+    let input = json!({"recipient":b,"work_id":w.work_id,"revision":w.revision(),"purpose":"reading","allowed_use":"private_read","assessment":"clear_for_export"});
+    assert_eq!(
+        call(
+            &router,
+            "POST",
+            &path,
+            &participant,
+            "permission",
+            input.clone()
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    let mut forged = input.clone();
+    forged["onward_sharing"] = json!(true);
+    assert_eq!(
+        call(&router, "POST", &path, &token, "forged", forged)
+            .await
+            .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let (status, permission) =
+        call(&router, "POST", &path, &token, "permission", input.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        call(&router, "POST", &path, &token, "permission", input)
+            .await
+            .1,
+        permission
+    );
+    let sequence = s.get(&owner(), &a).await.unwrap().sequence;
+    assert_eq!(
+        call(&router, "GET", &path, &token, "", Value::Null).await.1["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(s.get(&owner(), &a).await.unwrap().sequence, sequence);
+    assert_eq!(
+        call(&router, "GET", &path, &participant, "", Value::Null)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let deletion = format!("{path}/{}", permission["permission_id"].as_str().unwrap());
+    assert_eq!(
+        call(&router, "DELETE", &deletion, &token, "revoke", Value::Null)
+            .await
+            .1["active"],
+        false
+    );
+    assert!(
+        call(&router, "GET", &path, &token, "", Value::Null).await.1["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    s.close().await;
+}

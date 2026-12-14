@@ -110,7 +110,7 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
                         continue;
                     }
                     if cmd == "help" {
-                        output = "list | host | create <seed.toml> | select <id>\nsay <text> | timeline | decisions | more | status\nlibrary | import <work.json> | revoke <work-id>\ngoals | self | graph | contacts | invitations | introduce <other-id> <note> | block | unblock | mute | unmute | drafts | draft <id> | memories | search <words> (bounded lexical recall)\ngraph [node-id] | graph-at <sequence> | rebuild-graph\npause | resume | remove | pending | retry <id> | quit\nReads never wake a life. PgUp/PgDn scroll. Provider shown above.".into();
+                        output = "list | host | create <seed.toml> | select <id>\nsay <text> | timeline | decisions | more | status\nlibrary | import <work.json> | revoke <work-id>\nshare-permissions | approve-share <peer> <work> <revision> | revoke-share <permission>\ngoals | self | graph | contacts | invitations | introduce <other-id> <note> | block | unblock | mute | unmute | drafts | draft <id> | memories | search <words> (bounded lexical recall)\ngraph [node-id] | graph-at <sequence> | rebuild-graph\npause | resume | remove | pending | retry <id> | quit\nReads never wake a life. PgUp/PgDn scroll. Provider shown above.".into();
                         continue;
                     }
                     if cmd == "pending" {
@@ -137,6 +137,30 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
                                 Method::POST,
                                 format!("/v1/threads/{selected}/messages"),
                                 Some(json!({"body":arg})),
+                            )),
+                            "share-permissions" => Ok((
+                                Method::GET,
+                                format!("/v1/replicants/{selected}/share-permissions"),
+                                None,
+                            )),
+                            "approve-share" => {
+                                let parts: Vec<_> = arg.split_whitespace().collect();
+                                if let [peer, work, revision] = parts.as_slice() {
+                                    Ok((
+                                        Method::POST,
+                                        format!("/v1/replicants/{selected}/share-permissions"),
+                                        Some(
+                                            json!({"recipient":peer,"work_id":work,"revision":revision,"purpose":"reading","allowed_use":"private_read","assessment":"clear_for_export"}),
+                                        ),
+                                    ))
+                                } else {
+                                    Err("Use approve-share <peer-id> <work-id> <revision> after reviewing the exact export content and rights.".into())
+                                }
+                            }
+                            "revoke-share" if !arg.is_empty() => Ok((
+                                Method::DELETE,
+                                format!("/v1/replicants/{selected}/share-permissions/{arg}"),
+                                None,
                             )),
                             "invitations" => Ok((
                                 Method::GET,

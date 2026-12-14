@@ -23,3 +23,5 @@ mod sleep;
 mod storage;
 
 mod peers;
+
+mod sharing;

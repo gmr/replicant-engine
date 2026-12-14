@@ -1797,6 +1797,194 @@
           }
         }
       }
+    },
+    "/v1/replicants/{id}/share-permissions": {
+      "get": {
+        "summary": "Inspect active assessed export permissions",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "x-roles": [
+          "operator",
+          "observer"
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharePermissions"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "403": {
+            "description": "Scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/work"
+          },
+          "409": {
+            "description": "Idempotency or immutable revision conflict"
+          },
+          "429": {
+            "description": "Collection limit reached"
+          }
+        },
+        "description": "Read-only operator/observer inspection. Reading access and acquaintance do not grant export permission."
+      },
+      "post": {
+        "summary": "Approve one exact library revision for export to a named peer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [
+          "operator"
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharePermission"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "403": {
+            "description": "Scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/work"
+          },
+          "409": {
+            "description": "Idempotency or immutable revision conflict"
+          },
+          "429": {
+            "description": "Collection limit reached"
+          }
+        },
+        "description": "Requires a scoped operator and an active local acquaintance. Records content and rights assessment under the current policy. Received copies cannot be re-exported. Does not dispatch or compel sharing.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SharePermissionInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/replicants/{id}/share-permissions/{permission}": {
+      "delete": {
+        "summary": "Revoke export permission and cancel undelivered shares",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "permission",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "x-roles": [
+          "operator"
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "permission_id",
+                    "active"
+                  ],
+                  "properties": {
+                    "permission_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "active": {
+                      "const": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "403": {
+            "description": "Scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/work"
+          },
+          "409": {
+            "description": "Idempotency or immutable revision conflict"
+          },
+          "429": {
+            "description": "Collection limit reached"
+          }
+        },
+        "description": "Does not erase received knowledge or revoke a delivered recipient-local copy. The recipient operator can revoke its local library work separately."
+      }
     }
   },
   "components": {
@@ -3708,6 +3896,99 @@
           },
           "cooldown_active_hours": {
             "const": 1
+          }
+        }
+      },
+      "SharePermission": {
+        "type": "object",
+        "required": [
+          "permission_id",
+          "recipient_id",
+          "work_id",
+          "revision",
+          "purpose",
+          "allowed_use",
+          "onward_sharing"
+        ],
+        "properties": {
+          "permission_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "recipient_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "work_id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "purpose": {
+            "const": "reading"
+          },
+          "allowed_use": {
+            "const": "private_read"
+          },
+          "onward_sharing": {
+            "const": false
+          },
+          "active": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SharePermissions": {
+        "type": "object",
+        "required": [
+          "items",
+          "limit"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "$ref": "#/components/schemas/SharePermission"
+            }
+          },
+          "limit": {
+            "const": 32
+          }
+        }
+      },
+      "SharePermissionInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "recipient",
+          "work_id",
+          "revision",
+          "purpose",
+          "allowed_use",
+          "assessment"
+        ],
+        "properties": {
+          "recipient": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "work_id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "purpose": {
+            "const": "reading"
+          },
+          "allowed_use": {
+            "const": "private_read"
+          },
+          "assessment": {
+            "const": "clear_for_export",
+            "description": "Trusted operator assessment of these exact export bytes and source rights. A model cannot supply this evidence."
           }
         }
       }

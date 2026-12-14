@@ -368,4 +368,27 @@ CREATE TABLE IF NOT EXISTS peer_exchanges (
     last_approach_active_ms INTEGER,
     reason_hash TEXT
 );
-PRAGMA user_version = 22;
+CREATE TABLE IF NOT EXISTS share_permissions (
+    permission_id TEXT PRIMARY KEY,
+    recipient_id TEXT NOT NULL,
+    work_id TEXT NOT NULL REFERENCES works(work_id),
+    revision TEXT NOT NULL,
+    purpose TEXT NOT NULL,
+    allowed_use TEXT NOT NULL,
+    policy_id TEXT NOT NULL,
+    active INTEGER NOT NULL CHECK(active IN (0,1))
+);
+CREATE TABLE IF NOT EXISTS share_outbox (
+    receipt_id TEXT PRIMARY KEY REFERENCES contact_outbox(receipt_id),
+    permission_id TEXT NOT NULL REFERENCES share_permissions(permission_id),
+    snapshot TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS shared_copies (
+    work_id TEXT PRIMARY KEY REFERENCES works(work_id),
+    delivery_receipt TEXT NOT NULL UNIQUE REFERENCES peer_inbox(receipt_id),
+    sender_id TEXT NOT NULL,
+    purpose TEXT NOT NULL,
+    allowed_use TEXT NOT NULL,
+    content_hash TEXT NOT NULL
+);
+PRAGMA user_version = 23;

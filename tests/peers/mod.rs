@@ -5,7 +5,7 @@ use replicant_engine::{
     policy::Action,
 };
 use std::{sync::Arc, time::Duration};
-fn owner() -> Principal {
+pub(super) fn owner() -> Principal {
     Principal {
         actor_id: "creator".into(),
         display_name: "Creator".into(),
@@ -13,7 +13,7 @@ fn owner() -> Principal {
         life_scope: "*".into(),
     }
 }
-fn response(j: &Job, action: Action) -> Response {
+pub(super) fn response(j: &Job, action: Action) -> Response {
     let mut decision = fixture_decision("creator");
     decision.action = action;
     Response {
@@ -26,12 +26,12 @@ fn response(j: &Job, action: Action) -> Response {
         },
     }
 }
-async fn finish(s: &Store, action: Action) -> Job {
+pub(super) async fn finish(s: &Store, action: Action) -> Job {
     let j = s.claim().await.unwrap().unwrap();
     s.finish_response(&j, response(&j, action)).await.unwrap();
     j
 }
-async fn act(s: &Store, id: &str, action: Action) {
+pub(super) async fn act(s: &Store, id: &str, action: Action) {
     s.deliver(
         &owner(),
         id,
@@ -43,7 +43,7 @@ async fn act(s: &Store, id: &str, action: Action) {
     let j = finish(s, action).await;
     assert_eq!(j.life_id, id);
 }
-async fn setup() -> (tempfile::TempDir, TestClock, Arc<Store>, String, String) {
+pub(super) async fn setup() -> (tempfile::TempDir, TestClock, Arc<Store>, String, String) {
     let dir = tempfile::tempdir().unwrap();
     let clock = TestClock::default();
     let s = Store::with_clock(dir.path(), Arc::new(clock.clone()))
@@ -95,7 +95,7 @@ fn reply(peer: &str) -> Action {
         body: PEER_FIXTURE_MESSAGE.into(),
     }
 }
-async fn opt(s: &Store, id: &str, peer: &str, enabled: bool) {
+pub(super) async fn opt(s: &Store, id: &str, peer: &str, enabled: bool) {
     act(
         s,
         id,

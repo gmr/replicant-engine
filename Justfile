@@ -47,6 +47,7 @@ acceptance:
     @cargo run --locked --example contact-muting
     @cargo run --locked --example introductions
     @cargo run --locked --example peer-messaging
+    @cargo run --locked --example snapshot-sharing
 
 # Create a separate encryption key for per-life backups; never overwrites.
 backup-key key_file:

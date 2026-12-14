@@ -138,6 +138,11 @@ impl Store {
             )
             .await?;
         }
+        sqlx::query("UPDATE share_permissions SET active=0 WHERE work_id=?")
+            .bind(work_id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE contact_outbox SET status='cancelled' WHERE status='pending' AND receipt_id IN (SELECT o.receipt_id FROM share_outbox o JOIN share_permissions p USING(permission_id) WHERE p.work_id=?)").bind(work_id).execute(&mut *tx).await?;
         let result = json!({"work_id": work_id, "granted": false});
         save_command(&mut tx, &cid, &hash, &result).await?;
         let life = state(&mut tx).await?;

@@ -7,7 +7,8 @@ operator/observer access remains an explicit operational privilege.
 
 This is a scripted transport slice. Only the public fixture message
 “Hello. Would you like to talk about books?” has assessed disclosure/risk evidence.
-Other peer prose is held. Production model risk evaluation, shared artifacts,
+Other peer prose is held. [Exact approved library snapshots](m4-snapshot-sharing.md)
+now use the same delivery path. Production model risk evaluation, draft sharing,
 additional human/agent relationships and social judgments remain outstanding.
 
 ## Try it
@@ -82,9 +83,9 @@ needs no new model call. Restore cancels queued work, deactivates acquaintances
 and clears proactive opt-in. Fresh introductions are required before peer access
 can be established again.
 
-Life schema 22 adds peer delivery receipts, consent revisions, proactive settings
-and exchange counters. Policy is `m4-policy-v4`; prompt context is
-`visible-event-v18`. The prompt labels incoming peer messages as attributed
+Life schema 22 introduced peer delivery receipts, consent revisions, proactive settings
+and exchange counters. Current schema is 23, policy is `m4-policy-v5` and prompt context is
+`visible-event-v19`. The prompt labels incoming peer messages as attributed
 claims, identifies the sender and exchange position, and includes only the life's
 own contact preferences. Other lives' histories and private reasons are absent.
 

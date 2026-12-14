@@ -241,6 +241,7 @@ impl Store {
         at: i64,
     ) -> Result<()> {
         let life = state(tx).await?;
+        Self::acknowledge_share(tx, receipt).await?;
         event(tx,"message","observer",receipt,json!({"sender_id":life.id,"recipient_id":send.recipient,"body":send.body,"receipt_id":receipt,"exchange_id":send.exchange,"automatic_message_number":send.hop,"scripted":true})).await?;
         record_exchange(tx, &send.recipient, send, at).await?;
         sqlx::query(
@@ -349,7 +350,8 @@ impl Store {
                             .bind(&receipt)
                             .fetch_one(&mut *origin)
                             .await?;
-                    let cancelled = current_status != "pending"
+                    let cancelled = !Self::share_dispatch_valid(&mut origin, &receipt).await?
+                        || current_status != "pending"
                         || a.status == "removed"
                         || b.status == "removed"
                         || route(&mut origin, &send.recipient).await?.as_ref() != Some(&send.route)
@@ -381,7 +383,11 @@ impl Store {
                         origin.commit().await?;
                         continue;
                     }
-                    let action = if let Some(reason) = &send.reason {
+                    let action = if let Some(share) =
+                        Self::queued_share_action(&mut origin, &receipt).await?
+                    {
+                        share
+                    } else if let Some(reason) = &send.reason {
                         Action::Approach {
                             recipient: send.recipient.clone(),
                             body: send.body.clone(),
@@ -416,7 +422,12 @@ impl Store {
                         epoch: a.epoch as u64,
                         running: true,
                         evaluator_available: true,
-                        allowed_actions: [ActionKind::Send, ActionKind::Approach].into(),
+                        allowed_actions: [
+                            ActionKind::Send,
+                            ActionKind::Approach,
+                            ActionKind::Share,
+                        ]
+                        .into(),
                         allowed_recipients: [send.recipient.clone()].into(),
                         blocked_recipients: Default::default(),
                         evidence_ids: Default::default(),
@@ -451,7 +462,9 @@ impl Store {
                     )
                     .fetch_one(&mut *target)
                     .await?;
-                    if pending >= self.config.max_pending_inputs as i64 {
+                    if pending >= self.config.max_pending_inputs as i64
+                        || !Self::share_room(&mut origin, &mut target, &receipt).await?
+                    {
                         continue;
                     }
                     sqlx::query("INSERT INTO inbox(receipt_id,sender_id,body,job_status) VALUES (?,?,?,'pending')").bind(&local_receipt).bind(&source).bind(&send.body).execute(&mut *target).await?;
@@ -467,6 +480,7 @@ impl Store {
                         .bind(source_block_revision)
                         .execute(&mut *target)
                         .await?;
+                    Self::deliver_share(&mut origin, &mut target, &receipt, &local_receipt).await?;
                     event(&mut target,"peer_delivery_authorized","observer",&local_receipt,json!({"policy_id":policy::policy_id(),"source_id":source,"source_epoch":a.epoch,"recipient_epoch":b.epoch})).await?;
                     event(&mut target,"message","observer",&local_receipt,json!({"sender_id":source,"recipient_id":send.recipient,"body":send.body,"receipt_id":local_receipt,"exchange_id":send.exchange,"automatic_message_number":send.hop,"origin":"attributed_message","independent_evidence":false,"scripted":true})).await?;
                     Self::end_sleep(&mut target, Some(&local_receipt), "message").await?;
