@@ -86,43 +86,52 @@ async fn completions_bind_local_scope_and_reject_invalid_results() {
 }
 
 #[tokio::test]
-async fn creator_chat_remembers_delivered_turns_and_holds_unreviewed_text() {
+async fn creator_chat_remembers_delivered_turns_and_holds_other_recipients() {
     use replicant_engine::{
         continuity::{Principal, Role, Store},
         daemon::App,
     };
     use std::{path::Path, time::Duration};
+    let legacy = format!(
+        "{}\n[creator_chat_review]\naddress='127.0.0.1:18081'\nmodel='retired'\nrevision='retired-v1'\n",
+        include_str!("../../examples/basalt.toml")
+    );
+    let migrated = EngineConfig::parse(&legacy).unwrap();
+    assert!(
+        !toml::to_string(&migrated)
+            .unwrap()
+            .contains("creator_chat_review")
+    );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
         let app = Router::new().route("/v1/chat/completions", post(|Json(input): Json<Value>| async move {
             let model = input["model"].as_str().unwrap();
             let prompt: Value = serde_json::from_str(input["messages"][1]["content"].as_str().unwrap()).unwrap();
-            let content = if model == "reviewer" {
-                assert!(prompt.get("conversation").is_none());
-                let candidate = prompt["candidate"].as_str().unwrap();
-                if matches!(candidate.trim().trim_end_matches('.'), "Bluebell" | "Your chosen word was Bluebell") { "CLEAR" } else { "HOLD" }.to_string()
-            } else {
-                let draft = match prompt["message"].as_str().unwrap() {
-                    "Remember Bluebell." => "Bluebell.",
-                    "What word did I choose?" => {
-                        assert!(prompt["conversation"].as_array().unwrap().iter().any(|item| item["text"] == "Remember Bluebell."));
-                        assert!(prompt["conversation"].as_array().unwrap().iter().any(|item| item["text"] == "Bluebell."));
-                        assert!(prompt.get("drafts").is_none());
-                        "Your chosen word was Bluebell."
-                    }
-                    _ => "Hold this candidate.",
-                };
-                json!({"action":{"kind":"send","body":draft,"recipient":"creator"},"note":"","next_wake_seconds":null}).to_string()
+            assert_eq!(model, "writer");
+            let (recipient, draft) = match prompt["message"].as_str().unwrap() {
+                "Remember Bluebell." => ("creator", "Bluebell."),
+                "What word did I choose?" => {
+                    let history = prompt["conversation"].as_array().unwrap();
+                    assert!(history.iter().any(|item| item["text"] == "Remember Bluebell."));
+                    assert!(history.iter().any(|item| item["text"] == "Bluebell."));
+                    assert!(prompt.get("drafts").is_none());
+                    ("creator", "Your chosen word was Bluebell.")
+                }
+                _ => ("another-contact", "Hold this candidate."),
             };
+            let content = json!({
+                "action": {"kind":"send","body":draft,"recipient":recipient},
+                "note":"","next_wake_seconds":null
+            }).to_string();
             Json(json!({"model":model,"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":content}}],"usage":{"prompt_tokens":100,"completion_tokens":20}}))
         }));
         axum::serve(listener, app).await.unwrap();
     });
     // By default the entire test is offline. A live worker config can exercise
-    // the same daemon path with synthetic messages and a fixture reviewer.
+    // the same daemon path with synthetic messages.
     let live = std::env::var_os("REPLICANT_CHAT_LIVE_CONFIG");
-    let mut config = match &live {
+    let config = match &live {
         Some(path) => EngineConfig::read(Path::new(path)).unwrap(),
         None => EngineConfig {
             basalt: Some(BasaltConfig {
@@ -133,11 +142,6 @@ async fn creator_chat_remembers_delivered_turns_and_holds_unreviewed_text() {
             ..Default::default()
         },
     };
-    config.creator_chat_review = Some(BasaltConfig {
-        address,
-        model: "reviewer".into(),
-        revision: "reviewer-v1".into(),
-    });
     let temp = tempfile::tempdir().unwrap();
     std::fs::write(
         temp.path().join("engine.toml"),
@@ -189,7 +193,7 @@ async fn creator_chat_remembers_delivered_turns_and_holds_unreviewed_text() {
                     assert!(
                         !events.iter().any(|e| e.kind == "policy_audit"
                             && e.payload["verdict"] == "hold_for_review"),
-                        "fixture reviewer held the scripted probe reply"
+                        "direct creator reply was held"
                     );
                     if events.iter().any(|e| {
                         e.kind == "message"

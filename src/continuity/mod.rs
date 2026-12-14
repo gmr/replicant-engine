@@ -665,11 +665,8 @@ impl Store {
     pub fn local_worker(&self) -> Option<crate::local_worker::WorkerLaunch> {
         self.config.local_worker.clone()
     }
-    pub(crate) fn chat_reviewer(&self) -> Option<crate::basalt::Basalt> {
-        self.config
-            .creator_chat_review
-            .clone()
-            .and_then(|config| crate::basalt::Basalt::new(config).ok())
+    fn creator_chat_enabled(&self) -> bool {
+        self.config.local_worker.is_some() || self.config.basalt.is_some()
     }
     pub fn basalt(&self) -> Option<crate::basalt::BasaltConfig> {
         self.config.basalt.clone()
@@ -823,7 +820,7 @@ impl Store {
             .saturating_add(self.now().saturating_sub(last_tick).max(0));
         let body: String = sqlx::query_scalar("SELECT body FROM inbox WHERE receipt_id = ? AND claim_epoch = ? AND job_status = 'processing' AND EXISTS (SELECT 1 FROM inbox_attempts WHERE receipt_id = inbox.receipt_id AND reservation_id = ?)")
             .bind(&job.receipt_id).bind(job.epoch).bind(&job.reservation_id).fetch_optional(&mut *tx).await?.ok_or(Error::Stale)?;
-        if self.config.creator_chat_review.is_some()
+        if self.creator_chat_enabled()
             && chat::creator_turn(&mut tx, &life, &job.receipt_id).await?
         {
             let history = chat::transcript(&mut tx, &life, &job.receipt_id).await?;
@@ -1029,60 +1026,6 @@ impl Store {
         job: &Job,
         response: crate::inference::Response,
     ) -> Result<()> {
-        self.finish_reviewed_response(job, response, false).await
-    }
-    pub(crate) async fn finish_with_chat_review(
-        &self,
-        job: &Job,
-        response: crate::inference::Response,
-        reviewer: Option<&crate::basalt::Basalt>,
-        cancel: &tokio_util::sync::CancellationToken,
-    ) -> Result<()> {
-        let mut reviewed = false;
-        if let Some(reviewer) = reviewer
-            && response.life_id == job.life_id
-            && response.epoch == job.epoch as u64
-            && let Action::Send { recipient, body } = &response.decision.action
-            && recipient == &job.creator_id
-            && !body.trim().is_empty()
-            && body.len() <= 4096
-            && !body.chars().any(|c| c.is_control() && c != '\n')
-        {
-            let pool = self.pool(&job.life_id).await?;
-            let mut tx = pool.begin().await?;
-            let life = state(&mut tx).await?;
-            let current: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM inbox JOIN inbox_attempts USING (receipt_id)
-                 WHERE receipt_id = ? AND job_status = 'processing' AND claim_epoch = ?
-                 AND reservation_id = ?)",
-            )
-            .bind(&job.receipt_id)
-            .bind(job.epoch)
-            .bind(&job.reservation_id)
-            .fetch_one(&mut *tx)
-            .await?;
-            let scoped = current
-                && life.epoch == job.epoch
-                && life.status == "running"
-                && chat::creator_turn(&mut tx, &life, &job.receipt_id).await?
-                && !Self::contact_blocked(&mut tx, &life, recipient).await?
-                && !Self::contact_muted(&mut tx, recipient, &life.id).await?;
-            tx.commit().await?;
-            if scoped {
-                reviewed = reviewer.review_reply(body, cancel).await;
-            }
-        }
-        if cancel.is_cancelled() {
-            return self.release(job).await;
-        }
-        self.finish_reviewed_response(job, response, reviewed).await
-    }
-    async fn finish_reviewed_response(
-        &self,
-        job: &Job,
-        response: crate::inference::Response,
-        reviewed: bool,
-    ) -> Result<()> {
         if response.life_id != job.life_id || response.epoch != job.epoch as u64 {
             return Err(Error::Stale);
         }
@@ -1153,8 +1096,6 @@ impl Store {
             epoch: life.epoch as u64,
             action: response.decision.action.clone(),
         };
-        // Waiting and sleeping have no external effect; only the fixture send has assessed
-        // disclosure evidence. Model-authored claims never establish risk evidence.
         tick(&mut tx, self.now()).await?;
         let sleep_task = if let Some((cycle, _, due)) = Self::open_sleep(&mut tx).await? {
             let now = state(&mut tx).await?.active_ms;
@@ -1214,7 +1155,7 @@ impl Store {
             _ => false,
         };
         let blocked = Self::contact_blocked(&mut tx, &life, &life.creator_id).await?;
-        let creator_chat = self.config.creator_chat_review.is_some()
+        let creator_chat = self.creator_chat_enabled()
             && chat::creator_turn(&mut tx, &life, &job.receipt_id).await?;
         if creator_chat
             && (response.decision.relationship.is_some()
@@ -1226,12 +1167,15 @@ impl Store {
         {
             return Err(Error::Invalid);
         }
-        let assessed_reply = reviewed
-            && creator_chat
-            && matches!(&proposal.action, Action::Send {recipient,..} if recipient == &life.creator_id)
+        let direct_reply = creator_chat
+            && matches!(&proposal.action, Action::Send { recipient, body }
+                if recipient == &life.creator_id
+                && !body.trim().is_empty()
+                && body.len() <= 4096
+                && !body.chars().any(|c| c.is_control() && c != '\n'))
             && !Self::contact_muted(&mut tx, &life.creator_id, &life.id).await?;
         let risk = if creator_chat && matches!(proposal.action, Action::Send { .. }) {
-            if assessed_reply {
+            if direct_reply {
                 Risk::Clear
             } else {
                 Risk::Uncertain
@@ -1306,8 +1250,8 @@ impl Store {
             return Err(Error::Stale);
         }
         let mut audit = serde_json::to_value(&evaluation.audit)?;
-        if assessed_reply && let Some(review) = &self.config.creator_chat_review {
-            audit["reply_review"] = json!({"model": review.model, "revision": review.revision, "rule": "creator-chat-v1"});
+        if direct_reply {
+            audit["delivery_rule"] = json!("direct-creator-chat-v2");
         }
         event(&mut tx, "policy_audit", "observer", &job.receipt_id, audit).await?;
         Self::observe_relationship_input(&mut tx, &job.receipt_id).await?;

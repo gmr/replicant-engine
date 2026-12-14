@@ -128,8 +128,8 @@ environment isolation and configured daemon execution. Launcher tests require
 complete byte verification before execution. The native worker has been compiled
 against the pinned runtime and exercised with the live synthetic probe.
 
-Direct model-written creator replies are available with a separately configured
-reviewer. Broader social messaging remains restricted to established paths.
+The local worker can send direct model-written replies to the creator. Broader
+social messaging remains restricted to established paths.
 [Live creator chat setup](creator-chat.md) Reading, private writing, sleep and the
 other implemented typed actions still pass their existing host-side checks.
 Images and native private reasoning capture are not exposed by this initial

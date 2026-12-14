@@ -171,8 +171,8 @@ Unsent drafts and retry IDs last only for this session.
 F4 shows or hides life activity for operators and observers. “Thinking…” means
 the selected life is processing work, which may be unrelated to your message.
 Private reasoning is excluded. Chat shows delivered messages only. The scripted
-provider acknowledges messages. To enable model-written replies to the creator,
-configure a generation model and a separate reply reviewer.
+provider acknowledges messages. Configure MLX or Basalt to enable direct
+model-written replies to the creator.
 [Live creator chat setup](doc/creator-chat.md)
 
 For remote inference, see [Using Basalt](doc/basalt.md).

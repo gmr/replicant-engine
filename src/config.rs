@@ -6,7 +6,10 @@ use std::{io::Read, path::Path};
 #[serde(default, deny_unknown_fields)]
 pub struct EngineConfig {
     pub embedding: Option<crate::embedding::EmbeddingConfig>,
-    pub creator_chat_review: Option<crate::basalt::BasaltConfig>,
+    // Read older config files and backup manifests without retaining reviewer settings.
+    #[doc(hidden)]
+    #[serde(skip_serializing, deserialize_with = "ignore_retired_review")]
+    pub creator_chat_review: (),
     pub basalt: Option<crate::basalt::BasaltConfig>,
     pub local_worker: Option<crate::local_worker::WorkerLaunch>,
     pub context_tokens: usize,
@@ -22,7 +25,7 @@ impl Default for EngineConfig {
     fn default() -> Self {
         Self {
             embedding: None,
-            creator_chat_review: None,
+            creator_chat_review: (),
             basalt: None,
             local_worker: None,
             context_tokens: 32768,
@@ -56,10 +59,6 @@ pub enum ConfigError {
         "basalt requires a loopback socket, model and revision and cannot coexist with local_worker"
     )]
     Basalt,
-    #[error(
-        "creator_chat_review requires a valid loopback reviewer and a different configured generation model"
-    )]
-    ChatReview,
     #[error("invalid local embedding worker configuration")]
     Embedding,
     #[error("timeout_ms must be between 1 and 300000")]
@@ -97,20 +96,6 @@ impl EngineConfig {
         }
     }
     pub fn validate(&self) -> Result<(), ConfigError> {
-        if let Some(review) = &self.creator_chat_review {
-            let generator = self
-                .basalt
-                .as_ref()
-                .map(|b| (&b.model, &b.revision))
-                .or_else(|| self.local_worker.as_ref().map(|w| (&w.model, &w.revision)));
-            if !review.valid()
-                || !generator.is_some_and(|(model, revision)| {
-                    *model != review.model && *revision != review.revision
-                })
-            {
-                return Err(ConfigError::ChatReview);
-            }
-        }
         if let Some(config) = &self.basalt
             && (self.local_worker.is_some() || !config.valid())
         {
@@ -161,4 +146,8 @@ impl EngineConfig {
     pub(crate) fn reservation(&self) -> i64 {
         self.context_tokens as i64
     }
+}
+
+fn ignore_retired_review<'de, D: serde::Deserializer<'de>>(input: D) -> Result<(), D::Error> {
+    serde::de::IgnoredAny::deserialize(input).map(|_| ())
 }

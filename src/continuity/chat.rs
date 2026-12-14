@@ -1,4 +1,4 @@
-//! The optional creator chat sees only the two-party conversation.
+//! Direct creator chat sees only the two-party conversation.
 use super::*;
 
 pub(super) async fn creator_turn(
@@ -8,7 +8,10 @@ pub(super) async fn creator_turn(
 ) -> Result<bool> {
     Ok(sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM unmuted_inbox
-         WHERE receipt_id = ? AND sender_id = ? AND body <> '')",
+         WHERE receipt_id = ? AND sender_id = ? AND body <> ''
+         AND EXISTS (SELECT 1 FROM events WHERE cause_id = unmuted_inbox.receipt_id
+                     AND event_kind = 'message' AND audience = 'participant'
+                     AND json_extract(payload, '$.sender_id') = unmuted_inbox.sender_id))",
     )
     .bind(receipt)
     .bind(&life.creator_id)

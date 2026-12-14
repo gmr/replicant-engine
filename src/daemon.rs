@@ -103,7 +103,6 @@ impl App {
                 encoder.shutdown().await;
             })
         });
-        let reviewer = self.store.chat_reviewer();
         let mut next_projection = tokio::time::Instant::now();
         loop {
             if self.shutdown.is_cancelled() {
@@ -139,16 +138,9 @@ impl App {
                         };
                         match result {
                             Ok(response) => {
-                                if self
-                                    .store
-                                    .finish_with_chat_review(
-                                        &job,
-                                        response,
-                                        reviewer.as_ref(),
-                                        &cancel,
-                                    )
-                                    .await
-                                    .is_err()
+                                if cancel.is_cancelled() {
+                                    let _ = self.store.release(&job).await;
+                                } else if self.store.finish_response(&job, response).await.is_err()
                                 {
                                     let _ = self
                                         .store
