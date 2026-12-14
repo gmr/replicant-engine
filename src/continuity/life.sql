@@ -96,4 +96,26 @@ CREATE TABLE IF NOT EXISTS sleep_cycles (
     CHECK (due_active_ms > started_active_ms)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_open_sleep ON sleep_cycles ((1)) WHERE ended_active_ms IS NULL;
-PRAGMA user_version = 5;
+CREATE TABLE IF NOT EXISTS works (
+    work_id TEXT PRIMARY KEY,
+    revision TEXT NOT NULL,
+    title TEXT NOT NULL,
+    creator TEXT NOT NULL,
+    provenance TEXT NOT NULL,
+    body TEXT NOT NULL,
+    granted INTEGER NOT NULL DEFAULT 1 CHECK (granted IN (0, 1))
+);
+CREATE TABLE IF NOT EXISTS encounters (
+    encounter_id TEXT PRIMARY KEY REFERENCES inbox(receipt_id),
+    work_id TEXT NOT NULL REFERENCES works(work_id),
+    revision TEXT NOT NULL,
+    active_ms INTEGER NOT NULL,
+    origin TEXT NOT NULL DEFAULT 'read'
+);
+CREATE TABLE IF NOT EXISTS opinions (
+    opinion_id TEXT PRIMARY KEY REFERENCES inbox(receipt_id),
+    encounter_id TEXT NOT NULL REFERENCES encounters(encounter_id),
+    assessment TEXT NOT NULL,
+    active_ms INTEGER NOT NULL
+);
+PRAGMA user_version = 6;

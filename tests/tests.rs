@@ -4,6 +4,7 @@ mod continuity;
 mod http;
 mod inference;
 mod policy;
+mod reading;
 mod scheduler;
 mod seed;
 mod sleep;

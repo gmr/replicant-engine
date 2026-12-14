@@ -1,8 +1,10 @@
 //! Durable M1 continuity. Life SQLite transactions are the authorization fence.
 mod budget;
 mod inspection;
+mod reading;
 mod scheduler;
 mod sleep;
+pub use reading::WorkInput;
 use std::{
     collections::BTreeMap,
     fs::OpenOptions,
@@ -237,7 +239,7 @@ impl Store {
             let pool = connect(
                 &entry.path().join("life.sqlite"),
                 include_str!("life.sql"),
-                5,
+                6,
             )
             .await?;
             let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM identity")
@@ -423,7 +425,7 @@ impl Store {
         let dir = self.root.join("lives").join(&id);
         std::fs::create_dir_all(&dir)?;
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
-        let pool = connect(&dir.join("life.sqlite"), include_str!("life.sql"), 5).await?;
+        let pool = connect(&dir.join("life.sqlite"), include_str!("life.sql"), 6).await?;
         let creator = Creator {
             id: p.actor_id.clone(),
             display_name: p.display_name.clone(),
@@ -695,6 +697,7 @@ impl Store {
         if let Some(sleep) = Self::latest_sleep(&mut tx, life.active_ms).await? {
             prompt["sleep"] = sleep;
         }
+        prompt["reading"] = Self::reading_context(&mut tx, &job.receipt_id, life.active_ms).await?;
         let prompt = prompt.to_string();
         tx.commit().await?;
         Ok(crate::inference::Request {
@@ -704,7 +707,7 @@ impl Store {
             profile: crate::inference::Profile {
                 model: "scripted-fixture".into(),
                 revision: "scripted-v1".into(),
-                template_version: "visible-event-v3".into(),
+                template_version: "visible-event-v4".into(),
                 temperature: 0.0,
                 seed: 0,
                 context_tokens: self.config.context_tokens,
@@ -840,7 +843,10 @@ impl Store {
         };
         // Waiting and sleeping have no external effect; only the fixture send has assessed
         // disclosure evidence. Model-authored claims never establish risk evidence.
-        let risk = if matches!(proposal.action, Action::Wait {} | Action::Sleep { .. })
+        tick(&mut tx, self.now()).await?;
+        let reading_evidence = Self::reading_evidence(&mut tx, &proposal.action).await?;
+        let risk = if reading_evidence.is_some()
+            || matches!(proposal.action, Action::Wait {} | Action::Sleep { .. })
             || proposal.action == crate::inference::fixture_decision(&life.creator_id).action
         {
             Risk::Clear
@@ -853,10 +859,17 @@ impl Store {
             epoch: life.epoch as u64,
             running: true,
             evaluator_available: true,
-            allowed_actions: [ActionKind::Send, ActionKind::Wait, ActionKind::Sleep].into(),
+            allowed_actions: [
+                ActionKind::Send,
+                ActionKind::Wait,
+                ActionKind::Sleep,
+                ActionKind::Read,
+                ActionKind::Opinion,
+            ]
+            .into(),
             allowed_recipients: [life.creator_id.clone()].into(),
             blocked_recipients: Default::default(),
-            evidence_ids: Default::default(),
+            evidence_ids: reading_evidence.unwrap_or_default().into_iter().collect(),
             disclosure_allowed: true,
             humanity_risk: risk,
             person_risk: risk,
@@ -882,6 +895,9 @@ impl Store {
         if allowed && let Action::Send { body, .. } = proposal.action {
             event(&mut tx, "message", "participant", &job.receipt_id, json!({"sender_id": life.id, "body": body, "receipt_id": job.receipt_id, "scripted": true})).await?;
         }
+        if allowed {
+            Self::commit_reading(&mut tx, &job.receipt_id, &response.decision.action).await?;
+        }
         if allowed && let Action::Sleep { duration_seconds } = response.decision.action {
             Self::start_sleep(&mut tx, &job.receipt_id, duration_seconds).await?;
         }
@@ -897,7 +913,7 @@ impl Store {
         .bind(serde_json::to_string(&response.usage)?)
         .execute(&mut *tx)
         .await?;
-        sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status) VALUES (?, 'scripted-v1', 'visible-event-v3', 'unavailable') ON CONFLICT(decision_id) DO NOTHING").bind(&job.receipt_id).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status) VALUES (?, 'scripted-v1', 'visible-event-v4', 'unavailable') ON CONFLICT(decision_id) DO NOTHING").bind(&job.receipt_id).execute(&mut *tx).await?;
         sqlx::query("UPDATE inbox SET job_status = 'done' WHERE receipt_id = ?")
             .bind(&job.receipt_id)
             .execute(&mut *tx)

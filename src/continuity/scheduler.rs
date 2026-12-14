@@ -15,6 +15,14 @@ impl Store {
         if created > 0 {
             return Ok("created");
         }
+        let read: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM encounters WHERE encounter_id = ?")
+                .bind(cause)
+                .fetch_one(&mut **tx)
+                .await?;
+        if read > 0 {
+            return Ok("read_completed");
+        }
         let sleep: Option<String> =
             sqlx::query_scalar("SELECT wake_reason FROM sleep_cycles WHERE cycle_id = ?")
                 .bind(cause)

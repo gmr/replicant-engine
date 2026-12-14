@@ -1,0 +1,528 @@
+use replicant_engine::{
+    clock::TestClock,
+    continuity::{Error, Job, Principal, Role, Store},
+    inference::{Decision, Provider, Response, Usage},
+    policy::Action,
+    reading_demo::{ReadingProvider, story},
+};
+use std::{sync::Arc, time::Duration};
+use tokio_util::sync::CancellationToken;
+fn owner() -> Principal {
+    Principal {
+        actor_id: "creator".into(),
+        display_name: "Creator".into(),
+        role: Role::Operator,
+        life_scope: "*".into(),
+    }
+}
+async fn create(store: &Store, key: &str) -> String {
+    store
+        .create(
+            &owner(),
+            key,
+            include_str!("../../examples/mara.toml"),
+            "UTC",
+        )
+        .await
+        .unwrap()
+        .id
+}
+fn response(job: &Job, action: Action) -> Response {
+    Response {
+        life_id: job.life_id.clone(),
+        epoch: job.epoch as u64,
+        decision: Decision {
+            action,
+            note: "PRIVATE_PROVIDER_NOTE".into(),
+            next_wake_seconds: None,
+        },
+        usage: Usage {
+            input_tokens: 1,
+            output_tokens: 1,
+        },
+    }
+}
+async fn step(store: &Store) -> Job {
+    let job = store.claim().await.unwrap().unwrap();
+    let request = store.inference_request(&job).await.unwrap();
+    let result = ReadingProvider {
+        delay: Duration::ZERO,
+    }
+    .generate(request, CancellationToken::new())
+    .await
+    .unwrap();
+    store.finish_response(&job, result).await.unwrap();
+    job
+}
+fn opinion(job: &Job, encounter: &str, text: &str) -> Response {
+    let work = story();
+    response(
+        job,
+        Action::Opinion {
+            work_id: work.work_id.clone(),
+            revision: work.revision(),
+            encounter_id: encounter.into(),
+            assessment: text.into(),
+        },
+    )
+}
+
+#[tokio::test]
+async fn unattended_read_revisit_revise_and_silence_survive_restart_without_duplicate_experience() {
+    let root = tempfile::tempdir().unwrap();
+    let clock = TestClock::default();
+    let store = Store::with_clock(root.path(), Arc::new(clock.clone()))
+        .await
+        .unwrap();
+    let id = create(&store, "a").await;
+    let grant = store
+        .grant_work(&owner(), &id, "grant", &story())
+        .await
+        .unwrap();
+    assert_eq!(
+        grant,
+        store
+            .grant_work(&owner(), &id, "grant", &story())
+            .await
+            .unwrap()
+    );
+    assert!(
+        store.inspect_memories(&owner(), &id, None).await.unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let read = store.claim().await.unwrap().unwrap();
+    let prompt = store.inference_request(&read).await.unwrap().prompt;
+    assert!(!prompt.contains("Every evening, Iona"));
+    let generated = ReadingProvider {
+        delay: Duration::ZERO,
+    }
+    .generate(
+        store.inference_request(&read).await.unwrap(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(generated.decision.action, Action::Read { .. }));
+    store.finish_response(&read, generated).await.unwrap();
+    let work = story();
+    store
+        .finish_response(
+            &read,
+            response(
+                &read,
+                Action::Read {
+                    work_id: work.work_id.clone(),
+                    revision: work.revision(),
+                },
+            ),
+        )
+        .await
+        .unwrap();
+    step(&store).await;
+    let first = store.inspect_memories(&owner(), &id, None).await.unwrap();
+    assert_eq!(first["items"].as_array().unwrap().len(), 1);
+    assert!(
+        first["items"][0]["assessment"]
+            .as_str()
+            .unwrap()
+            .contains("solitary habit")
+    );
+    assert!(store.claim().await.unwrap().is_none());
+    store.close().await;
+    drop(store);
+    clock.advance(Duration::from_secs(10));
+    let store = Store::with_clock(root.path(), Arc::new(clock.clone()))
+        .await
+        .unwrap();
+    step(&store).await; // revisit
+    step(&store).await; // revise opinion
+    clock.advance(Duration::from_secs(5));
+    step(&store).await; // explicitly choose silence
+    assert!(store.claim().await.unwrap().is_none());
+    let memories = store.inspect_memories(&owner(), &id, None).await.unwrap();
+    assert_eq!(memories["items"].as_array().unwrap().len(), 2);
+    assert!(
+        memories["items"][0]["assessment"]
+            .as_str()
+            .unwrap()
+            .contains("shared care")
+    );
+    let sequence = store.get(&owner(), &id).await.unwrap().sequence;
+    let hits = store
+        .inspect_memories(&owner(), &id, Some("shared care"))
+        .await
+        .unwrap();
+    assert_eq!(hits["items"].as_array().unwrap().len(), 1);
+    assert_eq!(sequence, store.get(&owner(), &id).await.unwrap().sequence);
+    let events = store.events(&owner(), &id, 0).await.unwrap();
+    assert_eq!(
+        events.iter().filter(|e| e.kind == "work_granted").count(),
+        1
+    );
+    assert_eq!(events.iter().filter(|e| e.kind == "work_read").count(), 2);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e.kind == "opinion_recorded")
+            .count(),
+        2
+    );
+    assert_eq!(events.iter().filter(|e| e.kind == "message").count(), 0);
+    assert_eq!(
+        store.inspect_status(&owner(), &id).await.unwrap()["budget"]["reserved"],
+        5 * 32768
+    );
+    assert_eq!(
+        store
+            .inspect_decisions(&owner(), &id, 0)
+            .await
+            .unwrap()
+            .last()
+            .unwrap()["action_kind"],
+        "wait"
+    );
+    store.close().await;
+}
+
+#[tokio::test]
+async fn grants_are_isolated_and_revocation_fences_inflight_results_and_removes_recall() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).await.unwrap();
+    let a = create(&store, "a").await;
+    let b = create(&store, "b").await;
+    store
+        .transition(&owner(), &b, "pause-b", "paused")
+        .await
+        .unwrap();
+    store
+        .grant_work(&owner(), &a, "grant", &story())
+        .await
+        .unwrap();
+    step(&store).await;
+    let old = store.claim().await.unwrap().unwrap();
+    let prompt = store.inference_request(&old).await.unwrap().prompt;
+    assert!(prompt.contains("Every evening, Iona"));
+    assert!(!prompt.contains("forgetfulness"));
+    assert!(
+        store.inspect_library(&owner(), &b).await.unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let scoped = Principal {
+        life_scope: b,
+        role: Role::Observer,
+        ..owner()
+    };
+    assert!(matches!(
+        store.inspect_memories(&scoped, &a, None).await,
+        Err(Error::Denied)
+    ));
+    store
+        .revoke_work(&owner(), &a, "revoke", &story().work_id)
+        .await
+        .unwrap();
+    assert!(matches!(
+        store
+            .finish_response(&old, opinion(&old, "guessed", "late"))
+            .await,
+        Err(Error::Stale)
+    ));
+    store
+        .deliver(&owner(), &a, "fresh", "new conversation")
+        .await
+        .unwrap();
+    let fresh = store.claim().await.unwrap().unwrap();
+    let prompt = store.inference_request(&fresh).await.unwrap().prompt;
+    assert!(!prompt.contains("Every evening, Iona"));
+    assert!(!prompt.contains("The Last Lantern"));
+    assert!(
+        store.inspect_memories(&owner(), &a, None).await.unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    store
+        .finish_response(&fresh, response(&fresh, Action::Wait {}))
+        .await
+        .unwrap();
+    store.close().await;
+}
+
+#[tokio::test]
+async fn opinions_require_real_current_encounters_and_expired_memory_does_not_reenter_prompts() {
+    let root = tempfile::tempdir().unwrap();
+    let clock = TestClock::default();
+    let store = Store::with_clock(root.path(), Arc::new(clock.clone()))
+        .await
+        .unwrap();
+    let id = create(&store, "a").await;
+    store
+        .grant_work(&owner(), &id, "grant", &story())
+        .await
+        .unwrap();
+    let job = store.claim().await.unwrap().unwrap();
+    store
+        .finish_response(&job, opinion(&job, "invented", "fabricated opinion"))
+        .await
+        .unwrap();
+    assert!(
+        store.inspect_memories(&owner(), &id, None).await.unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    store
+        .deliver(&owner(), &id, "read", "read it")
+        .await
+        .unwrap();
+    let read = store.claim().await.unwrap().unwrap();
+    let work = story();
+    store
+        .finish_response(
+            &read,
+            response(
+                &read,
+                Action::Read {
+                    work_id: work.work_id.clone(),
+                    revision: work.revision(),
+                },
+            ),
+        )
+        .await
+        .unwrap();
+    let next = store.claim().await.unwrap().unwrap();
+    store
+        .finish_response(
+            &next,
+            opinion(&next, &read.receipt_id, "MEMORY_MARKER solitary habit"),
+        )
+        .await
+        .unwrap();
+    clock.advance(Duration::from_secs(12 * 3600));
+    let memory = store.inspect_memories(&owner(), &id, None).await.unwrap();
+    assert!((memory["items"][0]["strength"].as_f64().unwrap() - 0.5).abs() < 1e-9);
+    let sequence = store.get(&owner(), &id).await.unwrap().sequence;
+    store
+        .inspect_memories(&owner(), &id, Some("MEMORY_MARKER"))
+        .await
+        .unwrap();
+    assert_eq!(sequence, store.get(&owner(), &id).await.unwrap().sequence);
+    clock.advance(Duration::from_secs(120 * 3600));
+    assert!(
+        store
+            .inspect_memories(&owner(), &id, Some("MEMORY_MARKER"))
+            .await
+            .unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    store
+        .deliver(&owner(), &id, "later", "what do you remember?")
+        .await
+        .unwrap();
+    let job = store.claim().await.unwrap().unwrap();
+    let prompt = store.inference_request(&job).await.unwrap().prompt;
+    assert!(!prompt.contains("MEMORY_MARKER"));
+    assert!(!prompt.contains("Every evening, Iona"));
+    assert!(!prompt.contains("PRIVATE_PROVIDER_NOTE"));
+    store
+        .finish_response(&job, opinion(&job, &read.receipt_id, "expired evidence"))
+        .await
+        .unwrap();
+    assert!(
+        store.inspect_memories(&owner(), &id, None).await.unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    // The authorized journal still preserves the original opinion.
+    assert!(
+        store
+            .events(&owner(), &id, 0)
+            .await
+            .unwrap()
+            .iter()
+            .any(|e| e.payload.to_string().contains("MEMORY_MARKER"))
+    );
+    store.close().await;
+}
+
+#[tokio::test]
+async fn bounded_import_revision_conflicts_and_v5_migration_preserve_existing_work() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).await.unwrap();
+    let id = create(&store, "a").await;
+    store.close().await;
+    drop(store);
+    let url = format!(
+        "sqlite://{}",
+        root.path()
+            .join("lives")
+            .join(&id)
+            .join("life.sqlite")
+            .display()
+    );
+    let pool = sqlx::SqlitePool::connect(&url).await.unwrap();
+    sqlx::raw_sql(
+        "DROP TABLE opinions; DROP TABLE encounters; DROP TABLE works; PRAGMA user_version = 5;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    let store = Store::open(root.path()).await.unwrap();
+    store
+        .grant_work(&owner(), &id, "grant", &story())
+        .await
+        .unwrap();
+    let mut changed = story();
+    changed.body.push_str("new revision");
+    assert!(matches!(
+        store.grant_work(&owner(), &id, "changed", &changed).await,
+        Err(Error::Conflict)
+    ));
+    changed.body = "x".repeat(8193);
+    assert!(matches!(
+        store.grant_work(&owner(), &id, "too-big", &changed).await,
+        Err(Error::Invalid)
+    ));
+    for n in 0..31 {
+        let mut work = story();
+        work.work_id = format!("work-{n}");
+        store
+            .grant_work(&owner(), &id, &format!("work-{n}"), &work)
+            .await
+            .unwrap();
+    }
+    let mut extra = story();
+    extra.work_id = "overflow".into();
+    assert!(matches!(
+        store.grant_work(&owner(), &id, "overflow", &extra).await,
+        Err(Error::Overloaded)
+    ));
+    assert_eq!(
+        store.inspect_library(&owner(), &id).await.unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        32
+    );
+    store.close().await;
+}
+
+#[tokio::test]
+async fn failed_read_observation_rolls_back_experience_and_allows_safe_replay() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).await.unwrap();
+    let id = create(&store, "a").await;
+    store
+        .grant_work(&owner(), &id, "grant", &story())
+        .await
+        .unwrap();
+    let job = store.claim().await.unwrap().unwrap();
+    let pool = sqlx::SqlitePool::connect(&format!(
+        "sqlite://{}",
+        root.path()
+            .join("lives")
+            .join(&id)
+            .join("life.sqlite")
+            .display()
+    ))
+    .await
+    .unwrap();
+    sqlx::raw_sql("CREATE TRIGGER reject_read_result BEFORE INSERT ON wake_inputs BEGIN SELECT RAISE(ABORT, 'injected failure'); END;").execute(&pool).await.unwrap();
+    let work = story();
+    let action = Action::Read {
+        work_id: work.work_id.clone(),
+        revision: work.revision(),
+    };
+    assert!(
+        store
+            .finish_response(&job, response(&job, action.clone()))
+            .await
+            .is_err()
+    );
+    assert!(
+        store.inspect_memories(&owner(), &id, None).await.unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        !store
+            .events(&owner(), &id, 0)
+            .await
+            .unwrap()
+            .iter()
+            .any(|e| e.kind == "work_read")
+    );
+    sqlx::query("DROP TRIGGER reject_read_result")
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    store
+        .finish_response(&job, response(&job, action))
+        .await
+        .unwrap();
+    assert_eq!(
+        store.inspect_memories(&owner(), &id, None).await.unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    store.close().await;
+}
+
+#[tokio::test]
+async fn seeded_decay_extremes_survive_search_pause_and_restart_without_refreshing_strength() {
+    for (forgetfulness, expected) in [(0.0, 1.0), (0.5, 0.5), (1.0, 0.25)] {
+        let root = tempfile::tempdir().unwrap();
+        let clock = TestClock::default();
+        let store = Store::with_clock(root.path(), Arc::new(clock.clone()))
+            .await
+            .unwrap();
+        let source = include_str!("../../examples/mara.toml").replace(
+            "forgetfulness = 0.50",
+            &format!("forgetfulness = {forgetfulness}"),
+        );
+        let id = store
+            .create(&owner(), "a", &source, "UTC")
+            .await
+            .unwrap()
+            .id;
+        store
+            .grant_work(&owner(), &id, "grant", &story())
+            .await
+            .unwrap();
+        step(&store).await;
+        step(&store).await;
+        clock.advance(Duration::from_secs(12 * 3600));
+        store
+            .transition(&owner(), &id, "pause", "paused")
+            .await
+            .unwrap();
+        clock.advance(Duration::from_secs(86400));
+        let before = store
+            .inspect_memories(&owner(), &id, Some("lantern"))
+            .await
+            .unwrap();
+        assert!((before["items"][0]["strength"].as_f64().unwrap() - expected).abs() < 1e-9);
+        store.close().await;
+        drop(store);
+        let store = Store::with_clock(root.path(), Arc::new(clock.clone()))
+            .await
+            .unwrap();
+        let after = store
+            .inspect_memories(&owner(), &id, Some("lantern"))
+            .await
+            .unwrap();
+        assert_eq!(before, after);
+        store.close().await;
+    }
+}

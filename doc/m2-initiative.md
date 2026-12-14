@@ -70,7 +70,7 @@ or relevant memories into context.
 Due work reports queued or its budget blockage. Merely reading status, timeline
 or decisions neither enqueues a wake nor consumes inference. Observer events
 record scheduling and wake execution; participant timelines contain no synthetic
-messages for them. The life schema now upgrades additively to version 5;
+messages for them. The life schema now upgrades additively to version 6;
 existing lives gain no invented pending work.
 
 ## Validation and remaining work
@@ -83,11 +83,12 @@ First-wake tests also cover create replay, an injected insert failure rolling
 back the entire creation, message-burst merging and removal before first claim.
 
 Sleep pressure, bedtime routines, interruption appraisal, mood and drives, goals,
-reading, private reflection, memory decay and bounded semantic recall still need
-implementation. The PRD's story/opinion/follow-up demonstration and target-model
-comparison remain outstanding. The deterministic scheduler is a prerequisite,
+private reflection and bounded semantic recall still need implementation.
+Local reading and short-term seeded decay are covered in the testing walkthrough.
+The scripted story/opinion/follow-up demonstration is runnable through
+[just demo](m2-testing.md); the target-model comparison remains outstanding.
+The deterministic scheduler is a prerequisite,
 not evidence that a replicant has developed its own interests.
-
 
 ## Sleep and conversation interruption
 
@@ -99,8 +100,9 @@ An approved structured action can request sleep:
 
 The duration must be 1–86,399 seconds, and a sleep decision cannot also request
 `next_wake_seconds`. Policy must authorize sleep, and credible imminent danger
-with an available protective response prevents it. The compiled policy revision
-is now `m2-policy-v2`. As with wait, general natural-language risk detection is
+with an available protective response prevents it. The compiled policy
+introduced sleep semantics in `m2-policy-v2`; reading and opinion actions now
+use `m2-policy-v3`. As with wait, general natural-language risk detection is
 not implemented. The default provider never proposes sleep; use the scripted
 disposable demonstration:
 
@@ -150,3 +152,6 @@ migration. There is no dream or review executor yet: the tests reject an old
 job's result/reasoning after the epoch changes, rather than claiming a live dream
 pipeline has been demonstrated. Bedtime pressure, personality-based appraisals,
 review checkpoints and optional dreams remain unimplemented.
+
+The [M2 testing guide](m2-testing.md) provides the complete runnable reading flow,
+current source/recall limits and a PRD coverage table.

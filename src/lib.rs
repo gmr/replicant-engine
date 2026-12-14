@@ -10,3 +10,5 @@ pub mod seed;
 pub mod continuity;
 pub mod daemon;
 pub mod tui;
+
+pub mod reading_demo;

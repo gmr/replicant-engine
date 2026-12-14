@@ -1,0 +1,72 @@
+//! Offline M2 reading acceptance scenario; only temporary data and injected time.
+use replicant_engine::{
+    clock::TestClock,
+    continuity::{Principal, Role, Store},
+    inference::Provider,
+    reading_demo::{ReadingProvider, story},
+};
+use std::{sync::Arc, time::Duration};
+use tokio_util::sync::CancellationToken;
+
+async fn step(store: &Store) -> Result<(), Box<dyn std::error::Error>> {
+    let job = store.claim().await?.ok_or("missing expected decision")?;
+    let request = store.inference_request(&job).await?;
+    let response = ReadingProvider {
+        delay: Duration::ZERO,
+    }
+    .generate(request, CancellationToken::new())
+    .await?;
+    store.finish_response(&job, response).await?;
+    Ok(())
+}
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let clock = TestClock::default();
+    let owner = Principal {
+        actor_id: "creator".into(),
+        display_name: "Creator".into(),
+        role: Role::Operator,
+        life_scope: "*".into(),
+    };
+    let store = Store::with_clock(root.path(), Arc::new(clock.clone())).await?;
+    let life = store
+        .create(&owner, "create", include_str!("mara.toml"), "UTC")
+        .await?;
+    store
+        .grant_work(&owner, &life.id, "grant", &story())
+        .await?;
+    step(&store).await?;
+    step(&store).await?;
+    store.close().await;
+    drop(store);
+    clock.advance(Duration::from_secs(10));
+    let store = Store::with_clock(root.path(), Arc::new(clock.clone())).await?;
+    step(&store).await?;
+    step(&store).await?;
+    clock.advance(Duration::from_secs(5));
+    step(&store).await?;
+    let events = store.events(&owner, &life.id, 0).await?;
+    let reads = events.iter().filter(|e| e.kind == "work_read").count();
+    let opinions = store.inspect_memories(&owner, &life.id, None).await?;
+    let decisions = store.inspect_decisions(&owner, &life.id, 0).await?;
+    let status = store.inspect_status(&owner, &life.id).await?;
+    assert_eq!(reads, 2);
+    assert_eq!(opinions["items"].as_array().expect("items").len(), 2);
+    assert_eq!(decisions.len(), 5);
+    assert_eq!(decisions.last().expect("last")["action_kind"], "wait");
+    assert_eq!(status["work_state"], "idle");
+    assert!(store.claim().await?.is_none());
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&serde_json::json!({
+            "scope": "Scripted reading acceptance; disposable data and injected time, no live model",
+            "reads": reads, "opinions": opinions["items"], "decision_kinds": decisions.iter().map(|d| d["action_kind"].clone()).collect::<Vec<_>>(),
+            "restarts": 1, "messages": events.iter().filter(|e| e.kind == "message").count(),
+            "final_work_state": status["work_state"], "reserved_tokens": status["budget"]["reserved"],
+            "semantic_recall": false, "passed": true
+        }))?
+    );
+    store.close().await;
+    Ok(())
+}

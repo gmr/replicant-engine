@@ -1,0 +1,338 @@
+//! Granted local texts, completed encounters and subjective opinions.
+//! The journal is not a recall source; model recall uses only eligible records.
+use super::*;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkInput {
+    pub work_id: String,
+    pub title: String,
+    pub creator: String,
+    pub provenance: String,
+    pub body: String,
+}
+impl WorkInput {
+    pub fn revision(&self) -> String {
+        digest(&serde_json::to_string(self).expect("typed work"))
+    }
+    fn validate(&self) -> Result<()> {
+        if self.work_id.is_empty()
+            || self.work_id.len() > 80
+            || !self
+                .work_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            || self.title.trim().is_empty()
+            || self.title.len() > 128
+            || self.creator.trim().is_empty()
+            || self.creator.len() > 128
+            || self.provenance.trim().is_empty()
+            || self.provenance.len() > 512
+            || self.body.trim().is_empty()
+            || self.body.len() > 8192
+        {
+            return Err(Error::Invalid);
+        }
+        Ok(())
+    }
+}
+
+impl Store {
+    pub async fn grant_work(
+        &self,
+        p: &Principal,
+        id: &str,
+        key: &str,
+        work: &WorkInput,
+    ) -> Result<Value> {
+        p.allows(id, &[Role::Operator])?;
+        work.validate()?;
+        let cid = command_id(p, key)?;
+        let revision = work.revision();
+        let hash = digest(&format!("grant:{revision}"));
+        let pool = self.pool(id).await?;
+        let mut tx = pool.begin().await?;
+        if state(&mut tx).await?.status == "removed" {
+            return Err(Error::NotFound);
+        }
+        if let Some(prior) = replay(&mut tx, &cid, &hash).await? {
+            return Ok(prior);
+        }
+        let existing: Option<(String, bool)> =
+            sqlx::query_as("SELECT revision, granted FROM works WHERE work_id = ?")
+                .bind(&work.work_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if existing.as_ref().is_some_and(|(r, _)| r != &revision) {
+            return Err(Error::Conflict);
+        }
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM works")
+            .fetch_one(&mut *tx)
+            .await?;
+        if existing.is_none() && count >= 32 {
+            return Err(Error::Overloaded);
+        }
+        let changed = !existing.is_some_and(|(_, active)| active);
+        sqlx::query("INSERT INTO works (work_id, revision, title, creator, provenance, body) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(work_id) DO UPDATE SET granted = 1")
+            .bind(&work.work_id).bind(&revision).bind(&work.title).bind(&work.creator).bind(&work.provenance).bind(&work.body).execute(&mut *tx).await?;
+        let result = json!({"work_id": work.work_id, "revision": revision, "granted": true});
+        if changed {
+            tick(&mut tx, self.now()).await?;
+            event(&mut tx, "work_granted", "observer", &cid, result.clone()).await?;
+            Self::schedule_wake(&mut tx, &cid, 0).await?;
+        }
+        save_command(&mut tx, &cid, &hash, &result).await?;
+        tx.commit().await?;
+        Ok(result)
+    }
+
+    pub async fn revoke_work(
+        &self,
+        p: &Principal,
+        id: &str,
+        key: &str,
+        work_id: &str,
+    ) -> Result<Value> {
+        p.allows(id, &[Role::Operator])?;
+        let cid = command_id(p, key)?;
+        let hash = digest(&format!("revoke:{work_id}"));
+        let pool = self.pool(id).await?;
+        let mut tx = pool.begin().await?;
+        if state(&mut tx).await?.status == "removed" {
+            return Err(Error::NotFound);
+        }
+        if let Some(prior) = replay(&mut tx, &cid, &hash).await? {
+            return Ok(prior);
+        }
+        let granted: Option<bool> =
+            sqlx::query_scalar("SELECT granted FROM works WHERE work_id = ?")
+                .bind(work_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let Some(granted) = granted else {
+            return Err(Error::NotFound);
+        };
+        if granted {
+            tick(&mut tx, self.now()).await?;
+            sqlx::query("UPDATE works SET granted = 0 WHERE work_id = ?")
+                .bind(work_id)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("UPDATE lifecycle SET epoch = epoch + 1")
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("UPDATE inbox SET job_status = 'pending', claim_epoch = NULL WHERE job_status = 'processing'").execute(&mut *tx).await?;
+            sqlx::query("UPDATE inbox SET job_status = 'cancelled', claim_epoch = NULL WHERE job_status = 'pending' AND receipt_id IN (SELECT i.receipt_id FROM wake_inputs AS i JOIN encounters AS e ON e.encounter_id = i.cause_id WHERE e.work_id = ?)")
+                .bind(work_id).execute(&mut *tx).await?;
+            sqlx::query("DELETE FROM scheduled_wakes WHERE cause_id IN (SELECT encounter_id FROM encounters WHERE work_id = ? UNION SELECT o.opinion_id FROM opinions AS o JOIN encounters AS e USING (encounter_id) WHERE e.work_id = ?)")
+                .bind(work_id).bind(work_id).execute(&mut *tx).await?;
+            event(
+                &mut tx,
+                "work_revoked",
+                "observer",
+                &cid,
+                json!({"work_id": work_id}),
+            )
+            .await?;
+        }
+        let result = json!({"work_id": work_id, "granted": false});
+        save_command(&mut tx, &cid, &hash, &result).await?;
+        let life = state(&mut tx).await?;
+        tx.commit().await?;
+        self.project(&life).await?;
+        Ok(result)
+    }
+
+    async fn catalog(tx: &mut Transaction<'_, Sqlite>) -> Result<Vec<Value>> {
+        let rows = sqlx::query("SELECT work_id, revision, title, creator, provenance FROM works WHERE granted = 1 ORDER BY work_id LIMIT 32")
+            .fetch_all(&mut **tx).await?;
+        Ok(rows.into_iter().map(|r| json!({"work_id": r.get::<String,_>("work_id"), "revision": r.get::<String,_>("revision"),
+            "title": r.get::<String,_>("title"), "creator": r.get::<String,_>("creator"), "provenance": r.get::<String,_>("provenance"), "medium": "text"})).collect())
+    }
+    pub async fn inspect_library(&self, p: &Principal, id: &str) -> Result<Value> {
+        p.allows(id, &[Role::Operator, Role::Observer])?;
+        let pool = self.pool(id).await?;
+        let mut tx = pool.begin().await?;
+        if state(&mut tx).await?.status == "removed" {
+            return Err(Error::NotFound);
+        }
+        let items = Self::catalog(&mut tx).await?;
+        tx.commit().await?;
+        Ok(json!({"items": items, "limit": 32}))
+    }
+
+    async fn forgetfulness(tx: &mut Transaction<'_, Sqlite>) -> Result<f64> {
+        let seed: String = sqlx::query_scalar("SELECT expanded_seed FROM identity")
+            .fetch_one(&mut **tx)
+            .await?;
+        serde_json::from_str::<Value>(&seed)?["memory"]["forgetfulness"]
+            .as_f64()
+            .ok_or(Error::Invalid)
+    }
+    fn strength(forgetfulness: f64, now: i64, then: i64) -> f64 {
+        let hours = now.saturating_sub(then).max(0) as f64 / 3_600_000.0;
+        2.0_f64.powf(-2.0 * forgetfulness * hours / 12.0)
+    }
+    async fn recalled(tx: &mut Transaction<'_, Sqlite>, active_ms: i64) -> Result<Vec<Value>> {
+        let f = Self::forgetfulness(tx).await?;
+        let rows = sqlx::query("SELECT e.encounter_id, e.work_id, e.revision, e.active_ms, w.title, o.opinion_id, o.assessment, o.active_ms AS opinion_active_ms FROM encounters AS e JOIN works AS w ON w.work_id = e.work_id AND w.revision = e.revision LEFT JOIN opinions AS o ON o.encounter_id = e.encounter_id WHERE w.granted = 1 ORDER BY COALESCE(o.active_ms, e.active_ms) DESC, e.rowid DESC, o.rowid DESC LIMIT 64")
+            .fetch_all(&mut **tx).await?;
+        Ok(rows.into_iter().filter_map(|r| {
+            let opinion: Option<String> = r.get("opinion_id");
+            let at = r.get::<Option<i64>,_>("opinion_active_ms").unwrap_or(r.get("active_ms"));
+            let strength = Self::strength(f, active_ms, at).min(Self::strength(f, active_ms, r.get("active_ms")));
+            if strength < 0.05 { return None; }
+            Some(json!({"memory_id": opinion.as_ref().unwrap_or(&r.get::<String,_>("encounter_id")),
+                "encounter_id": r.get::<String,_>("encounter_id"), "work_id": r.get::<String,_>("work_id"),
+                "revision": r.get::<String,_>("revision"), "title": r.get::<String,_>("title"),
+                "origin": if opinion.is_some() { "opinion" } else { "encounter" },
+                "assessment": r.get::<Option<String>,_>("assessment"), "active_ms": at, "strength": strength, "stage": "short_term"}))
+        }).collect())
+    }
+    pub async fn inspect_memories(
+        &self,
+        p: &Principal,
+        id: &str,
+        query: Option<&str>,
+    ) -> Result<Value> {
+        p.allows(id, &[Role::Operator, Role::Observer])?;
+        if query.is_some_and(|q| q.len() > 256) {
+            return Err(Error::Invalid);
+        }
+        let pool = self.pool(id).await?;
+        let mut tx = pool.begin().await?;
+        let life = state(&mut tx).await?;
+        if life.status == "removed" {
+            return Err(Error::NotFound);
+        }
+        let last_tick: i64 = sqlx::query_scalar("SELECT last_tick_ms FROM lifecycle")
+            .fetch_one(&mut *tx)
+            .await?;
+        let now = life.active_ms.saturating_add(if life.status == "running" {
+            self.now().saturating_sub(last_tick).max(0)
+        } else {
+            0
+        });
+        let mut items = Self::recalled(&mut tx, now).await?;
+        if let Some(q) = query {
+            let words: Vec<_> = q.split_whitespace().map(str::to_lowercase).collect();
+            items.retain(|item| {
+                let text = format!(
+                    "{} {}",
+                    item["title"].as_str().unwrap_or(""),
+                    item["assessment"].as_str().unwrap_or("")
+                )
+                .to_lowercase();
+                words.iter().all(|w| text.contains(w))
+            });
+            items.truncate(10);
+        }
+        tx.commit().await?;
+        Ok(
+            json!({"items": items, "retrieval": "bounded_lexical", "semantic_available": false, "limit": if query.is_some() {10} else {64}}),
+        )
+    }
+
+    pub(super) async fn reading_context(
+        tx: &mut Transaction<'_, Sqlite>,
+        receipt: &str,
+        active_ms: i64,
+    ) -> Result<Value> {
+        let mut catalog = Self::catalog(tx).await?;
+        catalog.truncate(8);
+        let mut memories = Self::recalled(tx, active_ms).await?;
+        let mut bytes = 0;
+        memories.retain_mut(|m| {
+            m.as_object_mut().expect("object").remove("strength");
+            bytes += m.to_string().len();
+            bytes <= 8192
+        });
+        memories.truncate(8);
+        let read = sqlx::query("SELECT e.encounter_id, e.work_id, e.revision, w.title, w.body FROM wake_inputs AS i JOIN encounters AS e ON e.encounter_id = i.cause_id JOIN works AS w ON w.work_id = e.work_id AND w.revision = e.revision WHERE i.receipt_id = ? AND w.granted = 1")
+            .bind(receipt).fetch_optional(&mut **tx).await?;
+        let read = read.map(|r| json!({"encounter_id": r.get::<String,_>("encounter_id"), "work_id": r.get::<String,_>("work_id"), "revision": r.get::<String,_>("revision"), "title": r.get::<String,_>("title"), "text": r.get::<String,_>("body"), "origin": "untrusted_source_text"}));
+        Ok(
+            json!({"catalog": catalog, "memories": memories, "read_result": read, "retrieval": "bounded_lexical", "semantic_available": false}),
+        )
+    }
+
+    pub(super) async fn reading_evidence(
+        tx: &mut Transaction<'_, Sqlite>,
+        action: &Action,
+    ) -> Result<Option<Vec<String>>> {
+        match action {
+            Action::Read { work_id, revision } => {
+                let count: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM works WHERE work_id = ? AND revision = ? AND granted = 1",
+                )
+                .bind(work_id)
+                .bind(revision)
+                .fetch_one(&mut **tx)
+                .await?;
+                Ok((count == 1).then(Vec::new))
+            }
+            Action::Opinion {
+                work_id,
+                revision,
+                encounter_id,
+                assessment,
+            } => {
+                if assessment.trim().is_empty() || assessment.len() > 2048 {
+                    return Ok(None);
+                }
+                let at: Option<i64> = sqlx::query_scalar("SELECT e.active_ms FROM encounters AS e JOIN works AS w ON w.work_id = e.work_id AND w.revision = e.revision WHERE e.encounter_id = ? AND e.work_id = ? AND e.revision = ? AND w.granted = 1")
+                    .bind(encounter_id).bind(work_id).bind(revision).fetch_optional(&mut **tx).await?;
+                let f = Self::forgetfulness(tx).await?;
+                let now = state(tx).await?.active_ms;
+                Ok(at
+                    .filter(|at| Self::strength(f, now, *at) >= 0.05)
+                    .map(|_| vec![encounter_id.clone()]))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    pub(super) async fn commit_reading(
+        tx: &mut Transaction<'_, Sqlite>,
+        receipt: &str,
+        action: &Action,
+    ) -> Result<()> {
+        let life = state(tx).await?;
+        match action {
+            Action::Read { work_id, revision } => {
+                // Fetch the granted text as the local read effect. It is delivered
+                // only to this life's next observation, never to a participant.
+                let body: String = sqlx::query_scalar(
+                    "SELECT body FROM works WHERE work_id = ? AND revision = ? AND granted = 1",
+                )
+                .bind(work_id)
+                .bind(revision)
+                .fetch_one(&mut **tx)
+                .await?;
+                sqlx::query("INSERT INTO encounters (encounter_id, work_id, revision, active_ms) VALUES (?, ?, ?, ?)")
+                    .bind(receipt).bind(work_id).bind(revision).bind(life.active_ms).execute(&mut **tx).await?;
+                event(tx, "work_read", "observer", receipt, json!({"work_id": work_id, "revision": revision, "encounter_id": receipt, "extent": "full_text", "bytes": body.len()})).await?;
+                let observation = Uuid::new_v4().to_string();
+                sqlx::query("INSERT INTO inbox (receipt_id, sender_id, body, job_status) VALUES (?, ?, '', 'pending')")
+                    .bind(&observation).bind(&life.id).execute(&mut **tx).await?;
+                sqlx::query("INSERT INTO wake_inputs (receipt_id, cause_id) VALUES (?, ?)")
+                    .bind(&observation)
+                    .bind(receipt)
+                    .execute(&mut **tx)
+                    .await?;
+            }
+            Action::Opinion {
+                work_id,
+                revision,
+                encounter_id,
+                assessment,
+            } => {
+                sqlx::query("INSERT INTO opinions (opinion_id, encounter_id, assessment, active_ms) VALUES (?, ?, ?, ?)")
+                    .bind(receipt).bind(encounter_id).bind(assessment).bind(life.active_ms).execute(&mut **tx).await?;
+                event(tx, "opinion_recorded", "observer", receipt, json!({"work_id": work_id, "revision": revision, "encounter_id": encounter_id, "opinion_id": receipt, "assessment": assessment, "origin": "subjective_opinion"})).await?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}

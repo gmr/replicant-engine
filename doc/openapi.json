@@ -1,9 +1,9 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Replicant Engine continuity slice",
+    "title": "Replicant Engine",
     "version": "0.1.0",
-    "description": "Scripted M1 continuity. Creator-thread IDs equal life IDs. See m1-continuity.md for limits."
+    "description": "Continuity and scripted M2 initiative. Creator-thread IDs equal life IDs. See m2-testing.md for runnable scope and limitations."
   },
   "servers": [
     {
@@ -834,6 +834,299 @@
         ],
         "description": "Requires a global operator grant (life_scope=*). Read-only totals contain no life IDs or private content. Wall-hour accounting clamps to the last committed reservation time after clock rollback."
       }
+    },
+    "/v1/replicants/{id}/library": {
+      "get": {
+        "summary": "Inspect granted metadata without reading or waking",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "x-roles": [
+          "operator",
+          "observer"
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Library"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "403": {
+            "description": "Scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/work"
+          },
+          "409": {
+            "description": "Idempotency or immutable revision conflict"
+          },
+          "429": {
+            "description": "Collection limit reached"
+          }
+        }
+      },
+      "post": {
+        "summary": "Grant an immutable local text copy; receipt does not imply reading",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "x-roles": [
+          "operator"
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkGrant"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "403": {
+            "description": "Scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/work"
+          },
+          "409": {
+            "description": "Idempotency or immutable revision conflict"
+          },
+          "429": {
+            "description": "Collection limit reached"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/replicants/{id}/library/{work}": {
+      "delete": {
+        "summary": "Revoke a work, fence inference and exclude derived recall",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "work",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            }
+          }
+        ],
+        "x-roles": [
+          "operator"
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkGrant"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "403": {
+            "description": "Scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/work"
+          },
+          "409": {
+            "description": "Idempotency or immutable revision conflict"
+          },
+          "429": {
+            "description": "Collection limit reached"
+          }
+        }
+      }
+    },
+    "/v1/replicants/{id}/memories": {
+      "get": {
+        "summary": "Inspect up to 64 eligible recent memories; does not reinforce them",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "x-roles": [
+          "operator",
+          "observer"
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "403": {
+            "description": "Scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/work"
+          },
+          "409": {
+            "description": "Idempotency or immutable revision conflict"
+          },
+          "429": {
+            "description": "Collection limit reached"
+          }
+        }
+      }
+    },
+    "/v1/replicants/{id}/search": {
+      "post": {
+        "summary": "Search eligible recent memories using lexical terms; read-only",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "x-roles": [
+          "operator",
+          "observer"
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "403": {
+            "description": "Scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/work"
+          },
+          "409": {
+            "description": "Idempotency or immutable revision conflict"
+          },
+          "429": {
+            "description": "Collection limit reached"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "query"
+                ],
+                "properties": {
+                  "query": {
+                    "type": "string",
+                    "maxLength": 256
+                  }
+                }
+              }
+            }
+          }
+        },
+        "description": "AND-match case-insensitive terms against title and assessment, at most 10 hits from the latest 64 candidates. This is an explicit lexical fallback, not semantic search. No wake or reinforcement occurs."
+      }
     }
   },
   "components": {
@@ -1430,6 +1723,216 @@
               "completed",
               "removed",
               null
+            ]
+          }
+        }
+      },
+      "WorkInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "work_id",
+          "title",
+          "creator",
+          "provenance",
+          "body"
+        ],
+        "properties": {
+          "work_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "creator": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "provenance": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8192
+          }
+        },
+        "description": "Explicit per-life text grant. Lengths are additionally enforced in UTF-8 bytes. At most 32 immutable work IDs per life; use a new ID for changed content."
+      },
+      "WorkGrant": {
+        "type": "object",
+        "required": [
+          "work_id",
+          "revision",
+          "granted"
+        ],
+        "properties": {
+          "work_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "granted": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Library": {
+        "type": "object",
+        "required": [
+          "items",
+          "limit"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "type": "object",
+              "required": [
+                "work_id",
+                "revision",
+                "title",
+                "creator",
+                "provenance",
+                "medium"
+              ],
+              "properties": {
+                "work_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80,
+                  "pattern": "^[A-Za-z0-9_-]+$"
+                },
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "creator": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "provenance": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "revision": {
+                  "type": "string"
+                },
+                "medium": {
+                  "const": "text"
+                }
+              }
+            }
+          },
+          "limit": {
+            "const": 32
+          }
+        }
+      },
+      "Memory": {
+        "type": "object",
+        "required": [
+          "memory_id",
+          "encounter_id",
+          "work_id",
+          "revision",
+          "title",
+          "origin",
+          "assessment",
+          "active_ms",
+          "strength",
+          "stage"
+        ],
+        "properties": {
+          "memory_id": {
+            "type": "string"
+          },
+          "encounter_id": {
+            "type": "string"
+          },
+          "work_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "origin": {
+            "enum": [
+              "opinion",
+              "encounter"
+            ]
+          },
+          "assessment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "active_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "strength": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "stage": {
+            "const": "short_term"
+          }
+        }
+      },
+      "MemoryResults": {
+        "type": "object",
+        "required": [
+          "items",
+          "retrieval",
+          "semantic_available",
+          "limit"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "$ref": "#/components/schemas/Memory"
+            }
+          },
+          "retrieval": {
+            "const": "bounded_lexical"
+          },
+          "semantic_available": {
+            "const": false
+          },
+          "limit": {
+            "enum": [
+              10,
+              64
             ]
           }
         }

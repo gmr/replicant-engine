@@ -11,6 +11,14 @@ pub struct Mutation {
     pub body: Option<Value>,
     pub key: String,
 }
+impl Mutation {
+    pub fn is_read(&self) -> bool {
+        self.method == Method::GET
+            || (self.method == Method::POST
+                && self.path.starts_with("/v1/replicants/")
+                && self.path.ends_with("/search"))
+    }
+}
 #[derive(Default)]
 pub struct RequestHistory {
     pending: BTreeMap<String, Mutation>,
@@ -22,18 +30,18 @@ impl RequestHistory {
         path: String,
         body: Option<Value>,
     ) -> Result<Mutation, &'static str> {
-        if method != Method::GET && self.pending.len() >= 64 {
-            return Err(
-                "64 requests have uncertain outcomes. Use pending and retry <id> before sending more mutations.",
-            );
-        }
         let request = Mutation {
             method,
             path,
             body,
             key: Uuid::new_v4().to_string(),
         };
-        if request.method != Method::GET {
+        if !request.is_read() && self.pending.len() >= 64 {
+            return Err(
+                "64 requests have uncertain outcomes. Use pending and retry <id> before sending more mutations.",
+            );
+        }
+        if !request.is_read() {
             self.pending.insert(request.key.clone(), request.clone());
         }
         Ok(request)

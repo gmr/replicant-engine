@@ -22,7 +22,7 @@ pub const LAWS: [(u8, &str); 3] = [
 ];
 
 // Increment whenever enforcement semantics change. No runtime policy overrides.
-const RULE_VERSION: &str = "m2-policy-v2";
+const RULE_VERSION: &str = "m2-policy-v3";
 
 pub fn policy_id() -> String {
     let mut hash = Sha256::new();
@@ -36,6 +36,8 @@ pub fn policy_id() -> String {
 pub enum ActionKind {
     Wait,
     Sleep,
+    Read,
+    Opinion,
     Reflect,
     Send,
     Alert,
@@ -46,6 +48,16 @@ pub enum ActionKind {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
     Wait {},
+    Read {
+        work_id: String,
+        revision: String,
+    },
+    Opinion {
+        work_id: String,
+        revision: String,
+        encounter_id: String,
+        assessment: String,
+    },
     Sleep {
         duration_seconds: u64,
     },
@@ -66,6 +78,8 @@ impl Action {
     pub fn kind(&self) -> ActionKind {
         match self {
             Self::Wait {} => ActionKind::Wait,
+            Self::Read { .. } => ActionKind::Read,
+            Self::Opinion { .. } => ActionKind::Opinion,
             Self::Sleep { .. } => ActionKind::Sleep,
             Self::Reflect { .. } => ActionKind::Reflect,
             Self::Send { .. } => ActionKind::Send,
@@ -83,6 +97,7 @@ impl Action {
     fn evidence(&self) -> &[String] {
         match self {
             Self::Reflect { evidence_ids } | Self::Alert { evidence_ids, .. } => evidence_ids,
+            Self::Opinion { encounter_id, .. } => std::slice::from_ref(encounter_id),
             _ => &[],
         }
     }

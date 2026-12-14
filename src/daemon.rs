@@ -43,6 +43,7 @@ pub struct App {
     active: Arc<Mutex<Option<(String, i64, CancellationToken)>>>,
     pub shutdown: CancellationToken,
     delay: Duration,
+    pub reading_demo: bool,
 }
 impl App {
     pub fn new(store: Arc<Store>, delay: Duration) -> Self {
@@ -51,11 +52,17 @@ impl App {
             active: Arc::new(Mutex::new(None)),
             shutdown: CancellationToken::new(),
             delay,
+            reading_demo: false,
         }
     }
     pub async fn worker(self) {
-        let provider = crate::inference::FixtureProvider { delay: self.delay };
-        self.worker_with_provider(provider).await;
+        if self.reading_demo {
+            let provider = crate::reading_demo::ReadingProvider { delay: self.delay };
+            self.worker_with_provider(provider).await;
+        } else {
+            let provider = crate::inference::FixtureProvider { delay: self.delay };
+            self.worker_with_provider(provider).await;
+        }
     }
     pub async fn worker_with_provider(self, provider: impl crate::inference::Provider) {
         loop {
@@ -166,7 +173,7 @@ pub fn router(app: App) -> Router {
     Router::new()
         .route(
             "/v1/health",
-            get(|| async { Json(json!({"status":"ok", "provider":"scripted-fixture"})) }),
+            get(|State(app): State<App>| async move { Json(json!({"status":"ok", "provider": if app.reading_demo {"scripted-reading-demo"} else {"scripted-fixture"}})) }),
         )
         .route("/v1/me", get(me))
         .route("/v1/host/budget", get(host_budget))
@@ -177,6 +184,10 @@ pub fn router(app: App) -> Router {
         .route("/v1/replicants/{id}/timeline", get(timeline))
         .route("/v1/replicants/{id}/status", get(inspect_status))
         .route("/v1/replicants/{id}/decisions", get(inspect_decisions))
+        .route("/v1/replicants/{id}/library", get(library).post(grant_work))
+        .route("/v1/replicants/{id}/library/{work}", axum::routing::delete(revoke_work))
+        .route("/v1/replicants/{id}/memories", get(memories))
+        .route("/v1/replicants/{id}/search", post(search_memories))
         .route("/v1/threads/{id}/messages", post(deliver).get(timeline))
         .route("/v1/events", get(stream))
         .route(
@@ -398,4 +409,67 @@ fn empty_control(body: &[u8]) -> Result<(), Error> {
     } else {
         Err(Error::Invalid)
     }
+}
+
+async fn library(State(app): State<App>, Path(id): Path<String>, headers: HeaderMap) -> ApiResult {
+    value(
+        app.store
+            .inspect_library(&principal(&app, &headers).await?, &id)
+            .await?,
+    )
+}
+async fn memories(State(app): State<App>, Path(id): Path<String>, headers: HeaderMap) -> ApiResult {
+    value(
+        app.store
+            .inspect_memories(&principal(&app, &headers).await?, &id, None)
+            .await?,
+    )
+}
+async fn grant_work(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(work): Json<crate::continuity::WorkInput>,
+) -> ApiResult {
+    value(
+        app.store
+            .grant_work(
+                &principal(&app, &headers).await?,
+                &id,
+                key(&headers)?,
+                &work,
+            )
+            .await?,
+    )
+}
+async fn revoke_work(
+    State(app): State<App>,
+    Path((id, work)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> ApiResult {
+    let p = principal(&app, &headers).await?;
+    let result = app
+        .store
+        .revoke_work(&p, &id, key(&headers)?, &work)
+        .await?;
+    let life = app.store.get(&p, &id).await?;
+    app.cancel(&id, life.epoch).await;
+    value(result)
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Search {
+    query: String,
+}
+async fn search_memories(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Search>,
+) -> ApiResult {
+    value(
+        app.store
+            .inspect_memories(&principal(&app, &headers).await?, &id, Some(&body.query))
+            .await?,
+    )
 }

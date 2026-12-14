@@ -1,0 +1,43 @@
+{
+  "decision_kinds": [
+    "read",
+    "opinion",
+    "read",
+    "opinion",
+    "wait"
+  ],
+  "final_work_state": "idle",
+  "messages": 0,
+  "opinions": [
+    {
+      "active_ms": 10000,
+      "assessment": "On rereading, the box of matches changes my view: Iona passes responsibility to someone else. I now read the final lantern as shared care, not merely solitary habit. The unknown keeper makes the ending stronger for me.",
+      "encounter_id": "cce2108b-c02f-4270-b751-2a0653750058",
+      "memory_id": "bbe35b04-3944-4319-b11e-0b0a505a82a6",
+      "origin": "opinion",
+      "revision": "8e4c9c8f8ac81fbbbaf10c03b5d07ca8002ff62c9376f86af7b36fd2a5d51cc1",
+      "stage": "short_term",
+      "strength": 0.9999197778498484,
+      "title": "The Last Lantern",
+      "work_id": "the-last-lantern"
+    },
+    {
+      "active_ms": 0,
+      "assessment": "My first impression is that Iona's lantern represents a solitary habit. I like the spare ending, but I am uncertain whether her departure resolves anything.",
+      "encounter_id": "fe460752-fe8c-4cc9-806a-fb61fce506bc",
+      "memory_id": "184cc9fc-cb47-4cd1-9c67-d362efb62927",
+      "origin": "opinion",
+      "revision": "8e4c9c8f8ac81fbbbaf10c03b5d07ca8002ff62c9376f86af7b36fd2a5d51cc1",
+      "stage": "short_term",
+      "strength": 0.9997593528558091,
+      "title": "The Last Lantern",
+      "work_id": "the-last-lantern"
+    }
+  ],
+  "passed": true,
+  "reads": 2,
+  "reserved_tokens": 163840,
+  "restarts": 1,
+  "scope": "Scripted reading acceptance; disposable data and injected time, no live model",
+  "semantic_recall": false
+}

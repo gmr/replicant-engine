@@ -11,9 +11,25 @@ The engine simulates behavior; the experiment makes no claim about consciousness
 The [PRD](doc/replicant-engine-PRD.md) (draft 0.4) defines the requirements,
 experimental defaults, release gates and open decisions.
 
+## Try the unattended reading demo
+
+```sh
+just demo
+# In another terminal:
+just demo-tui
+```
+
+Select Mara's printed ID, then use `memories`, `decisions`, `timeline` and
+`search shared care`. In about 20 seconds she reads a story, revisits it, changes
+her opinion and chooses silence. This is an explicit scripted acceptance scenario
+using a separate store, not a live-model demonstration. See the
+[testing walkthrough and PRD coverage](doc/m2-testing.md) for expected results,
+pause/restart experiments, and remaining work. `just acceptance` runs disposable
+offline reading and sleep scenarios.
+
 ## Status
 
-**M0 feasibility is complete; M1 continuity is underway.** A loopback daemon and
+**M0 feasibility is complete; M1 continuity and M2 initiative slices are runnable.** A loopback daemon and
 basic Ratatui client now support creation, creator messages, timeline and decision inspection,
 pause/resume and removal. Each life owns its SQLite journal and lifecycle epoch;
 the host keeps a rebuildable projection. Scoped credentials, idempotent commands,
@@ -34,8 +50,10 @@ Swift MLX probe is separate from the daemon. The [scheduler slice](doc/m2-initia
 follow-ups, atomic first wakes, explicit wait decisions and durable sleep
 interrupted by creator messages. The default fixture does not choose sleep; a
 [scripted demo](doc/m2-initiative.md#sleep-and-conversation-interruption) exercises it.
-External effects, sleep-pressure routines, reading and memory-driven initiative
-remain unimplemented.
+Local granted reading, encounter-linked opinions and bounded recall with seeded
+decay now run through the policy boundary. External effects, semantic recall,
+sleep-pressure routines, changing drives and general model initiative remain
+unimplemented.
 
 ```sh
 just compile
@@ -164,7 +182,7 @@ purge semantics remain open decisions in the PRD.
 - `src/daemon.rs`, `src/tui.rs`: scoped loopback HTTP service and terminal client.
 - `tests/tests.rs`: integration test entry point; feature suites will live under `tests/`.
 - `doc/adr/`: numbered architecture decision records.
-- `doc/openapi.json`: implemented M1 HTTP contract.
+- `doc/openapi.json`: implemented continuity and M2 HTTP contract.
 - `scripts/`: development scripts.
 - `scripts/probes/`: opt-in checkpoint inspection and MLX smoke probe.
 - `examples/engine.toml`: optional operator-owned inference and queue limits.

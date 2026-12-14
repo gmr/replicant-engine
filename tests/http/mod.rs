@@ -582,3 +582,126 @@ async fn client_retry_replays_original_body_and_key_without_duplicate_delivery()
     history.resolve(&request.key);
     assert!(history.retry(&request.key).is_err());
 }
+
+#[tokio::test]
+async fn library_and_memory_api_enforce_scope_idempotency_and_nonmutating_search() {
+    let (_dir, store, token, _app, router, id) = fixture().await;
+    let observer = store
+        .issue_credential(&Principal {
+            role: Role::Observer,
+            life_scope: id.clone(),
+            ..owner()
+        })
+        .await
+        .unwrap();
+    let participant = store
+        .issue_credential(&Principal {
+            role: Role::Participant,
+            life_scope: id.clone(),
+            ..owner()
+        })
+        .await
+        .unwrap();
+    let path = format!("/v1/replicants/{id}/library");
+    let work = serde_json::to_value(replicant_engine::reading_demo::story()).unwrap();
+    assert_eq!(
+        call(&router, "POST", &path, &observer, "no", work.clone())
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, receipt) = call(&router, "POST", &path, &token, "grant", work.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        receipt,
+        call(&router, "POST", &path, &token, "grant", work).await.1
+    );
+    for suffix in ["library", "memories"] {
+        let path = format!("/v1/replicants/{id}/{suffix}");
+        assert_eq!(
+            call(&router, "GET", &path, &participant, "", Value::Null)
+                .await
+                .0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            call(&router, "GET", &path, &observer, "", Value::Null)
+                .await
+                .0,
+            StatusCode::OK
+        );
+    }
+    let before = store.get(&owner(), &id).await.unwrap().sequence;
+    let search = format!("/v1/replicants/{id}/search");
+    let (status, result) = call(
+        &router,
+        "POST",
+        &search,
+        &observer,
+        "",
+        json!({"query":"lantern"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(result["semantic_available"], false);
+    assert!(result["items"].as_array().unwrap().is_empty());
+    assert_eq!(before, store.get(&owner(), &id).await.unwrap().sequence);
+    assert_eq!(
+        call(
+            &router,
+            "POST",
+            &search,
+            &observer,
+            "",
+            json!({"query":"x".repeat(257)})
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    let revoke = format!("{path}/the-last-lantern");
+    assert_eq!(
+        call(&router, "DELETE", &revoke, &observer, "no", Value::Null)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call(&router, "DELETE", &revoke, &token, "revoke", Value::Null)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert!(
+        call(&router, "GET", &path, &observer, "", Value::Null)
+            .await
+            .1["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn read_only_search_remains_available_when_uncertain_mutations_fill_tui_history() {
+    let mut history = replicant_engine::tui::requests::RequestHistory::default();
+    for _ in 0..64 {
+        history
+            .prepare(
+                reqwest::Method::POST,
+                "/v1/threads/a/messages".into(),
+                Some(json!({"body":"hello"})),
+            )
+            .unwrap();
+    }
+    let request = history
+        .prepare(
+            reqwest::Method::POST,
+            "/v1/replicants/a/search".into(),
+            Some(json!({"query":"lantern"})),
+        )
+        .unwrap();
+    assert!(request.is_read());
+    assert_eq!(history.summary().as_array().unwrap().len(), 64);
+    assert!(history.retry(&request.key).is_err());
+}

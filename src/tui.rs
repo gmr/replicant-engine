@@ -46,10 +46,16 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
         .send()?
         .error_for_status()?
         .json()?;
+    let health: Value = client
+        .get(format!("{}/v1/health", url.trim_end_matches('/')))
+        .send()?
+        .error_for_status()?
+        .json()?;
     let identity = format!(
-        "role={} actor={}",
+        "role={} actor={} provider={}",
         identity["role"].as_str().unwrap_or("unknown"),
-        identity["actor_id"].as_str().unwrap_or("unknown")
+        identity["actor_id"].as_str().unwrap_or("unknown"),
+        health["provider"].as_str().unwrap_or("unknown")
     );
     enable_raw_mode()?;
     let _guard = TerminalGuard;
@@ -65,7 +71,7 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
     loop {
         terminal.draw(|frame| {
             let regions = Layout::vertical([Constraint::Length(6), Constraint::Min(2), Constraint::Length(3)]).split(frame.area());
-            frame.render_widget(Paragraph::new(format!("replicant-engine · {identity}\nSelected: {}\nlist | host | create <path> | select <id> | say <text> | timeline | status | decisions | more | pause | resume | remove | pending | retry <id> | quit · PgUp/PgDn", sanitize(&selected))).wrap(Wrap { trim: true }).block(Block::bordered()), regions[0]);
+            frame.render_widget(Paragraph::new(format!("replicant-engine · {identity}\nSelected: {}\nlist | select <id> | say <text> | timeline | status | decisions | library | memories | search <text> | help | quit · PgUp/PgDn", sanitize(&selected))).wrap(Wrap { trim: true }).block(Block::bordered()), regions[0]);
             frame.render_widget(Paragraph::new(sanitize(&output)).wrap(Wrap { trim: false }).scroll((scroll, 0)).block(Block::bordered().title("Authorized API response")), regions[1]);
             frame.render_widget(Paragraph::new(sanitize(&input)).block(Block::bordered().title("Command")), regions[2]);
         })?;
@@ -103,6 +109,10 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
                         }
                         continue;
                     }
+                    if cmd == "help" {
+                        output = "list | host | create <seed.toml> | select <id>\nsay <text> | timeline | decisions | more | status\nlibrary | import <work.json> | revoke <work-id>\nmemories | search <words> (bounded lexical recall)\npause | resume | remove | pending | retry <id> | quit\nReads never wake a life. PgUp/PgDn scroll. Provider shown above.".into();
+                        continue;
+                    }
                     if cmd == "pending" {
                         output = serde_json::to_string_pretty(&history.summary())?;
                         continue;
@@ -128,11 +138,41 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
                                 format!("/v1/threads/{selected}/messages"),
                                 Some(json!({"body":arg})),
                             )),
-                            "timeline" | "status" | "decisions" => Ok((
+                            "timeline" | "status" | "decisions" | "library" | "memories" => Ok((
                                 Method::GET,
                                 format!("/v1/replicants/{selected}/{cmd}"),
                                 None,
                             )),
+                            "import" => std::fs::read_to_string(arg)
+                                .map_err(|_| "Cannot read work file.".to_string())
+                                .and_then(|source| {
+                                    serde_json::from_str::<crate::continuity::WorkInput>(&source)
+                                        .map_err(|_| "Invalid work JSON.".into())
+                                })
+                                .map(|work| {
+                                    (
+                                        Method::POST,
+                                        format!("/v1/replicants/{selected}/library"),
+                                        Some(serde_json::to_value(work).expect("typed work")),
+                                    )
+                                }),
+                            "search" => Ok((
+                                Method::POST,
+                                format!("/v1/replicants/{selected}/search"),
+                                Some(json!({"query": arg})),
+                            )),
+                            "revoke"
+                                if !arg.is_empty()
+                                    && arg.bytes().all(|b| {
+                                        b.is_ascii_alphanumeric() || b == b'-' || b == b'_'
+                                    }) =>
+                            {
+                                Ok((
+                                    Method::DELETE,
+                                    format!("/v1/replicants/{selected}/library/{arg}"),
+                                    None,
+                                ))
+                            }
                             "more" if !next_cursor.is_empty() => Ok((
                                 Method::GET,
                                 format!(
@@ -167,7 +207,7 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
                             if let Some(body) = &request.body {
                                 req = req.json(body);
                             }
-                            let uncertain = if request.method == Method::GET {
+                            let uncertain = if request.is_read() {
                                 "Read failed. Try the command again.".to_string()
                             } else {
                                 format!(
