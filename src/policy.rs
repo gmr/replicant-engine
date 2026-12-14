@@ -51,6 +51,7 @@ pub enum ActionKind {
     Introduce,
     RespondIntroduction,
     Research,
+    Notebook,
 }
 
 /// Inspiration retains its origin; a dream is never an observed encounter.
@@ -64,6 +65,31 @@ pub enum ActionKind {
 pub enum Inspiration {
     Encounter(String),
     Dream(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum NotebookAction {
+    Write {
+        body: String,
+    },
+    MarginNote {
+        encounter_id: String,
+        body: String,
+    },
+    Search {
+        query: String,
+    },
+    Open {
+        entry_id: String,
+    },
+    OpenQuestion {
+        body: String,
+    },
+    ResolveQuestion {
+        entry_id: String,
+        resolution: String,
+    },
 }
 
 /// Only explicitly supported actions are accepted. Other kinds fail deserialization.
@@ -135,6 +161,16 @@ pub enum Action {
         encounter_id: String,
         assessment: String,
     },
+    AssessReading {
+        encounter_id: String,
+        assessment: String,
+        provisional: bool,
+        #[serde(default)]
+        revises: Option<String>,
+    },
+    Notebook {
+        operation: NotebookAction,
+    },
     Sleep {
         duration_seconds: u64,
     },
@@ -167,7 +203,8 @@ impl Action {
             Self::Create { .. } => ActionKind::Create,
             Self::Revise { .. } => ActionKind::Revise,
             Self::Read { .. } | Self::ReadPage { .. } => ActionKind::Read,
-            Self::Opinion { .. } => ActionKind::Opinion,
+            Self::Opinion { .. } | Self::AssessReading { .. } => ActionKind::Opinion,
+            Self::Notebook { .. } => ActionKind::Notebook,
             Self::Sleep { .. } => ActionKind::Sleep,
             Self::Reflect { .. } => ActionKind::Reflect,
             Self::Send { .. } => ActionKind::Send,
@@ -188,7 +225,11 @@ impl Action {
     fn evidence(&self) -> &[String] {
         match self {
             Self::Reflect { evidence_ids, .. } | Self::Alert { evidence_ids, .. } => evidence_ids,
-            Self::Opinion { encounter_id, .. } => std::slice::from_ref(encounter_id),
+            Self::Opinion { encounter_id, .. }
+            | Self::AssessReading { encounter_id, .. }
+            | Self::Notebook {
+                operation: NotebookAction::MarginNote { encounter_id, .. },
+            } => std::slice::from_ref(encounter_id),
             _ => &[],
         }
     }

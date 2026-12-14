@@ -126,6 +126,26 @@ CREATE TABLE IF NOT EXISTS opinions (
     assessment TEXT NOT NULL,
     active_ms INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS opinion_versions (
+    opinion_id TEXT PRIMARY KEY REFERENCES opinions(opinion_id),
+    provisional INTEGER NOT NULL CHECK (provisional IN (0, 1)),
+    revises TEXT UNIQUE REFERENCES opinions(opinion_id)
+);
+CREATE TABLE IF NOT EXISTS notebook_entries (
+    entry_id TEXT PRIMARY KEY REFERENCES inbox(receipt_id),
+    kind TEXT NOT NULL CHECK (kind IN ('note', 'margin_note', 'question')),
+    body TEXT NOT NULL,
+    encounter_id TEXT REFERENCES encounters(encounter_id),
+    active_ms INTEGER NOT NULL,
+    resolution TEXT,
+    resolved_active_ms INTEGER,
+    CHECK ((kind = 'margin_note') = (encounter_id IS NOT NULL)),
+    CHECK ((resolution IS NULL) = (resolved_active_ms IS NULL)),
+    CHECK (kind = 'question' OR resolution IS NULL)
+);
+CREATE INDEX IF NOT EXISTS notebook_encounter ON notebook_entries(encounter_id);
+CREATE INDEX IF NOT EXISTS open_notebook_questions ON notebook_entries(active_ms)
+    WHERE kind = 'question' AND resolution IS NULL;
 CREATE TABLE IF NOT EXISTS reflections (
     reflection_id TEXT PRIMARY KEY REFERENCES inbox(receipt_id),
     body TEXT NOT NULL,
@@ -444,4 +464,4 @@ CREATE TABLE IF NOT EXISTS creator_chat_index_cursor (
     singleton INTEGER PRIMARY KEY CHECK(singleton=1),
     through_seq INTEGER NOT NULL
 );
-PRAGMA user_version = 30;
+PRAGMA user_version = 31;

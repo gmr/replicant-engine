@@ -967,3 +967,382 @@ async fn paged_reading_can_reflect_resume_and_revisit_without_exposing_unread_te
         serde_json::from_str(&store.inference_request(&page).await.unwrap().prompt).unwrap();
     assert_eq!(prompt["reading"]["read_result"]["text"], second);
 }
+
+fn notebook(operation: replicant_engine::policy::NotebookAction) -> Action {
+    Action::Notebook { operation }
+}
+
+async fn wake_for(store: &Store, life: &str, key: &str) -> Job {
+    store
+        .deliver(&owner(), life, key, "A new observation.")
+        .await
+        .unwrap();
+    store.claim().await.unwrap().unwrap()
+}
+
+async fn reading_prompt(store: &Store, job: &Job) -> serde_json::Value {
+    serde_json::from_str(&store.inference_request(job).await.unwrap().prompt).unwrap()
+}
+
+#[tokio::test]
+async fn marginalia_reappears_on_its_page_and_notebook_search_survives_restart() {
+    use replicant_engine::policy::NotebookAction;
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("engine.toml"),
+        "life_tokens_per_active_hour=4194304\nhost_tokens_per_wall_hour=4194304\n",
+    )
+    .unwrap();
+    let clock = Arc::new(TestClock::default());
+    let mut store = Store::with_clock(dir.path(), clock.clone()).await.unwrap();
+    let id = create(&store, "notebook").await;
+    let mut work = story();
+    work.body = format!("Opening {}\nDifferent ending.", "x".repeat(8192));
+    store
+        .grant_work(&owner(), &id, "grant-notebook", &work)
+        .await
+        .unwrap();
+    let first = store.claim().await.unwrap().unwrap();
+    store
+        .finish_response(
+            &first,
+            response(
+                &first,
+                Action::Read {
+                    work_id: work.work_id.clone(),
+                    revision: work.revision(),
+                },
+            ),
+        )
+        .await
+        .unwrap();
+    let page = store.claim().await.unwrap().unwrap();
+    store
+        .finish_response(
+            &page,
+            response(
+                &page,
+                notebook(NotebookAction::MarginNote {
+                    encounter_id: first.receipt_id.clone(),
+                    body: "Lantern marginalia NOTE_CANARY".into(),
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+    let annotated = store.claim().await.unwrap().unwrap();
+    let view = reading_prompt(&store, &annotated).await;
+    assert_eq!(view["reading"]["read_result"]["page"], 1);
+    assert_eq!(
+        view["reading"]["read_result"]["margin_notes"][0]["body"],
+        "Lantern marginalia NOTE_CANARY"
+    );
+    assert!(
+        !view["reading"]["read_result"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Different ending")
+    );
+    store
+        .finish_response(
+            &annotated,
+            response(
+                &annotated,
+                Action::Reflect {
+                    evidence_ids: vec![first.receipt_id],
+                    body: "A lantern reflection that I want to keep.".into(),
+                },
+            ),
+        )
+        .await
+        .unwrap();
+    let writing = wake_for(&store, &id, "free-note").await;
+    store
+        .finish_response(
+            &writing,
+            response(
+                &writing,
+                notebook(NotebookAction::Write {
+                    body: format!("Independent lantern {} OPEN_ENTRY_CANARY", "x".repeat(700)),
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+    assert!(
+        !format!("{:?}", store.events(&owner(), &id, 0).await.unwrap()).contains("NOTE_CANARY")
+    );
+
+    clock.advance(Duration::from_secs(35 * 60));
+    store
+        .transition(&owner(), &id, "pause", "paused")
+        .await
+        .unwrap();
+    store.close().await;
+    drop(store);
+    clock.advance(Duration::from_secs(2 * 86_400));
+    store = Store::with_clock(dir.path(), clock.clone()).await.unwrap();
+    store
+        .transition(&owner(), &id, "resume", "running")
+        .await
+        .unwrap();
+    let search = wake_for(&store, &id, "search-notebook").await;
+    let view = reading_prompt(&store, &search).await;
+    assert_eq!(view["duration"]["last_read"]["ago"], "35 minutes");
+    assert_eq!(view["duration"]["since_creator_message"], "35 minutes");
+    let find = notebook(NotebookAction::Search {
+        query: "lantern".into(),
+    });
+    store
+        .finish_response(&search, response(&search, find.clone()))
+        .await
+        .unwrap();
+    let found = store.claim().await.unwrap().unwrap();
+    let view = reading_prompt(&store, &found).await;
+    let results = view["notebook"]["search_result"]["items"]
+        .as_array()
+        .unwrap();
+    assert_eq!(results.len(), 3);
+    assert!(
+        results
+            .iter()
+            .any(|row| row["kind"] == "margin_note" && row["page"] == 1)
+    );
+    assert!(results.iter().any(|row| row["kind"] == "reflection"));
+    let note = results.iter().find(|row| row["kind"] == "note").unwrap();
+    assert!(!note["body"].as_str().unwrap().contains("OPEN_ENTRY_CANARY"));
+    store
+        .finish_response(
+            &found,
+            response(
+                &found,
+                notebook(NotebookAction::Open {
+                    entry_id: note["entry_id"].as_str().unwrap().into(),
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+    let opened = store.claim().await.unwrap().unwrap();
+    let view = reading_prompt(&store, &opened).await;
+    assert!(
+        view["notebook"]["search_result"]["items"][0]["body"]
+            .as_str()
+            .unwrap()
+            .contains("OPEN_ENTRY_CANARY")
+    );
+    store
+        .finish_response(
+            &opened,
+            response(
+                &opened,
+                Action::ReadPage {
+                    work_id: work.work_id.clone(),
+                    revision: work.revision(),
+                    page: 1,
+                },
+            ),
+        )
+        .await
+        .unwrap();
+    let revisit = store.claim().await.unwrap().unwrap();
+    let view = reading_prompt(&store, &revisit).await;
+    assert_eq!(
+        view["reading"]["read_result"]["margin_notes"][0]["body"],
+        "Lantern marginalia NOTE_CANARY"
+    );
+
+    store
+        .revoke_work(&owner(), &id, "revoke-notebook", &work.work_id)
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.inference_request(&revisit).await,
+        Err(Error::Stale)
+    ));
+    let search = wake_for(&store, &id, "search-revoked").await;
+    store
+        .finish_response(&search, response(&search, find))
+        .await
+        .unwrap();
+    let found = store.claim().await.unwrap().unwrap();
+    let view = reading_prompt(&store, &found).await;
+    let entries = view["notebook"]["search_result"]["items"]
+        .as_array()
+        .unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["kind"], "note");
+}
+
+#[tokio::test]
+async fn provisional_assessments_can_be_revised_and_open_questions_can_be_resolved() {
+    use replicant_engine::policy::NotebookAction;
+
+    let dir = tempfile::tempdir().unwrap();
+    let clock = Arc::new(TestClock::default());
+    let mut store = Store::with_clock(dir.path(), clock.clone()).await.unwrap();
+    let id = create(&store, "pending-ideas").await;
+    let mut work = story();
+    work.body = format!(
+        "Opening {}\nThen the ending changed my view.",
+        "x".repeat(8192)
+    );
+    store
+        .grant_work(&owner(), &id, "grant-opinion", &work)
+        .await
+        .unwrap();
+    let first = store.claim().await.unwrap().unwrap();
+    let next_page = Action::Read {
+        work_id: work.work_id.clone(),
+        revision: work.revision(),
+    };
+    store
+        .finish_response(&first, response(&first, next_page.clone()))
+        .await
+        .unwrap();
+    let opening = store.claim().await.unwrap().unwrap();
+    store
+        .finish_response(
+            &opening,
+            response(
+                &opening,
+                Action::AssessReading {
+                    encounter_id: first.receipt_id,
+                    assessment: "Threshold: a provisional reading of the opening.".into(),
+                    provisional: true,
+                    revises: None,
+                },
+            ),
+        )
+        .await
+        .unwrap();
+    let question = wake_for(&store, &id, "question").await;
+    store
+        .finish_response(
+            &question,
+            response(
+                &question,
+                notebook(NotebookAction::OpenQuestion {
+                    body: "What changes at the threshold?".into(),
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+
+    store.close().await;
+    drop(store);
+    clock.advance(Duration::from_secs(3600));
+    store = Store::with_clock(dir.path(), clock).await.unwrap();
+    let continue_reading = wake_for(&store, &id, "continue-reading").await;
+    let view = reading_prompt(&store, &continue_reading).await;
+    assert_eq!(
+        view["notebook"]["open_questions"][0]["entry_id"],
+        question.receipt_id
+    );
+    assert_eq!(view["notebook"]["open_questions"][0]["open_for"], "1 hour");
+    assert!(
+        view["reading"]["memories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| { item["memory_id"] == opening.receipt_id && item["provisional"] == true })
+    );
+    store
+        .finish_response(&continue_reading, response(&continue_reading, next_page))
+        .await
+        .unwrap();
+    let ending = store.claim().await.unwrap().unwrap();
+    assert_eq!(
+        reading_prompt(&store, &ending).await["reading"]["read_result"]["page"],
+        2
+    );
+    store
+        .finish_response(
+            &ending,
+            response(
+                &ending,
+                Action::AssessReading {
+                    encounter_id: continue_reading.receipt_id,
+                    assessment: "Threshold: the ending changed the interpretation.".into(),
+                    provisional: false,
+                    revises: Some(opening.receipt_id.clone()),
+                },
+            ),
+        )
+        .await
+        .unwrap();
+    let search = wake_for(&store, &id, "find-earlier-opinion").await;
+    let view = reading_prompt(&store, &search).await;
+    assert!(
+        !view["reading"]["memories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["memory_id"] == opening.receipt_id)
+    );
+    let find = notebook(NotebookAction::Search {
+        query: "threshold".into(),
+    });
+    store
+        .finish_response(&search, response(&search, find.clone()))
+        .await
+        .unwrap();
+    let found = store.claim().await.unwrap().unwrap();
+    let view = reading_prompt(&store, &found).await;
+    let results = view["notebook"]["search_result"]["items"]
+        .as_array()
+        .unwrap();
+    assert!(
+        results
+            .iter()
+            .any(|item| item["entry_id"] == opening.receipt_id && item["status"] == "superseded")
+    );
+    assert!(
+        results
+            .iter()
+            .any(|item| item["entry_id"] == ending.receipt_id && item["status"] == "current")
+    );
+    assert!(
+        results
+            .iter()
+            .any(|item| item["entry_id"] == question.receipt_id && item["status"] == "unresolved")
+    );
+    store
+        .finish_response(
+            &found,
+            response(
+                &found,
+                notebook(NotebookAction::ResolveQuestion {
+                    entry_id: question.receipt_id.clone(),
+                    resolution: "The threshold is where the final evidence changes my view.".into(),
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+    let verify = wake_for(&store, &id, "verify-resolution").await;
+    let view = reading_prompt(&store, &verify).await;
+    assert_eq!(view["notebook"]["open_questions"], serde_json::json!([]));
+    store
+        .finish_response(&verify, response(&verify, find))
+        .await
+        .unwrap();
+    let found = store.claim().await.unwrap().unwrap();
+    let view = reading_prompt(&store, &found).await;
+    assert!(
+        view["notebook"]["search_result"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| {
+                item["entry_id"] == question.receipt_id
+                    && item["status"] == "resolved"
+                    && item["resolution"]
+                        .as_str()
+                        .unwrap()
+                        .contains("final evidence")
+            })
+    );
+}

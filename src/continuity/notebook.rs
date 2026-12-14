@@ -1,0 +1,307 @@
+//! Deliberate private notebook recall and page-anchored notes.
+use super::*;
+use crate::policy::NotebookAction;
+
+const NOTE_BYTES: usize = 2048;
+const SEARCH_BYTES: usize = 256;
+
+fn valid_text(text: &str, limit: usize) -> bool {
+    !text.trim().is_empty() && text.len() <= limit
+}
+
+fn excerpt(text: &str, bytes: usize) -> &str {
+    &text[..text.floor_char_boundary(bytes.min(text.len()))]
+}
+
+fn elapsed(now: i64, then: i64) -> String {
+    let minutes = now.saturating_sub(then).max(0) / 60_000;
+    let (value, unit) = match minutes {
+        0 => return "less than a minute".into(),
+        1..=59 => (minutes, "minute"),
+        60..=1439 => (minutes / 60, "hour"),
+        _ => (minutes / 1440, "day"),
+    };
+    format!("{value} {unit}{}", if value == 1 { "" } else { "s" })
+}
+
+fn terms(query: &str) -> Vec<String> {
+    query
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .take(16)
+        .map(str::to_lowercase)
+        .collect()
+}
+
+impl Store {
+    pub(super) async fn notebook_evidence(
+        tx: &mut Transaction<'_, Sqlite>,
+        action: &NotebookAction,
+    ) -> Result<Option<Vec<String>>> {
+        match action {
+            NotebookAction::Write { body } | NotebookAction::OpenQuestion { body } => {
+                Ok(valid_text(body, NOTE_BYTES).then(Vec::new))
+            }
+            NotebookAction::Search { query } => {
+                Ok((valid_text(query, SEARCH_BYTES) && !terms(query).is_empty()).then(Vec::new))
+            }
+            NotebookAction::Open { entry_id } => {
+                Ok(Uuid::parse_str(entry_id).is_ok().then(Vec::new))
+            }
+            NotebookAction::MarginNote { encounter_id, body } => {
+                let available: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM encounters JOIN works USING (work_id, revision)
+                     WHERE encounter_id=? AND granted=1)",
+                )
+                .bind(encounter_id)
+                .fetch_one(&mut **tx)
+                .await?;
+                Ok((available && valid_text(body, NOTE_BYTES)).then(|| vec![encounter_id.clone()]))
+            }
+            NotebookAction::ResolveQuestion {
+                entry_id,
+                resolution,
+            } => {
+                let open: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM notebook_entries
+                     WHERE entry_id=? AND kind='question' AND resolution IS NULL)",
+                )
+                .bind(entry_id)
+                .fetch_one(&mut **tx)
+                .await?;
+                Ok((open && valid_text(resolution, NOTE_BYTES)).then(Vec::new))
+            }
+        }
+    }
+
+    pub(super) async fn observe_effect(
+        tx: &mut Transaction<'_, Sqlite>,
+        life: &str,
+        cause: &str,
+    ) -> Result<()> {
+        let receipt = Uuid::new_v4().to_string();
+        sqlx::query("INSERT INTO inbox (receipt_id, sender_id, body, job_status) VALUES (?, ?, '', 'pending')")
+            .bind(&receipt).bind(life).execute(&mut **tx).await?;
+        sqlx::query("INSERT INTO wake_inputs (receipt_id, cause_id) VALUES (?, ?)")
+            .bind(receipt)
+            .bind(cause)
+            .execute(&mut **tx)
+            .await?;
+        Ok(())
+    }
+
+    pub(super) async fn commit_notebook(
+        tx: &mut Transaction<'_, Sqlite>,
+        life: &Life,
+        receipt: &str,
+        action: &NotebookAction,
+    ) -> Result<()> {
+        let (kind, body, encounter) = match action {
+            NotebookAction::Write { body } => ("note", body, None),
+            NotebookAction::OpenQuestion { body } => ("question", body, None),
+            NotebookAction::MarginNote { encounter_id, body } => {
+                ("margin_note", body, Some(encounter_id))
+            }
+            NotebookAction::Search { .. } | NotebookAction::Open { .. } => {
+                return Self::observe_effect(tx, &life.id, receipt).await;
+            }
+            NotebookAction::ResolveQuestion {
+                entry_id,
+                resolution,
+            } => {
+                let rows = sqlx::query(
+                    "UPDATE notebook_entries SET resolution=?, resolved_active_ms=?
+                     WHERE entry_id=? AND kind='question' AND resolution IS NULL",
+                )
+                .bind(resolution)
+                .bind(life.active_ms)
+                .bind(entry_id)
+                .execute(&mut **tx)
+                .await?
+                .rows_affected();
+                if rows != 1 {
+                    return Err(Error::Stale);
+                }
+                return event(
+                    tx,
+                    "notebook_question_resolved",
+                    "observer",
+                    receipt,
+                    json!({"entry_id": entry_id}),
+                )
+                .await;
+            }
+        };
+        sqlx::query(
+            "INSERT INTO notebook_entries (entry_id, kind, body, encounter_id, active_ms)
+             VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(receipt)
+        .bind(kind)
+        .bind(body)
+        .bind(encounter)
+        .bind(life.active_ms)
+        .execute(&mut **tx)
+        .await?;
+        event(
+            tx,
+            "notebook_entry_written",
+            "observer",
+            receipt,
+            json!({"entry_id":receipt,"kind":kind,"encounter_id":encounter}),
+        )
+        .await?;
+        if encounter.is_some() {
+            // Give Mara the page and its new margin note together in one more
+            // decision, so she can go on reading without rereading it.
+            Self::observe_effect(tx, &life.id, receipt).await?;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn page_notes(
+        tx: &mut Transaction<'_, Sqlite>,
+        work: &str,
+        revision: &str,
+        page: i64,
+    ) -> Result<Vec<Value>> {
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT n.entry_id, n.body FROM notebook_entries n
+             JOIN encounters e USING (encounter_id) JOIN works w USING (work_id, revision)
+             LEFT JOIN encounter_pages p USING (encounter_id)
+             WHERE w.work_id=? AND w.revision=? AND w.granted=1 AND COALESCE(p.page,1)=?
+             ORDER BY n.active_ms DESC, n.rowid DESC LIMIT 4",
+        )
+        .bind(work)
+        .bind(revision)
+        .bind(page)
+        .fetch_all(&mut **tx)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, body)| json!({"entry_id":id,"body":excerpt(&body,512)}))
+            .collect())
+    }
+
+    async fn search_notebook(
+        tx: &mut Transaction<'_, Sqlite>,
+        query: &str,
+        entry: Option<&str>,
+    ) -> Result<Vec<Value>> {
+        let rows = sqlx::query(
+            "WITH entries AS (
+              SELECT n.entry_id, n.kind, n.body, n.active_ms, n.encounter_id,
+                     w.title, e.work_id, COALESCE(p.page, 1) AS page,
+                     CASE WHEN n.resolution IS NOT NULL THEN 'resolved'
+                          WHEN n.kind='question' THEN 'unresolved' END AS status, n.resolution,
+                     NULL AS provisional, NULL AS revises
+              FROM notebook_entries n LEFT JOIN encounters e USING (encounter_id)
+              LEFT JOIN works w USING (work_id, revision) LEFT JOIN encounter_pages p USING (encounter_id)
+              WHERE n.encounter_id IS NULL OR w.granted=1
+              UNION ALL
+              SELECT r.reflection_id, 'reflection', r.body, r.active_ms, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+              FROM reflections r WHERE EXISTS (SELECT 1 FROM reflection_sources s WHERE s.reflection_id=r.reflection_id)
+              AND NOT EXISTS (SELECT 1 FROM reflection_sources s JOIN encounters e USING (encounter_id)
+                  JOIN works w USING (work_id, revision) WHERE s.reflection_id=r.reflection_id AND w.granted=0)
+              UNION ALL
+              SELECT o.opinion_id, 'opinion', o.assessment, o.active_ms, o.encounter_id, w.title, e.work_id, COALESCE(p.page,1),
+                  CASE WHEN next.opinion_id IS NOT NULL THEN 'superseded'
+                       WHEN v.provisional=1 THEN 'provisional' ELSE 'current' END, NULL, v.provisional, v.revises
+              FROM opinions o JOIN encounters e USING (encounter_id) JOIN works w USING (work_id, revision)
+              LEFT JOIN encounter_pages p USING (encounter_id) LEFT JOIN opinion_versions v USING (opinion_id)
+              LEFT JOIN opinion_versions next ON next.revises=o.opinion_id WHERE w.granted=1
+             ), ranked AS (
+                SELECT *, (SELECT COUNT(DISTINCT value) FROM json_each(?)
+                    WHERE instr(lower(body || ' ' || kind || ' ' || COALESCE(title,'') || ' ' ||
+                        COALESCE(status,'') || ' ' || COALESCE(resolution,'')), value)>0) AS matches
+                FROM entries
+             )
+             SELECT * FROM ranked WHERE (?2 IS NULL AND matches>0) OR entry_id=?2
+             ORDER BY matches DESC, active_ms DESC, entry_id LIMIT 8",
+        )
+        .bind(serde_json::to_string(&terms(query))?)
+        .bind(entry)
+        .fetch_all(&mut **tx).await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| {
+                let work: Option<String> = r.get("work_id");
+                let resolution: Option<String> = r.get("resolution");
+                json!({
+                    "entry_id": r.get::<String,_>("entry_id"),
+                    "kind": r.get::<String,_>("kind"),
+                    "body": excerpt(r.get("body"), if entry.is_some() { NOTE_BYTES } else { 600 }),
+                    "status": r.get::<Option<String>,_>("status"),
+                    "encounter_id": r.get::<Option<String>,_>("encounter_id"),
+                    "title": r.get::<Option<String>,_>("title"),
+                    "page": work.as_ref().map(|_| r.get::<i64,_>("page")),
+                    "work_id": work,
+                    "resolution": resolution.as_deref().map(|text| excerpt(text, if entry.is_some() { NOTE_BYTES } else { 300 })),
+                    "provisional": r.get::<Option<bool>,_>("provisional"),
+                    "revises": r.get::<Option<String>,_>("revises"),
+                })
+            })
+            .collect())
+    }
+
+    pub(super) async fn notebook_context(
+        tx: &mut Transaction<'_, Sqlite>,
+        receipt: &str,
+        now: i64,
+    ) -> Result<Value> {
+        let rows: Vec<(String, String, i64)> = sqlx::query_as(
+            "SELECT entry_id, body, active_ms FROM notebook_entries
+             WHERE kind='question' AND resolution IS NULL ORDER BY active_ms DESC, rowid DESC LIMIT 6",
+        ).fetch_all(&mut **tx).await?;
+        let questions: Vec<Value> = rows.into_iter()
+            .map(|(id, body, at)| json!({"entry_id":id,"body":excerpt(&body,320),"open_for":elapsed(now,at)}))
+            .collect();
+        let lookup: Option<String> = sqlx::query_scalar(
+            "SELECT json_extract(d.decision,'$.action.operation')
+             FROM wake_inputs i JOIN decisions d ON d.decision_id=i.cause_id
+             WHERE i.receipt_id=? AND json_extract(d.decision,'$.action.kind')='notebook'
+             AND json_extract(d.decision,'$.action.operation.kind') IN ('search','open')",
+        )
+        .bind(receipt)
+        .fetch_optional(&mut **tx)
+        .await?;
+        let result = match lookup.as_deref().map(serde_json::from_str).transpose()? {
+            Some(NotebookAction::Search { query }) => {
+                let items = Self::search_notebook(tx, &query, None).await?;
+                Some(json!({"query":query,"items":items}))
+            }
+            Some(NotebookAction::Open { entry_id }) => {
+                let items = Self::search_notebook(tx, "", Some(&entry_id)).await?;
+                Some(json!({"entry_id":entry_id,"items":items}))
+            }
+            _ => None,
+        };
+        Ok(json!({"open_questions":questions, "search_result":result}))
+    }
+
+    pub(super) async fn elapsed_context(
+        tx: &mut Transaction<'_, Sqlite>,
+        receipt: &str,
+        life: &Life,
+        now: i64,
+    ) -> Result<Value> {
+        let latest_read: Option<(String, i64)> = sqlx::query_as(
+            "SELECT w.title, e.active_ms FROM encounters e JOIN works w USING (work_id, revision)
+             WHERE w.granted=1 ORDER BY e.active_ms DESC, e.rowid DESC LIMIT 1",
+        )
+        .fetch_optional(&mut **tx)
+        .await?;
+        let (last_creator, last_contact): (Option<i64>, Option<i64>) = sqlx::query_as(
+            "SELECT MAX(CASE WHEN json_extract(payload,'$.sender_id')=?1 THEN active_ms END), MAX(active_ms)
+             FROM events WHERE event_kind='message' AND audience='participant'
+             AND json_extract(payload,'$.sender_id') IN (?1, ?2)
+             AND event_seq < COALESCE((SELECT MIN(event_seq) FROM events WHERE cause_id=?3
+                AND event_kind='message' AND audience='participant'), 9223372036854775807)",
+        ).bind(&life.creator_id).bind(&life.id).bind(receipt).fetch_one(&mut **tx).await?;
+        Ok(json!({
+            "last_read":latest_read.map(|(title, at)| json!({"title":title,"ago":elapsed(now, at)})),
+            "since_creator_message":last_creator.map(|at| elapsed(now, at)),
+            "since_creator_contact":last_contact.map(|at| elapsed(now, at)),
+        }))
+    }
+}

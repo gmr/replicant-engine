@@ -140,7 +140,7 @@ TUI. Its decisions are scripted. The new live provider has a separate synthetic
 transport check; this reading demonstration remains a fixture-based acceptance run. See the [PRD coverage table](doc/m2-testing.md#what-this-covers) for
 implemented behavior and remaining requirements.
 
-Validation: 234 Rust tests, seventeen Python probe tests, fourteen disposable
+Validation: 236 Rust tests, seventeen Python probe tests, fourteen disposable
 `just acceptance` demonstrations, and the earlier daemon/TUI smoke test covering
 crash recovery, search and source revocation. Retained results are linked from
 the [testing guide](doc/m2-testing.md).
@@ -218,6 +218,18 @@ shows the last page read, and progress survives daemon restarts. A life can
 choose when to read, continue, or stop. Web downloads use the same library
 and page limits. Pages that require a login, JavaScript rendering, or a PDF
 reader are outside this download tool’s supported formats.
+
+A replicant can write private marginalia on a page and see it when revisiting
+the same page. Its notebook can also hold independent entries and search old
+notes, reflections, opinions, and questions, then open a matching entry in full. Notebook search is a deliberate
+lookup, independent of ordinary memory decay. Revoking a work removes its
+source-linked entries from recall.
+
+A provisional assessment can be revised after another encounter with the
+same work. The superseded text stays searchable in the notebook. A replicant
+can keep a question open across wakes and restarts, then record its resolution.
+Waking context includes the time since reading and creator contact, measured
+in active minutes, hours, or days. Operator pauses freeze that elapsed time.
 
 To tune inference limits, copy `examples/engine.toml` to `data/engine/engine.toml`,
 edit it, and run `just config-check data/engine/engine.toml` before restarting the

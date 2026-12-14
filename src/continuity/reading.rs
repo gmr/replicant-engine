@@ -228,7 +228,12 @@ impl Store {
                 .execute(&mut *tx)
                 .await?;
             sqlx::query("UPDATE inbox SET job_status = 'pending', claim_epoch = NULL WHERE job_status = 'processing'").execute(&mut *tx).await?;
-            sqlx::query("UPDATE inbox SET job_status = 'cancelled', claim_epoch = NULL WHERE job_status = 'pending' AND receipt_id IN (SELECT i.receipt_id FROM wake_inputs AS i JOIN encounters AS e ON e.encounter_id = i.cause_id WHERE e.work_id = ?)")
+            sqlx::query("UPDATE inbox SET job_status = 'cancelled', claim_epoch = NULL
+                WHERE job_status = 'pending' AND receipt_id IN (
+                    SELECT i.receipt_id FROM wake_inputs i LEFT JOIN notebook_entries n ON i.cause_id=n.entry_id
+                    JOIN encounters e ON e.encounter_id=COALESCE(n.encounter_id,i.cause_id)
+                    WHERE e.work_id=?
+                )")
                 .bind(work_id).execute(&mut *tx).await?;
             sqlx::query("DELETE FROM scheduled_wakes WHERE cause_id IN (SELECT encounter_id FROM encounters WHERE work_id = ? UNION SELECT o.opinion_id FROM opinions AS o JOIN encounters AS e USING (encounter_id) WHERE e.work_id = ?)")
                 .bind(work_id).bind(work_id).execute(&mut *tx).await?;
@@ -302,7 +307,7 @@ impl Store {
         active_ms: i64,
     ) -> Result<Vec<Value>> {
         let f = Self::forgetfulness(tx).await?;
-        let rows = sqlx::query("SELECT e.encounter_id, e.work_id, e.revision, e.active_ms, w.title, o.opinion_id, o.assessment, o.active_ms AS opinion_active_ms FROM encounters AS e JOIN works AS w ON w.work_id = e.work_id AND w.revision = e.revision LEFT JOIN opinions AS o ON o.encounter_id = e.encounter_id WHERE w.granted = 1 ORDER BY COALESCE(o.active_ms, e.active_ms) DESC, e.rowid DESC, o.rowid DESC LIMIT 64")
+        let rows = sqlx::query("SELECT e.encounter_id, e.work_id, e.revision, e.active_ms, w.title, o.opinion_id, o.assessment, o.active_ms AS opinion_active_ms, v.provisional, v.revises FROM encounters AS e JOIN works AS w ON w.work_id = e.work_id AND w.revision = e.revision LEFT JOIN opinions AS o ON o.encounter_id = e.encounter_id AND NOT EXISTS (SELECT 1 FROM opinion_versions next WHERE next.revises=o.opinion_id) LEFT JOIN opinion_versions v USING (opinion_id) WHERE w.granted = 1 ORDER BY COALESCE(o.active_ms, e.active_ms) DESC, e.rowid DESC, o.rowid DESC LIMIT 64")
             .fetch_all(&mut **tx).await?;
         let mut memories: Vec<Value> = Vec::new();
         for r in rows {
@@ -315,11 +320,16 @@ impl Store {
             if strength < 0.05 {
                 continue;
             }
-            memories.push(json!({"memory_id": opinion.as_ref().unwrap_or(&encounter),
+            let mut memory = json!({"memory_id": opinion.as_ref().unwrap_or(&encounter),
                 "encounter_id": encounter, "work_id": r.get::<String,_>("work_id"),
                 "revision": r.get::<String,_>("revision"), "title": r.get::<String,_>("title"),
                 "origin": if opinion.is_some() { "opinion" } else { "encounter" },
-                "assessment": r.get::<Option<String>,_>("assessment"), "active_ms": at, "strength": strength, "stage": stage}));
+                "assessment": r.get::<Option<String>,_>("assessment"), "active_ms": at, "strength": strength, "stage": stage});
+            if let Some(provisional) = r.get::<Option<bool>, _>("provisional") {
+                memory["provisional"] = json!(provisional);
+                memory["revises"] = json!(r.get::<Option<String>, _>("revises"));
+            }
+            memories.push(memory);
         }
         // Reflections inherit every source restriction and cannot outlive the
         // oldest supporting encounter. They never reinforce that encounter.
@@ -453,9 +463,10 @@ impl Store {
         memories.truncate(8);
         let read = sqlx::query("SELECT e.encounter_id, e.work_id, e.revision, w.title, w.body,
                                     p.page, p.page_count, p.start_byte, p.end_byte
-                               FROM wake_inputs AS i JOIN encounters AS e ON e.encounter_id = i.cause_id
+                               FROM wake_inputs AS i LEFT JOIN notebook_entries n ON i.cause_id = n.entry_id
+                               JOIN encounters AS e ON e.encounter_id = COALESCE(n.encounter_id, i.cause_id)
                                JOIN works AS w ON w.work_id = e.work_id AND w.revision = e.revision
-                               LEFT JOIN encounter_pages p USING (encounter_id)
+                               LEFT JOIN encounter_pages p ON p.encounter_id = e.encounter_id
                                WHERE i.receipt_id = ? AND w.granted = 1")
             .bind(receipt).fetch_optional(&mut **tx).await?;
         let read = if let Some(r) = read {
@@ -471,7 +482,7 @@ impl Store {
         } else {
             None
         };
-        let read = read.map(|r| {
+        let mut read = read.map(|r| {
             let body: &str = r.get("body");
             let page = r.get::<Option<i64>,_>("page").map(|page| Page {
                 page,
@@ -490,6 +501,16 @@ impl Store {
                 "next_page": (number < count).then_some(number + 1)
             }))
         }).transpose()?;
+        if let Some(page) = read.as_mut() {
+            let notes = Self::page_notes(
+                tx,
+                page["work_id"].as_str().ok_or(Error::Invalid)?,
+                page["revision"].as_str().ok_or(Error::Invalid)?,
+                page["page"].as_i64().ok_or(Error::Invalid)?,
+            )
+            .await?;
+            page["margin_notes"] = json!(notes);
+        }
         Ok(
             json!({"catalog": catalog, "memories": memories, "read_result": read, "retrieval": selection.map_or("bounded_lexical", |s| s.retrieval.as_str()), "semantic_available": selection.is_some_and(|s| s.available), "semantic_status": selection.map_or("not_requested", |s| s.status.as_str())}),
         )
@@ -543,6 +564,30 @@ impl Store {
             } => Ok(Self::selected_page(tx, work_id, revision, Some(*page))
                 .await?
                 .map(|_| Vec::new())),
+            Action::Notebook { operation } => Self::notebook_evidence(tx, operation).await,
+            Action::AssessReading {
+                encounter_id,
+                assessment,
+                revises,
+                ..
+            } => {
+                if assessment.trim().is_empty() || assessment.len() > 2048 {
+                    return Ok(None);
+                }
+                let valid: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM encounters e JOIN works w USING (work_id, revision)
+                     WHERE e.encounter_id=?1 AND w.granted=1 AND (?2 IS NULL OR EXISTS(
+                         SELECT 1 FROM opinions o JOIN encounters old USING(encounter_id)
+                         WHERE o.opinion_id=?2 AND old.work_id=e.work_id AND old.revision=e.revision
+                         AND NOT EXISTS(SELECT 1 FROM opinion_versions v WHERE v.revises=o.opinion_id)
+                     )))",
+                ).bind(encounter_id).bind(revises).fetch_one(&mut **tx).await?;
+                let now = state(tx).await?.active_ms;
+                Ok(
+                    (valid && Self::memory_strength(tx, encounter_id, now).await?.0 >= 0.05)
+                        .then(|| vec![encounter_id.clone()]),
+                )
+            }
             Action::Opinion {
                 work_id,
                 revision,
@@ -628,14 +673,31 @@ impl Store {
                     "extent": if page.page_count == 1 { "full_text" } else { "page" },
                     "page": page.page, "page_count": page.page_count, "bytes": page.end_byte - page.start_byte
                 })).await?;
-                let observation = Uuid::new_v4().to_string();
-                sqlx::query("INSERT INTO inbox (receipt_id, sender_id, body, job_status) VALUES (?, ?, '', 'pending')")
-                    .bind(&observation).bind(&life.id).execute(&mut **tx).await?;
-                sqlx::query("INSERT INTO wake_inputs (receipt_id, cause_id) VALUES (?, ?)")
-                    .bind(&observation)
-                    .bind(receipt)
-                    .execute(&mut **tx)
-                    .await?;
+                Self::observe_effect(tx, &life.id, receipt).await?;
+            }
+            Action::Notebook { operation } => {
+                Self::commit_notebook(tx, &life, receipt, operation).await?;
+            }
+            Action::AssessReading {
+                encounter_id,
+                assessment,
+                provisional,
+                revises,
+            } => {
+                let (work, revision): (String, String) =
+                    sqlx::query_as("SELECT work_id, revision FROM encounters WHERE encounter_id=?")
+                        .bind(encounter_id)
+                        .fetch_one(&mut **tx)
+                        .await?;
+                sqlx::query("INSERT INTO opinions (opinion_id, encounter_id, assessment, active_ms) VALUES (?, ?, ?, ?)")
+                    .bind(receipt).bind(encounter_id).bind(assessment).bind(life.active_ms).execute(&mut **tx).await?;
+                sqlx::query("INSERT INTO opinion_versions (opinion_id, provisional, revises) VALUES (?, ?, ?)")
+                    .bind(receipt).bind(provisional).bind(revises).execute(&mut **tx).await?;
+                event(tx, "opinion_recorded", "observer", receipt, json!({
+                    "work_id":work, "revision":revision, "encounter_id":encounter_id,
+                    "opinion_id":receipt, "assessment":assessment, "origin":"subjective_opinion",
+                    "provisional":provisional, "revises":revises
+                })).await?;
             }
             Action::Opinion {
                 work_id,

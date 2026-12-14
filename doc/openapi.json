@@ -2893,6 +2893,14 @@
               "null"
             ]
           },
+          "provisional": {
+            "type": "boolean",
+            "description": "Whether the life marked this current assessment provisional."
+          },
+          "revises": {
+            "type": ["string", "null"],
+            "description": "The prior opinion replaced by this assessment, when applicable."
+          },
           "active_ms": {
             "type": "integer",
             "minimum": 0

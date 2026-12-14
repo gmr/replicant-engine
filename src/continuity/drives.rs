@@ -109,6 +109,7 @@ impl Store {
             Action::Read { .. }
                 | Action::ReadPage { .. }
                 | Action::Opinion { .. }
+                | Action::AssessReading { .. }
                 | Action::Reflect { .. }
                 | Action::Create { .. }
                 | Action::Revise { .. }
