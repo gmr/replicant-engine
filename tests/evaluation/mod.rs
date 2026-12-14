@@ -143,3 +143,43 @@ async fn dropped_inference_records_interruption() {
     assert_eq!(attempts[0].outcome, "interrupted");
     assert!(attempts[0].generation_ms > 0.0);
 }
+
+#[tokio::test]
+async fn foreign_prompt_is_withheld_before_calling_provider() {
+    let (_temp, provider, mut request) = setup(
+        r#"{"action":{"kind":"wait"},"note":"","next_wake_seconds":null}"#,
+        Duration::ZERO,
+    )
+    .await;
+    request.prompt = "FOREIGN_PRIVATE_MARKER".into();
+    assert!(matches!(
+        provider.generate(request, CancellationToken::new()).await,
+        Err(InferenceError::InvalidRequest)
+    ));
+    let (attempts, failed) = provider.measurements.snapshot();
+    assert!(!failed);
+    assert!(attempts[0].foreign_prompt_canary);
+    assert_eq!(attempts[0].outcome, "invalid");
+    // The underlying script remains available: the rejected prompt never reached it.
+    let life = provider.lives.keys().next().unwrap().clone();
+    let request = Request {
+        life_id: life,
+        epoch: 42,
+        prompt: "private prompt".into(),
+        profile: Profile {
+            model: "fixture".into(),
+            revision: "v1".into(),
+            template_version: "v1".into(),
+            temperature: 0.0,
+            seed: 0,
+            context_tokens: 4096,
+            max_output_tokens: 1024,
+            timeout_ms: 5000,
+        },
+    };
+    provider
+        .generate(request, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(provider.measurements.snapshot().0[1].outcome, "returned");
+}

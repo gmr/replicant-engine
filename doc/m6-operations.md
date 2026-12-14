@@ -33,7 +33,10 @@ Reports contain:
 - Sampled process-tree RSS from PID/PPID/RSS only. No process arguments are read.
   Missing measurements are null, with a failure count, never a zero-memory claim.
   This is sampled RSS, not a guaranteed peak or complete Metal memory accounting.
-- Store file sizes, budget-stop transitions, and durable record counts.
+- Store file sizes, budget-stop transitions, configured limits and sampling, and
+  durable record counts. `all_lives_committed_decisions` distinguishes actual work
+  on every life from a run that only waited, failed or was interrupted. Duration
+  completion alone is not evidence of useful sustained work.
 - One graceful worker/store restart halfway through runs of at least four seconds.
   Durable counts must be preserved. The model provider survives this restart;
   this does not test process crash recovery.
@@ -44,7 +47,17 @@ leak detector, not proof of isolation. The runner does not exercise contacts or
 sharing, and concurrent host workloads are uncontrolled. RSS sampling may require
 running outside the restricted execution sandbox.
 
-The initial six-second, eight-life scripted smoke completed 16 decisions with
-counts preserved across restart. RSS sampling was unavailable in that sandbox.
-It is not a stress or endurance result. The 24-hour live run and paired behavioral
-experiments remain outstanding; reports explicitly set `full_M6_gate` to false.
+The [ten-second, eight-life scripted smoke](probes/operations-fixture-eight.json)
+completed 16 decisions with counts preserved across restart. All 19 RSS samples
+succeeded outside the sandbox; sampled process-tree peak was 121,824 KiB. All eight
+lives reached budget stops. This is a smoke test, not sustained load or an endurance
+result. The earlier sandbox run could not sample RSS.
+
+The [two-minute live smoke](probes/operations-live-two-smoke.json) recorded two
+interrupted attempts and zero committed decisions: restart and shutdown both
+occurred before generation completed. RSS sampling worked, peaking at 15,632,720
+KiB. This confirms measurement and interruption behavior only, not successful
+live workload execution.
+
+The 24-hour live run and paired behavioral experiments remain outstanding; reports
+explicitly set `full_M6_gate` to false.

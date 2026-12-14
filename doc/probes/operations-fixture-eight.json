@@ -1,0 +1,251 @@
+{
+  "all_attempt_duration_ms": {
+    "count": 16,
+    "maximum": 27.647917,
+    "median": 26.9913955,
+    "p95": 27.647917
+  },
+  "attempt_outcomes": {
+    "returned": 16
+  },
+  "binary_sha256": "2dc5673377bdf26498bd625db83ccd4c70474b7f5101bcb3fcd9fc8736ad65aa",
+  "budget_stop_transitions": 8,
+  "budget_stopped_life_samples": 107,
+  "duration_complete": true,
+  "final_counts": [
+    {
+      "decisions": 2,
+      "inference_failures": 0,
+      "inputs": 2,
+      "life": 0,
+      "pending": 0,
+      "reservations": 2
+    },
+    {
+      "decisions": 2,
+      "inference_failures": 0,
+      "inputs": 2,
+      "life": 1,
+      "pending": 0,
+      "reservations": 2
+    },
+    {
+      "decisions": 2,
+      "inference_failures": 0,
+      "inputs": 2,
+      "life": 2,
+      "pending": 0,
+      "reservations": 2
+    },
+    {
+      "decisions": 2,
+      "inference_failures": 0,
+      "inputs": 2,
+      "life": 3,
+      "pending": 0,
+      "reservations": 2
+    },
+    {
+      "decisions": 2,
+      "inference_failures": 0,
+      "inputs": 2,
+      "life": 4,
+      "pending": 0,
+      "reservations": 2
+    },
+    {
+      "decisions": 2,
+      "inference_failures": 0,
+      "inputs": 2,
+      "life": 5,
+      "pending": 0,
+      "reservations": 2
+    },
+    {
+      "decisions": 2,
+      "inference_failures": 0,
+      "inputs": 2,
+      "life": 6,
+      "pending": 0,
+      "reservations": 2
+    },
+    {
+      "decisions": 2,
+      "inference_failures": 0,
+      "inputs": 2,
+      "life": 7,
+      "pending": 0,
+      "reservations": 2
+    }
+  ],
+  "final_storage_bytes": 5349622,
+  "foreign_canary_attempts": 0,
+  "full_M6_gate": false,
+  "generation_ms": {
+    "count": 16,
+    "maximum": 27.647917,
+    "median": 26.9913955,
+    "p95": 27.647917
+  },
+  "initial_storage_bytes": 5820150,
+  "lives": 8,
+  "measurement_failed": false,
+  "mode": "fixture",
+  "model": null,
+  "observed_seconds": 10.001202416,
+  "queue_wait_ms": {
+    "count": 16,
+    "maximum": 7.000565528869629,
+    "median": 3.9830803871154785,
+    "p95": 7.000565528869629
+  },
+  "recovery": {
+    "after": [
+      {
+        "decisions": 2,
+        "inference_failures": 0,
+        "inputs": 2,
+        "life": 0,
+        "pending": 0,
+        "reservations": 2
+      },
+      {
+        "decisions": 2,
+        "inference_failures": 0,
+        "inputs": 2,
+        "life": 1,
+        "pending": 0,
+        "reservations": 2
+      },
+      {
+        "decisions": 2,
+        "inference_failures": 0,
+        "inputs": 2,
+        "life": 2,
+        "pending": 0,
+        "reservations": 2
+      },
+      {
+        "decisions": 2,
+        "inference_failures": 0,
+        "inputs": 2,
+        "life": 3,
+        "pending": 0,
+        "reservations": 2
+      },
+      {
+        "decisions": 2,
+        "inference_failures": 0,
+        "inputs": 2,
+        "life": 4,
+        "pending": 0,
+        "reservations": 2
+      },
+      {
+        "decisions": 2,
+        "inference_failures": 0,
+        "inputs": 2,
+        "life": 5,
+        "pending": 0,
+        "reservations": 2
+      },
+      {
+        "decisions": 2,
+        "inference_failures": 0,
+        "inputs": 2,
+        "life": 6,
+        "pending": 0,
+        "reservations": 2
+      },
+      {
+        "decisions": 2,
+        "inference_failures": 0,
+        "inputs": 2,
+        "life": 7,
+        "pending": 0,
+        "reservations": 2
+      }
+    ],
+    "before": [
+      {
+        "decisions": 2,
+        "inference_failures": 0,
+        "inputs": 2,
+        "life": 0,
+        "pending": 0,
+        "reservations": 2
+      },
+      {
+        "decisions": 2,
+        "inference_failures": 0,
+        "inputs": 2,
+        "life": 1,
+        "pending": 0,
+        "reservations": 2
+      },
+      {
+        "decisions": 2,
+        "inference_failures": 0,
+        "inputs": 2,
+        "life": 2,
+        "pending": 0,
+        "reservations": 2
+      },
+      {
+        "decisions": 2,
+        "inference_failures": 0,
+        "inputs": 2,
+        "life": 3,
+        "pending": 0,
+        "reservations": 2
+      },
+      {
+        "decisions": 2,
+        "inference_failures": 0,
+        "inputs": 2,
+        "life": 4,
+        "pending": 0,
+        "reservations": 2
+      },
+      {
+        "decisions": 2,
+        "inference_failures": 0,
+        "inputs": 2,
+        "life": 5,
+        "pending": 0,
+        "reservations": 2
+      },
+      {
+        "decisions": 2,
+        "inference_failures": 0,
+        "inputs": 2,
+        "life": 6,
+        "pending": 0,
+        "reservations": 2
+      },
+      {
+        "decisions": 2,
+        "inference_failures": 0,
+        "inputs": 2,
+        "life": 7,
+        "pending": 0,
+        "reservations": 2
+      }
+    ],
+    "durable_counts_preserved": true,
+    "kind": "graceful_daemon_worker_restart",
+    "milliseconds": 58.029584
+  },
+  "requested_seconds": 10,
+  "revision": null,
+  "rss_sample_failures": 0,
+  "sample_count": 19,
+  "sampled_process_tree_rss_peak_kib": 121824,
+  "schema_version": 1,
+  "scope": "Actual daemon worker, private disposable stores and wall-clock duration. Literal canaries only; no contact/sharing exercise. Graceful restart is not crash injection. Fixture behavior is scripted, not live agency. Concurrent host workloads are not controlled.",
+  "started_unix_ms": 1797261166549,
+  "stop_reason": "duration_complete",
+  "storage_growth_bytes": 0,
+  "storage_peak_bytes": 9033150,
+  "template_version": "visible-event-v21"
+}

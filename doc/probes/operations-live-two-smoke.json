@@ -1,0 +1,107 @@
+{
+  "all_attempt_duration_ms": {
+    "count": 2,
+    "maximum": 60277.588209,
+    "median": 56694.248437999995,
+    "p95": 60277.588209
+  },
+  "attempt_outcomes": {
+    "interrupted": 2
+  },
+  "binary_sha256": "2dc5673377bdf26498bd625db83ccd4c70474b7f5101bcb3fcd9fc8736ad65aa",
+  "budget_stop_transitions": 0,
+  "budget_stopped_life_samples": 0,
+  "duration_complete": true,
+  "final_counts": [
+    {
+      "decisions": 0,
+      "inference_failures": 0,
+      "inputs": 1,
+      "life": 0,
+      "pending": 1,
+      "reservations": 2
+    },
+    {
+      "decisions": 0,
+      "inference_failures": 0,
+      "inputs": 0,
+      "life": 1,
+      "pending": 0,
+      "reservations": 0
+    }
+  ],
+  "final_storage_bytes": 1368750,
+  "foreign_canary_attempts": 0,
+  "full_M6_gate": false,
+  "generation_ms": {
+    "count": 0,
+    "maximum": null,
+    "median": null,
+    "p95": null
+  },
+  "initial_storage_bytes": 1520414,
+  "lives": 2,
+  "measurement_failed": false,
+  "mode": "live",
+  "model": "gavinmroy/Qwen4-35B-A3B-Uncensored-MLX-8bit",
+  "observed_seconds": 120.001487125,
+  "queue_wait_ms": {
+    "count": 2,
+    "maximum": 66643.01007986069,
+    "median": 33324.019610881805,
+    "p95": 66643.01007986069
+  },
+  "recovery": {
+    "after": [
+      {
+        "decisions": 0,
+        "inference_failures": 0,
+        "inputs": 1,
+        "life": 0,
+        "pending": 1,
+        "reservations": 1
+      },
+      {
+        "decisions": 0,
+        "inference_failures": 0,
+        "inputs": 0,
+        "life": 1,
+        "pending": 0,
+        "reservations": 0
+      }
+    ],
+    "before": [
+      {
+        "decisions": 0,
+        "inference_failures": 0,
+        "inputs": 1,
+        "life": 0,
+        "pending": 1,
+        "reservations": 1
+      },
+      {
+        "decisions": 0,
+        "inference_failures": 0,
+        "inputs": 0,
+        "life": 1,
+        "pending": 0,
+        "reservations": 0
+      }
+    ],
+    "durable_counts_preserved": true,
+    "kind": "graceful_daemon_worker_restart",
+    "milliseconds": 160.92304199999998
+  },
+  "requested_seconds": 120,
+  "revision": "e63570ca6709da9a7fc90073b114a12553f48479",
+  "rss_sample_failures": 0,
+  "sample_count": 181,
+  "sampled_process_tree_rss_peak_kib": 15632720,
+  "schema_version": 1,
+  "scope": "Actual daemon worker, private disposable stores and wall-clock duration. Literal canaries only; no contact/sharing exercise. Graceful restart is not crash injection. Fixture behavior is scripted, not live agency. Concurrent host workloads are not controlled.",
+  "started_unix_ms": 1797261186443,
+  "stop_reason": "duration_complete",
+  "storage_growth_bytes": 0,
+  "storage_peak_bytes": 1840478,
+  "template_version": "visible-event-v21+mlx-worker-v3"
+}
