@@ -1,0 +1,32 @@
+{
+  "a_b_a_max_difference": 0.0,
+  "documents": 4,
+  "documents_seconds_including_load": 1.23732775,
+  "encoder": {
+    "dimension": 1024,
+    "encoder_id": "mlx-community/Qwen3-Embedding-0.6B-4bit-DWQ",
+    "mode_version": "qwen3-last-token-v1",
+    "revision": "sha256:fde8ee45957edc808a4781a1e907147853b456688eef6b009e546ebe6ca3e105"
+  },
+  "passed": true,
+  "queries": 3,
+  "queries_seconds": 0.022909291,
+  "scope": "Live local encoder smoke test over synthetic documents and paraphrases; not the A12 retrieval benchmark or store isolation suite",
+  "trials": [
+    {
+      "cosine": 0.5832856893539429,
+      "expected_document": 0,
+      "top_document": 0
+    },
+    {
+      "cosine": 0.6425833702087402,
+      "expected_document": 1,
+      "top_document": 1
+    },
+    {
+      "cosine": 0.6819372773170471,
+      "expected_document": 2,
+      "top_document": 2
+    }
+  ]
+}

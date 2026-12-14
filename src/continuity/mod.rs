@@ -15,8 +15,11 @@ mod mute;
 mod peers;
 pub use peers::PEER_FIXTURE_MESSAGE;
 mod reading;
+mod relationships;
 mod review;
 mod scheduler;
+mod semantic;
+pub use semantic::{RecallKind, SearchOptions};
 mod sharing;
 pub use sharing::SharePermissionInput;
 mod sleep;
@@ -85,7 +88,7 @@ pub enum Error {
     Crypto,
 }
 pub type Result<T> = std::result::Result<T, Error>;
-const LIFE_SCHEMA_VERSION: i64 = 23;
+const LIFE_SCHEMA_VERSION: i64 = 27;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -166,6 +169,7 @@ pub struct Store {
     _lock: std::fs::File,
     claim_cursor: AtomicUsize,
     graph_lock: tokio::sync::Mutex<()>,
+    semantic_lock: tokio::sync::Mutex<()>,
     introduction_lock: tokio::sync::Mutex<()>,
 }
 // Release explicitly when the final owner drops. A concurrently spawned child
@@ -281,6 +285,7 @@ impl Store {
                 let mut tx = pool.begin().await?;
                 Self::initialize_traits(&mut tx).await?;
                 Self::initialize_drives(&mut tx).await?;
+                Self::initialize_relationships(&mut tx).await?;
                 tx.commit().await?;
                 lives.insert(id, pool);
             }
@@ -295,6 +300,7 @@ impl Store {
             _lock: lock,
             claim_cursor: AtomicUsize::new(0),
             graph_lock: tokio::sync::Mutex::new(()),
+            semantic_lock: tokio::sync::Mutex::new(()),
             introduction_lock: tokio::sync::Mutex::new(()),
         });
         store.recover().await?;
@@ -509,6 +515,7 @@ impl Store {
         sqlx::query("INSERT OR IGNORE INTO rest (life_id, pressure, updated_active_ms) SELECT life_id, 0.0, active_ms FROM lifecycle")
             .execute(&mut *tx).await?;
         event(&mut tx, "created", "observer", &cid, json!({"creator_id": p.actor_id, "policy_id": policy::policy_id(), "creator_trusted": true})).await?;
+        Self::initialize_relationships(&mut tx).await?;
         Self::schedule_wake(&mut tx, &cid, 0).await?;
         let life = state(&mut tx).await?;
         tx.commit().await?;
@@ -651,6 +658,9 @@ impl Store {
         }
         Ok(value)
     }
+    pub fn embedding_config(&self) -> Option<crate::embedding::EmbeddingConfig> {
+        self.config.embedding.clone()
+    }
     pub fn local_worker(&self) -> Option<crate::local_worker::WorkerLaunch> {
         self.config.local_worker.clone()
     }
@@ -762,6 +772,13 @@ impl Store {
     }
     /// Builds context only from the claimed life and its visible identity.
     pub async fn inference_request(&self, job: &Job) -> Result<crate::inference::Request> {
+        self.inference_request_selected(job, None).await
+    }
+    async fn inference_request_selected(
+        &self,
+        job: &Job,
+        selection: Option<&semantic::RecallSelection>,
+    ) -> Result<crate::inference::Request> {
         let pool = self.pool(&job.life_id).await?;
         let mut tx = pool.begin().await?;
         let life = state(&mut tx).await?;
@@ -795,7 +812,8 @@ impl Store {
         if let Some(sleep) = Self::latest_sleep(&mut tx, active_now).await? {
             prompt["sleep"] = sleep;
         }
-        prompt["reading"] = Self::reading_context(&mut tx, &job.receipt_id, active_now).await?;
+        prompt["reading"] =
+            Self::reading_context(&mut tx, &job.receipt_id, active_now, selection).await?;
         prompt["felt_state"] = Self::felt_state(&Self::affect_snapshot(&mut tx, active_now).await?);
         if !Self::goal_trigger_valid(&mut tx, &job.receipt_id, active_now).await? {
             return Err(Error::Stale);
@@ -829,6 +847,9 @@ impl Store {
         }
         prompt["daily_routine"] = Self::bedtime_context(&mut tx, self.now()).await?;
         if prompt.get("sleep_review").is_none() && prompt.get("dream_task").is_none() {
+            prompt["relationships"] = Self::felt_relationships(&mut tx, active_now).await?;
+            prompt["relationship_opportunities"] =
+                Self::relationship_opportunities(&mut tx, &job.receipt_id, active_now).await?;
             prompt["message_sender"] = Self::message_sender(&mut tx, &job.receipt_id).await?;
             prompt["share_permissions"] = Self::share_permissions(&mut tx).await?;
             prompt["shared_artifacts"] = Self::shared_artifacts(&mut tx).await?;
@@ -843,6 +864,32 @@ impl Store {
             prompt["drafts"] =
                 Value::Array(Self::draft_records(&mut tx, None, Some(active_now)).await?);
             prompt["goals"] = Value::Array(Self::goal_records(&mut tx, active_now, true).await?);
+        }
+        if selection.is_some() && prompt.get("reading").is_some() {
+            let memories = prompt["reading"]["memories"]
+                .as_array()
+                .ok_or(Error::Invalid)?;
+            let ids: Vec<_> = memories
+                .iter()
+                .filter_map(|m| m["memory_id"].as_str())
+                .collect();
+            let passage_ids: Vec<_> = memories
+                .iter()
+                .filter_map(|m| m["excerpts"].as_array())
+                .flatten()
+                .filter_map(|e| e["passage_id"].as_str())
+                .collect();
+            let reasons: BTreeMap<_, _> = ids
+                .iter()
+                .filter_map(|id| {
+                    selection
+                        .and_then(|s| s.reasons.get(*id))
+                        .map(|reason| (*id, reason))
+                })
+                .collect();
+            let provenance = json!({"memory_ids": ids, "passage_ids": passage_ids, "selection_reasons": reasons, "reason": prompt["reading"]["retrieval"], "semantic_status": prompt["reading"]["semantic_status"]});
+            sqlx::query("INSERT INTO recall_contexts (reservation_id, receipt_id, epoch, provenance) VALUES (?, ?, ?, ?) ON CONFLICT(reservation_id) DO UPDATE SET provenance=excluded.provenance")
+                .bind(&job.reservation_id).bind(&job.receipt_id).bind(job.epoch).bind(provenance.to_string()).execute(&mut *tx).await?;
         }
         let prompt = prompt.to_string();
         tx.commit().await?;
@@ -866,7 +913,7 @@ impl Store {
                 template_version: if self.config.local_worker.is_some() {
                     crate::local_worker::TEMPLATE_VERSION
                 } else {
-                    "visible-event-v19"
+                    "visible-event-v21"
                 }
                 .into(),
                 temperature: 0.0,
@@ -978,7 +1025,10 @@ impl Store {
         // Serialize cross-life reads with brokers before acquiring a life connection.
         let _peer_guard = if matches!(
             response.decision.action,
-            Action::Send { .. } | Action::Approach { .. } | Action::Share { .. }
+            Action::Send { .. }
+                | Action::Approach { .. }
+                | Action::Share { .. }
+                | Action::Introduce { .. }
         ) {
             Some(self.introduction_lock.lock().await)
         } else {
@@ -1033,6 +1083,7 @@ impl Store {
                 return Err(Error::Stale);
             }
             if !matches!(response.decision.action, Action::Wait {})
+                || response.decision.relationship.is_some()
                 || response.decision.goal.is_some()
                 || response.decision.appraisal.is_some()
                 || response.decision.interruption.is_some()
@@ -1050,8 +1101,12 @@ impl Store {
             None
         };
         let reading_evidence = Self::reading_evidence(&mut tx, &proposal.action).await?;
-        let introduction_valid =
-            Self::introduction_action_valid(&mut tx, &response.decision.action).await?;
+        let introduction_fences = self.prepare_introduction(&mut tx, &proposal.action).await?;
+        let introduction_valid = if matches!(proposal.action, Action::Introduce { .. }) {
+            introduction_fences.is_some()
+        } else {
+            Self::introduction_action_valid(&mut tx, &proposal.action).await?
+        };
         let share = Self::share_proposal(&mut tx, &proposal.action).await?;
         let peer_action = share.as_ref().map(|s| s.peer_action());
         let peer_send = self
@@ -1149,6 +1204,10 @@ impl Store {
             serde_json::to_value(&evaluation.audit)?,
         )
         .await?;
+        Self::observe_relationship_input(&mut tx, &job.receipt_id).await?;
+        if allowed && let Some(appraisal) = &response.decision.relationship {
+            Self::apply_relationship(&mut tx, &job.receipt_id, appraisal).await?;
+        }
         if allowed && let Some(peer) = &peer_send {
             Self::queue_peer_send(
                 &mut tx,
@@ -1182,8 +1241,13 @@ impl Store {
             {
                 Self::change_proactive(&mut tx, participant, *enabled, &job.receipt_id).await?;
             }
-            Self::commit_introduction_action(&mut tx, &job.receipt_id, &response.decision.action)
-                .await?;
+            Self::commit_introduction_action(
+                &mut tx,
+                &job.receipt_id,
+                &response.decision.action,
+                introduction_fences.as_deref(),
+            )
+            .await?;
             if let Action::ContactMute { participant, muted } = &response.decision.action {
                 Self::change_mute(&mut tx, &life.id, participant, *muted, &job.receipt_id).await?;
             }
@@ -1238,7 +1302,7 @@ impl Store {
         .bind(serde_json::to_string(&response.usage)?)
         .execute(&mut *tx)
         .await?;
-        sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status) VALUES (?, ?, ?, 'unavailable') ON CONFLICT(decision_id) DO NOTHING").bind(&job.receipt_id).bind(self.config.local_worker.as_ref().map_or("scripted-v1",|w|w.revision.as_str())).bind(if self.config.local_worker.is_some() {crate::local_worker::TEMPLATE_VERSION} else {"visible-event-v19"}).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status) VALUES (?, ?, ?, 'unavailable') ON CONFLICT(decision_id) DO NOTHING").bind(&job.receipt_id).bind(self.config.local_worker.as_ref().map_or("scripted-v1",|w|w.revision.as_str())).bind(if self.config.local_worker.is_some() {crate::local_worker::TEMPLATE_VERSION} else {"visible-event-v21"}).execute(&mut *tx).await?;
         sqlx::query("UPDATE inbox SET job_status = 'done' WHERE receipt_id = ?")
             .bind(&job.receipt_id)
             .execute(&mut *tx)

@@ -14,3 +14,10 @@ pub mod tui;
 pub mod reading_demo;
 
 pub mod local_worker;
+
+pub mod embedding;
+mod private_worker;
+
+pub mod vector_index;
+
+pub mod evaluation;

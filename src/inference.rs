@@ -176,8 +176,27 @@ pub struct InterruptionAppraisal {
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RelationshipEvidence {
+    Message { receipt_id: String },
+    Introduction { invitation_id: String },
+}
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RelationshipAppraisal {
+    pub participant_id: String,
+    pub evidence: RelationshipEvidence,
+    pub trust_delta: f64,
+    pub affection_delta: f64,
+    pub attachment_delta: f64,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Decision {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relationship: Option<RelationshipAppraisal>,
     #[serde(default)]
     pub request_dream: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -326,6 +345,7 @@ impl Provider for ScriptedProvider {
 
 pub fn fixture_decision(recipient: &str) -> Decision {
     Decision {
+        relationship: None,
         goal: None,
         appraisal: None,
         interruption: None,
@@ -382,6 +402,7 @@ impl Provider for FixtureProvider {
             decision
         } else if context.get("wake").is_some() && context.get("message").is_none() {
             Decision {
+                relationship: None,
                 goal: None,
                 appraisal: None,
                 interruption: None,

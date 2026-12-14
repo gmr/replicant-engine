@@ -44,10 +44,18 @@ pub struct App {
     pub shutdown: CancellationToken,
     delay: Duration,
     pub reading_demo: bool,
+    embedding: Option<Arc<crate::embedding::LocalEmbeddingProvider>>,
 }
 impl App {
     pub fn new(store: Arc<Store>, delay: Duration) -> Self {
+        let embedding = store.embedding_config().map(|config| {
+            Arc::new(
+                crate::embedding::LocalEmbeddingProvider::new(config)
+                    .expect("validated encoder configuration"),
+            )
+        });
         Self {
+            embedding,
             store,
             active: Arc::new(Mutex::new(None)),
             shutdown: CancellationToken::new(),
@@ -72,6 +80,25 @@ impl App {
         }
     }
     pub async fn worker_with_provider(self, provider: impl crate::inference::Provider) {
+        let _shutdown_guard = self.shutdown.clone().drop_guard();
+        let index_task = self.embedding.clone().map(|encoder| {
+            let store = self.store.clone();
+            let shutdown = self.shutdown.clone();
+            tokio::spawn(async move {
+                loop {
+                    tokio::select! {
+                        biased;
+                        _ = shutdown.cancelled() => break,
+                        _ = store.refresh_semantic_indexes(encoder.as_ref(), shutdown.child_token()) => {}
+                    }
+                    tokio::select! {
+                        _ = shutdown.cancelled() => break,
+                        _ = tokio::time::sleep(Duration::from_secs(10)) => {}
+                    }
+                }
+                encoder.shutdown().await;
+            })
+        });
         let mut next_projection = tokio::time::Instant::now();
         loop {
             if self.shutdown.is_cancelled() {
@@ -88,7 +115,14 @@ impl App {
                     let cancel = self.shutdown.child_token();
                     *self.active.lock().await =
                         Some((job.life_id.clone(), job.epoch, cancel.clone()));
-                    if let Ok(request) = self.store.inference_request(&job).await {
+                    let request = if let Some(encoder) = &self.embedding {
+                        self.store
+                            .inference_request_with_encoder(&job, encoder.as_ref(), cancel.clone())
+                            .await
+                    } else {
+                        self.store.inference_request(&job).await
+                    };
+                    if let Ok(request) = request {
                         let timeout = Duration::from_millis(request.profile.timeout_ms);
                         // Enforce cancellation/deadlines even if an adapter ignores them.
                         let result = tokio::select! {
@@ -126,6 +160,9 @@ impl App {
                     tokio::select! { _ = self.shutdown.cancelled() => break, _ = tokio::time::sleep(Duration::from_millis(50)) => {} }
                 }
             }
+        }
+        if let Some(task) = index_task {
+            let _ = task.await;
         }
     }
     async fn cancel(&self, id: &str, new_epoch: i64) {
@@ -558,22 +595,32 @@ async fn revoke_work(
     app.cancel(&id, life.epoch).await;
     value(result)
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Search {
-    query: String,
-}
 async fn search_memories(
     State(app): State<App>,
     Path(id): Path<String>,
     headers: HeaderMap,
-    Json(body): Json<Search>,
+    Json(body): Json<crate::continuity::SearchOptions>,
 ) -> ApiResult {
-    value(
-        app.store
-            .inspect_memories(&principal(&app, &headers).await?, &id, Some(&body.query))
-            .await?,
-    )
+    let principal = principal(&app, &headers).await?;
+    if let Some(encoder) = &app.embedding {
+        value(
+            app.store
+                .search_memories_with_options(
+                    &principal,
+                    &id,
+                    &body,
+                    encoder.as_ref(),
+                    app.shutdown.child_token(),
+                )
+                .await?,
+        )
+    } else {
+        value(
+            app.store
+                .search_lexical_memories(&principal, &id, &body)
+                .await?,
+        )
+    }
 }
 
 #[derive(Deserialize)]

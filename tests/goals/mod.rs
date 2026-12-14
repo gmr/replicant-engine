@@ -31,6 +31,7 @@ fn response(job: &Job, action: Action, goal: Option<GoalChange>, wake: Option<u6
         life_id: job.life_id.clone(),
         epoch: job.epoch as u64,
         decision: Decision {
+            relationship: None,
             action,
             goal,
             appraisal: None,

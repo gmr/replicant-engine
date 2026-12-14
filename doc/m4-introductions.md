@@ -2,7 +2,9 @@
 
 This slice implements separate invitations and directed acquaintances in each
 life's authoritative SQLite store. [Peer delivery](m4-peer-messaging.md) now uses these consent receipts. [Approved library snapshots](m4-snapshot-sharing.md) also use the routes. Private
-draft sharing, relationship appraisals and production model decisions remain pending.
+draft sharing remains pending; [directed relationship appraisals](m4-relationships.md)
+now distinguish trust, affection and attachment. The local MLX provider
+can propose typed actions, but spontaneous introductions have not been evaluated.
 
 An authenticated human creator can introduce two lives they created, with a
 credential scoped to both. Operator status alone does not establish a social
@@ -55,6 +57,12 @@ no private opinions, contact history or global directory. A recipient can use
 Neither acceptance nor acquaintance establishment obligates a message.
 
 A late block, removal, invalid relationship or refusal prevents establishment.
+Each queued offer records the block revisions for both recipients and the
+introducer, plus the existing acquaintance routes used by a replicant introducer.
+Blocking and then unblocking before delivery still cancels the old offer. A new
+relationship route cannot authorize it either. Repeating an offer, even with a
+new command key, preserves the original fences; a fresh offer can be made after
+the broker closes the old one.
 A paused participant defers dispatch. Invitation expiry uses recipients' active
 time, so paused wall time does not count. An unanswered invitation closes after
 its recipient has had seven active days. Sleeping recipients are not awakened by
@@ -80,12 +88,19 @@ invitations: a backup is not renewed consent from another life.
 Tests cover mutual acceptance, one-sided acceptance, a replicant introducing two
 known contacts, refusal, late blocks, guessed IDs, agent introducers, unrelated
 operators, missing scopes, forged request fields, private inspection, sleep,
-active-time expiry, restart and recovery. Deferred SQLite foreign-key failures
+active-time expiry, restart and recovery. Regression tests cover a creator's
+block/unblock before any invitation exists, both directions of a replicant
+introducer's boundary, replaced acquaintance routes, repeated proposals and
+migration from schema 23. Deferred SQLite foreign-key failures
 force crashes between recipient commits for both invitation delivery and
 acquaintance establishment; replay completes the missing side exactly once.
 
-Life schema 21 introduced these social tables; schema 22 adds peer delivery and schema 23 adds snapshot sharing.
+Life schema 24 adds durable introduction fences. On upgrade, older pending or
+delivered offers without those snapshots are cancelled by the broker; their
+invitations close and require a fresh introduction. Already established contacts
+remain intact. This does not infer missing consent evidence from current state.
+Schema 21 introduced the social tables, 22 peer delivery and 23 snapshot sharing.
 Current policy is `m4-policy-v5` and prompt context is `visible-event-v19`. Existing stores acquire empty social tables, without
 invented relationships. Human-to-human invitations, arbitrary known human/agent
-participants and trust/affection/attachment changes remain M4 work. Proactive
+participants and richer emotional development remain M4 work. Proactive
 consent and exchange limits are implemented for peer messaging.

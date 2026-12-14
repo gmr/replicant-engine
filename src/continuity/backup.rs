@@ -319,6 +319,9 @@ pub async fn restore_backup(
     sqlx::query("UPDATE acquaintances SET status = 'inactive'")
         .execute(&mut *tx)
         .await?;
+    sqlx::query("DELETE FROM semantic_generation")
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM graph_checkpoint")
         .execute(&mut *tx)
         .await?;

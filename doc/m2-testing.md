@@ -117,24 +117,30 @@ and `host` explain the block, while pause and removal remain available.
 
 | PRD area | Current evidence | Remaining |
 | --- | --- | --- |
-| M1 continuity; A1/A18/A22 lifecycle and effect controls | Durable per-life epochs, attempt fencing, idempotency, pause/removal, budgets and crash/retry tests. | General harm evidence, richer contacts, backup/retention tooling and live-provider validation. |
-| M2 unattended demonstration | The actual scripted daemon reads, revisits, revises an opinion, reflects privately, schedules follow-ups and chooses silence. | Repeat the same opportunities with the target model; measure rather than prescribe its choices. |
-| Reading and provenance | Explicit per-life grants, immutable revisions, completed local reads, encounter-linked opinions and revocation fences. | Broader collections, images, sharing and source revisions under one stable work ID. |
-| A9 isolation and scoped recall | Per-life SQL queries, role checks, revoked-source filtering and no raw-journal prompt fallback. | Full graph/semantic search, restore/reindex and cross-life sharing cases. |
-| A13 forgetfulness | Seed values 0, 0.5 and 1 yield strengths 1, 0.5 and 0.25 after 12 active hours. Search, pause and restart do not refresh them. | Long-term promotion, salience ranking, consolidation and reinforcement policies. |
-| A16/A23 sleep mechanics | Durable cycles, frozen pause time, one interruption per cycle, rest credit and stale-result rejection. | Muting/blocking, sleep pressure, A24 personality appraisal, review and dream executors. |
-| A12 semantic quality | Explicit lexical fallback only. No semantic-quality claim. | Encoder integration, life-scoped Grafeo projection and the specified retrieval benchmark. |
-| A2 mood recovery | [Reading appraisals](m2-affect.md) shift mood and current curiosity once per encounter. Half-life recovery, pause and restart are tested; stable traits remain unchanged. | Repeated-evidence personality evolution, other drives and live behavioral comparisons. |
-| M2 goals | [Reading goals](m2-goals.md) survive restart, require a later read for completion, and support abandonment, expiry and revocation. | General planning, creative projects and measured live initiative. |
-| Other M2 behavior | Seed values stay out of model context; authored reading reflections retain their source IDs and restrictions. | Long-term personality/drive changes and general reflection beyond granted reading. |
-| M3–M6 | Feasibility and policy foundations only. | Full identity graph, social exchange, exploration, tools, creation and experiment evaluation. |
+| M0 | Pinned checkpoint/runtime probes and retained measurements. | Image and private reasoning integration in the daemon. |
+| M1; A1/A3/A5/A6/A8/A18/A19/A20/A22 | Per-life epochs, attempt fencing, scoped credentials, private reasoning encryption, idempotency, recovery, budgets, lifecycle controls and read-only observation. [Live local-worker checks](m1-local-worker.md) cover structured output and late-result rejection. | General harm/disclosure assessment, credible-danger integration, broader operational coverage. |
+| M2 initiative | Scripted daemon reads, revisits, reflects, schedules follow-ups and chooses silence. Reading goals persist, complete, expire or are abandoned. | General planning, research questions and measured sustained live initiative. |
+| A2 affect and evolution | Mood recovery, all six current drives, repeated-evidence trait changes and self-image updates are tested. | Broader social/emotional dynamics and live behavioral comparisons. |
+| A7/A13/A14/A15 memory | Reading provenance, source grants, decay, sleep review promotion/deferral/fading, optional dreams and private revisions preserve evidence. | Semantic retrieval, gist/reinforcement policies, richer review overrides and learned tastes. |
+| A16/A23/A24 sleep | Active-clock sleep, pause freeze, interruption, muted/blocked inputs, pressure, routine and scripted personality appraisals. | Repeated live trials and broader longitudinal behavior. |
+| M3; A9/A12 | Per-life Grafeo journal projection, typed temporal edges, scoped lexical search, rebuild and historical inspection. | [Local encoder transport](m3-embedding.md) now passes a synthetic live smoke probe; life-scoped vector indexes, hybrid retrieval, complete vector isolation suite and the 1,000-passage/30-query quality benchmark. |
+| M4; A4/A10 | Mutual invitations, consent-route and block-version fences, bounded peer exchanges, proactive opt-in and approved immutable snapshot copies. | General human/agent registration, arbitrary assessed messages, private draft export and richer sharing rights. |
+| A17 relationships | [Directed appraisals](m4-relationships.md) demonstrate high attachment with low trust, blocks that still win, private evidence, pause/restart and no loss inferred from silence. | Verified loss, richer emotional appraisals, salience integration and live attachment evidence. |
+| M5; A11 | Private writing and immutable revisions preserve encounter/dream provenance. | OKF import/export, Brave research, images, comparisons, feedback and scoped capability requests. |
+| M6 | Encrypted per-life backup/restore, deterministic acceptance demos and targeted live smoke checks. | Replay/paired experiment harness, ten live paired trials, fresh-copy memory probes, actual 24-hour unattended run, eight-life stress and the operating benchmark. |
+
+`just acceptance` runs fourteen disposable scripted demonstrations. It includes
+[relationships](probes/m4-relationships.json), [introductions](probes/m4-introductions.json),
+[peer messaging](probes/m4-peer-messaging.json), [snapshot sharing](probes/m4-snapshot-sharing.json)
+and [recovery](m6-recovery.md). These are engine evidence, not a completed M6
+behavioral or sustained-operation evaluation.
 
 ## Data and recall limits
 
-Life schema version 9 adds `goals` alongside the reading, reflection, affect and
-appraisal tables transactionally;
+Life schema version 25 includes reading, reflection, affect, goals, social
+consent fences and directed relationship appraisals;
 host schema stays at version 2. Existing stores receive no invented encounters.
-Every read, opinion and reflection passes the compiled `m2-policy-v6` boundary. A failed read
+Every read, opinion and reflection passes the compiled `m4-policy-v5` boundary. A failed read
 result enqueue rolls back the encounter, audit and outcome together. A stale,
 foreign, revoked or fabricated encounter cannot support an opinion.
 

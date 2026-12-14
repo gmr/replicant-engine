@@ -11,6 +11,14 @@ let package = Package(
         .package(url: "https://github.com/huggingface/swift-huggingface", exact: "0.9.0")
     ],
     targets: [
+        .executableTarget(name: "ReplicantEmbeddingWorker", dependencies: [
+            .product(name: "MLX", package: "mlx-swift"),
+            .product(name: "MLXLMCommon", package: "mlx-swift-lm"),
+            .product(name: "MLXEmbedders", package: "mlx-swift-lm"),
+            .product(name: "MLXHuggingFace", package: "mlx-swift-lm"),
+            .product(name: "Tokenizers", package: "swift-transformers"),
+            .product(name: "HuggingFace", package: "swift-huggingface")
+        ]),
         .executableTarget(name: "ReplicantMLXProbe", dependencies: [
             .product(name: "MLX", package: "mlx-swift"),
             .product(name: "MLXLMCommon", package: "mlx-swift-lm"),

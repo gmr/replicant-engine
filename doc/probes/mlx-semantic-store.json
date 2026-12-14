@@ -1,0 +1,18 @@
+{
+  "encoder": {
+    "dimension": 1024,
+    "encoder_id": "mlx-community/Qwen3-Embedding-0.6B-4bit-DWQ",
+    "mode_version": "qwen3-last-token-v1",
+    "revision": "sha256:fde8ee45957edc808a4781a1e907147853b456688eef6b009e546ebe6ca3e105"
+  },
+  "hybrid_search": true,
+  "imported_passages": 1,
+  "index_seconds_including_load": 0.8171455,
+  "maintenance_rebuilds_revoked_sources": true,
+  "private_passages": 1,
+  "query_seconds": 0.009510708,
+  "restart_same_results": true,
+  "revocation_filters_old_index": true,
+  "scope": "Live local encoder and authoritative life-store search with scripted reading, two disposable lives and one fictional work. Not a retrieval-quality or live chat behavior evaluation.",
+  "unrelated_life_empty": true
+}

@@ -391,4 +391,39 @@ CREATE TABLE IF NOT EXISTS shared_copies (
     allowed_use TEXT NOT NULL,
     content_hash TEXT NOT NULL
 );
-PRAGMA user_version = 23;
+CREATE TABLE IF NOT EXISTS introduction_fences (
+  offer_id TEXT PRIMARY KEY REFERENCES introduction_offers(offer_id),
+  snapshot TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS relationships (
+    participant_id TEXT PRIMARY KEY,
+    trust REAL NOT NULL CHECK(trust BETWEEN -1.0 AND 1.0),
+    affection REAL NOT NULL CHECK(affection BETWEEN -1.0 AND 1.0),
+    attachment REAL NOT NULL CHECK(attachment BETWEEN 0.0 AND 1.0),
+    updated_active_ms INTEGER NOT NULL,
+    last_experience_active_ms INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS relationship_appraisals (
+    evidence_kind TEXT NOT NULL CHECK(evidence_kind IN ('message','introduction')),
+    evidence_id TEXT NOT NULL,
+    participant_id TEXT NOT NULL REFERENCES relationships(participant_id),
+    receipt_id TEXT NOT NULL,
+    trust_delta REAL NOT NULL,
+    affection_delta REAL NOT NULL,
+    attachment_delta REAL NOT NULL,
+    reason TEXT NOT NULL,
+    active_ms INTEGER NOT NULL,
+    rule_version TEXT NOT NULL,
+    PRIMARY KEY(evidence_kind,evidence_id)
+);
+CREATE TABLE IF NOT EXISTS semantic_generation (
+    singleton INTEGER PRIMARY KEY CHECK (singleton=1),
+    snapshot TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS recall_contexts (
+    reservation_id TEXT PRIMARY KEY REFERENCES work_reservations(reservation_id),
+    receipt_id TEXT NOT NULL REFERENCES inbox(receipt_id),
+    epoch INTEGER NOT NULL,
+    provenance TEXT NOT NULL
+);
+PRAGMA user_version = 27;

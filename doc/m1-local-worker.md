@@ -21,10 +21,15 @@ seconds. This used an injected clock, not an unattended wall-clock run.
 
 The [initial report](probes/mlx-live-continuity-initial.json) retains a failed
 proposal case: both drafts were held because their inspiration references did
-not identify eligible encounters. Template v2 changes the creation example to an
+not identify eligible encounters. Template v2 changed the creation example to an
 empty inspiration list and explicitly forbids inventing source IDs. Policy
 validation was unchanged. Reports retain action shapes and counts, not private
 writing or raw rejected output.
+
+Template v3 adds bounded relationship appraisal instructions and context. The
+[updated continuity check](probes/mlx-relationships-continuity.json) tests that
+transport and lifecycle path again; it does not evaluate attachment behavior.
+The original A/B/A and first-draft reports above retain their v2 provenance.
 
 ## Build and configure
 
@@ -100,7 +105,7 @@ The Swift worker counts the complete templated input before generation and rejec
 requests that cannot fit the reserved context. Rust also checks returned usage.
 `count_tokens` on this adapter is only a conservative byte bound; it is not the
 checkpoint tokenizer. Status budget units become `checkpoint_tokens`, and decision
-metadata records the configured checkpoint and `visible-event-v19+mlx-worker-v2`
+metadata records the configured checkpoint and `visible-event-v21+mlx-worker-v3`
 template. Full context reservations and durable retry accounting still apply.
 
 Cancellation, timeout, dropped generation futures, invalid replies and provider

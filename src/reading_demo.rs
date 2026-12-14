@@ -55,6 +55,7 @@ impl Provider for ReadingProvider {
             });
         let read = &context["reading"]["read_result"];
         let mut decision = Decision {
+            relationship: None,
             goal: None,
             appraisal: None,
             interruption: None,

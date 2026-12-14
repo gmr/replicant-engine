@@ -1,0 +1,10 @@
+executable = "/usr/bin/python3"
+arguments = [
+  "/ABSOLUTE/replicant-engine/scripts/probes/launch_embedding_worker.py",
+  "/ABSOLUTE/MLXModels/mlx-community/Qwen3-Embedding-0.6B-4bit-DWQ",
+  "/ABSOLUTE/replicant-engine/scripts/probes/swift-mlx/.build/release/ReplicantEmbeddingWorker",
+]
+encoder_id = "mlx-community/Qwen3-Embedding-0.6B-4bit-DWQ"
+revision = "sha256:fde8ee45957edc808a4781a1e907147853b456688eef6b009e546ebe6ca3e105"
+dimension = 1024
+timeout_ms = 60000

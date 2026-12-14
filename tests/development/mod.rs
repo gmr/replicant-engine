@@ -22,6 +22,7 @@ fn response(job: &Job, action: Action) -> Response {
         life_id: job.life_id.clone(),
         epoch: job.epoch as u64,
         decision: Decision {
+            relationship: None,
             action,
             note: String::new(),
             next_wake_seconds: None,

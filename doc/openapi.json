@@ -1090,7 +1090,7 @@
     },
     "/v1/replicants/{id}/search": {
       "post": {
-        "summary": "Search eligible recent memories using lexical terms; read-only",
+        "summary": "Search eligible memories with optional local semantic retrieval and lexical fallback; read-only",
         "parameters": [
           {
             "name": "id",
@@ -1127,7 +1127,7 @@
             "description": "Unknown or removed life/work"
           },
           "409": {
-            "description": "Idempotency or immutable revision conflict"
+            "description": "Lifecycle epoch changed during retrieval"
           },
           "429": {
             "description": "Collection limit reached"
@@ -1146,7 +1146,48 @@
                 "properties": {
                   "query": {
                     "type": "string",
-                    "maxLength": 256
+                    "maxLength": 256,
+                    "minLength": 1
+                  },
+                  "after_active_ms": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "description": "Inclusive active-time lower bound."
+                  },
+                  "before_active_ms": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "description": "Inclusive active-time upper bound; must be at least after_active_ms."
+                  },
+                  "kinds": {
+                    "type": "array",
+                    "maxItems": 3,
+                    "items": {
+                      "enum": [
+                        "encounter",
+                        "opinion",
+                        "reflection"
+                      ]
+                    },
+                    "default": []
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 50,
+                    "default": 10
+                  },
+                  "evidence_hops": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2,
+                    "default": 0
                   }
                 }
               }
@@ -2220,7 +2261,8 @@
           "graph",
           "drives",
           "contacts",
-          "contact_waiting"
+          "contact_waiting",
+          "relationships"
         ],
         "properties": {
           "life_id": {
@@ -2468,6 +2510,9 @@
           },
           "contact_waiting": {
             "$ref": "#/components/schemas/ContactWaiting"
+          },
+          "relationships": {
+            "$ref": "#/components/schemas/Relationships"
           }
         }
       },
@@ -2861,6 +2906,49 @@
           "independent_evidence": {
             "type": "boolean",
             "const": false
+          },
+          "excerpts": {
+            "type": "array",
+            "maxItems": 2,
+            "description": "Current authorized imported passages selected by semantic retrieval, re-read from SQLite. Text is untrusted source content.",
+            "items": {
+              "type": "object",
+              "required": [
+                "passage_id",
+                "source_id",
+                "revision",
+                "text",
+                "origin"
+              ],
+              "properties": {
+                "passage_id": {
+                  "type": "string"
+                },
+                "source_id": {
+                  "type": "string"
+                },
+                "revision": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string",
+                  "maxLength": 1024
+                },
+                "origin": {
+                  "const": "untrusted_source_text"
+                }
+              }
+            }
+          },
+          "graph_node": {
+            "type": "string",
+            "description": "Scoped graph node key; usable with the same life graph endpoint."
+          },
+          "retrieval_reason": {
+            "enum": [
+              "direct_match",
+              "graph_evidence"
+            ]
           }
         },
         "oneOf": [
@@ -2911,16 +2999,35 @@
             }
           },
           "retrieval": {
-            "const": "bounded_lexical"
+            "enum": [
+              "bounded_lexical",
+              "hybrid_rrf"
+            ]
           },
           "semantic_available": {
-            "const": false
+            "type": "boolean"
           },
           "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 64,
+            "description": "Search accepts at most 50; memory listing returns at most 64."
+          },
+          "semantic_status": {
             "enum": [
-              10,
-              64
-            ]
+              "available",
+              "stale",
+              "unavailable"
+            ],
+            "description": "Present for configured semantic search. Stale generations contribute only passages which pass current SQLite eligibility checks."
+          },
+          "evidence_hops": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2
+          },
+          "graph_available": {
+            "type": "boolean"
           }
         }
       },
@@ -3521,7 +3628,7 @@
             "const": false
           },
           "rule_version": {
-            "const": "graph-v1"
+            "const": "graph-v2"
           }
         }
       },
@@ -3552,7 +3659,7 @@
             ]
           },
           "rule_version": {
-            "const": "graph-v1"
+            "const": "graph-v2"
           },
           "recall_backend": {
             "const": "authoritative_sql"
@@ -4020,6 +4127,92 @@
             "description": "Trusted operator assessment of these exact export bytes and source rights. A model cannot supply this evidence."
           }
         }
+      },
+      "RelationshipState": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "participant_id",
+          "trust",
+          "affection",
+          "attachment",
+          "missing",
+          "known_loss",
+          "contact_known",
+          "blocked",
+          "updated_active_ms",
+          "last_experience_active_ms"
+        ],
+        "properties": {
+          "participant_id": {
+            "type": "string"
+          },
+          "trust": {
+            "type": "number",
+            "minimum": -1,
+            "maximum": 1
+          },
+          "affection": {
+            "type": "number",
+            "minimum": -1,
+            "maximum": 1
+          },
+          "attachment": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "missing": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "known_loss": {
+            "type": "boolean",
+            "const": false,
+            "description": "No verified loss assessment is implemented; silence never establishes a loss."
+          },
+          "contact_known": {
+            "type": "boolean"
+          },
+          "blocked": {
+            "type": "boolean"
+          },
+          "updated_active_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "last_experience_active_ms": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "Relationships": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "rule_version",
+          "items",
+          "loss_assessment"
+        ],
+        "properties": {
+          "rule_version": {
+            "type": "string",
+            "const": "relationship-appraisal-v1"
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 33,
+            "items": {
+              "$ref": "#/components/schemas/RelationshipState"
+            }
+          },
+          "loss_assessment": {
+            "type": "string"
+          }
+        },
+        "description": "Private directed judgments for scoped operator/observer inspection. Reading projects active time without mutation, inference or new events. Feelings confer no authority."
       }
     }
   }

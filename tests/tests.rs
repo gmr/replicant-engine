@@ -27,3 +27,13 @@ mod peers;
 mod sharing;
 
 mod local_worker;
+
+mod relationships;
+
+mod embedding;
+
+mod vector_index;
+
+mod semantic;
+
+mod evaluation;

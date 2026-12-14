@@ -181,7 +181,10 @@ impl Store {
         let hours = now.saturating_sub(then).max(0) as f64 / 3_600_000.0;
         2.0_f64.powf(-2.0 * forgetfulness * hours / 12.0)
     }
-    async fn recalled(tx: &mut Transaction<'_, Sqlite>, active_ms: i64) -> Result<Vec<Value>> {
+    pub(super) async fn recalled(
+        tx: &mut Transaction<'_, Sqlite>,
+        active_ms: i64,
+    ) -> Result<Vec<Value>> {
         let f = Self::forgetfulness(tx).await?;
         let rows = sqlx::query("SELECT e.encounter_id, e.work_id, e.revision, e.active_ms, w.title, o.opinion_id, o.assessment, o.active_ms AS opinion_active_ms FROM encounters AS e JOIN works AS w ON w.work_id = e.work_id AND w.revision = e.revision LEFT JOIN opinions AS o ON o.encounter_id = e.encounter_id WHERE w.granted = 1 ORDER BY COALESCE(o.active_ms, e.active_ms) DESC, e.rowid DESC, o.rowid DESC LIMIT 64")
             .fetch_all(&mut **tx).await?;
@@ -277,10 +280,42 @@ impl Store {
         tx: &mut Transaction<'_, Sqlite>,
         receipt: &str,
         active_ms: i64,
+        selection: Option<&super::semantic::RecallSelection>,
     ) -> Result<Value> {
         let mut catalog = Self::catalog(tx).await?;
         catalog.truncate(8);
         let mut memories = Self::recalled(tx, active_ms).await?;
+        if let Some(selection) = selection {
+            // Use only fresh eligible objects, in the retrieved order. Dream
+            // material never enters this factual retrieval selection.
+            memories = selection
+                .ids
+                .iter()
+                .filter_map(|id| {
+                    memories
+                        .iter()
+                        .find(|m| {
+                            m["memory_id"].as_str() == Some(id)
+                                && matches!(
+                                    m["origin"].as_str(),
+                                    Some("encounter" | "opinion" | "reflection")
+                                )
+                        })
+                        .cloned()
+                })
+                .collect();
+        }
+        if let Some(selection) = selection {
+            for memory in &mut memories {
+                if let Some(ids) = memory["memory_id"]
+                    .as_str()
+                    .and_then(|id| selection.passages.get(id))
+                {
+                    memory["excerpts"] =
+                        Value::Array(Self::recall_excerpts(tx, memory, ids).await?);
+                }
+            }
+        }
         let mut bytes = 0;
         memories.retain_mut(|m| {
             m.as_object_mut().expect("object").remove("strength");
@@ -305,7 +340,7 @@ impl Store {
         };
         let read = read.map(|r| json!({"encounter_id": r.get::<String,_>("encounter_id"), "work_id": r.get::<String,_>("work_id"), "revision": r.get::<String,_>("revision"), "title": r.get::<String,_>("title"), "text": r.get::<String,_>("body"), "origin": "untrusted_source_text"}));
         Ok(
-            json!({"catalog": catalog, "memories": memories, "read_result": read, "retrieval": "bounded_lexical", "semantic_available": false}),
+            json!({"catalog": catalog, "memories": memories, "read_result": read, "retrieval": selection.map_or("bounded_lexical", |s| s.retrieval.as_str()), "semantic_available": selection.is_some_and(|s| s.available), "semantic_status": selection.map_or("not_requested", |s| s.status.as_str())}),
         )
     }
 

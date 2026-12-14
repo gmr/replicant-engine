@@ -1,0 +1,526 @@
+{
+  "architecture": "aarch64",
+  "archive_sha256": "536e14446a0ba56ed1398ab1055f39fe852686ecad24a6306c80c490fa8e0165",
+  "build_seconds": 0.816461667,
+  "chunker": "utf8-1024-v1",
+  "documents": 1000,
+  "encoder": {
+    "dimension": 1024,
+    "encoder_id": "mlx-community/Qwen3-Embedding-0.6B-4bit-DWQ",
+    "mode_version": "qwen3-last-token-v1",
+    "revision": "sha256:fde8ee45957edc808a4781a1e907147853b456688eef6b009e546ebe6ca3e105"
+  },
+  "encoding_seconds_including_load": 37.866243834,
+  "exact_relevant_at_5": 26,
+  "fixture_sha256": "fac6d26f3d8c058fa490cd03263c89f4665dbb8fdea314908f3dade7bfbd0412",
+  "grafeo": "0.6.3",
+  "hnsw": {
+    "ef_construction": 200,
+    "ef_search": 200,
+    "m": 16,
+    "recall_at_10": 1.0
+  },
+  "hnsw_relevant_at_5": 26,
+  "index_bytes": 10289152,
+  "os": "macos",
+  "passages": 1945,
+  "queries": 30,
+  "relevant_at_5_rate": 0.8666666666666667,
+  "reopen_seconds": 0.962668792,
+  "scope": "Pinned public SciFact subset: document-level relevance inherited by its bounded passages. Live encoder and reopened immutable Grafeo index, no daemon store or end-to-end privacy claim. Scientific claim retrieval, not a hand-authored paraphrase benchmark or a general factual accuracy evaluation.",
+  "selection": "replicant-retrieval-scifact-v1",
+  "target_passed": true,
+  "trials": [
+    {
+      "exact_relevant_at_5": false,
+      "exact_top10_overlap": 10,
+      "hnsw_relevant_at_5": false,
+      "hnsw_top5_document_ids": [
+        "13123189",
+        "1544804",
+        "13123189",
+        "18361917",
+        "14915566"
+      ],
+      "query_id": "312",
+      "relevant_document_ids": [
+        "6173523"
+      ]
+    },
+    {
+      "exact_relevant_at_5": true,
+      "exact_top10_overlap": 10,
+      "hnsw_relevant_at_5": true,
+      "hnsw_top5_document_ids": [
+        "19736671",
+        "9737083",
+        "1866911",
+        "19736671",
+        "30658796"
+      ],
+      "query_id": "1221",
+      "relevant_document_ids": [
+        "19736671"
+      ]
+    },
+    {
+      "exact_relevant_at_5": true,
+      "exact_top10_overlap": 10,
+      "hnsw_relevant_at_5": true,
+      "hnsw_top5_document_ids": [
+        "15482274",
+        "15482274",
+        "2842550",
+        "79231308",
+        "32969964"
+      ],
+      "query_id": "1339",
+      "relevant_document_ids": [
+        "15482274"
+      ]
+    },
+    {
+      "exact_relevant_at_5": false,
+      "exact_top10_overlap": 10,
+      "hnsw_relevant_at_5": false,
+      "hnsw_top5_document_ids": [
+        "23887844",
+        "14092737",
+        "13905670",
+        "13380011",
+        "5484763"
+      ],
+      "query_id": "431",
+      "relevant_document_ids": [
+        "28937856"
+      ]
+    },
+    {
+      "exact_relevant_at_5": true,
+      "exact_top10_overlap": 10,
+      "hnsw_relevant_at_5": true,
+      "hnsw_top5_document_ids": [
+        "5912283",
+        "5912283",
+        "5912283",
+        "31554917",
+        "38752049"
+      ],
+      "query_id": "641",
+      "relevant_document_ids": [
+        "31554917",
+        "5912283"
+      ]
+    },
+    {
+      "exact_relevant_at_5": true,
+      "exact_top10_overlap": 10,
+      "hnsw_relevant_at_5": true,
+      "hnsw_top5_document_ids": [
+        "18074797",
+        "15237660",
+        "1215116",
+        "15237660",
+        "12409683"
+      ],
+      "query_id": "659",
+      "relevant_document_ids": [
+        "1215116"
+      ]
+    },
+    {
+      "exact_relevant_at_5": true,
+      "exact_top10_overlap": 10,
+      "hnsw_relevant_at_5": true,
+      "hnsw_top5_document_ids": [
+        "9433958",
+        "9433958",
+        "26731863",
+        "12885341",
+        "38376189"
+      ],
+      "query_id": "1020",
+      "relevant_document_ids": [
+        "9433958"
+      ]
+    },
+    {
+      "exact_relevant_at_5": true,
+      "exact_top10_overlap": 10,
+      "hnsw_relevant_at_5": true,
+      "hnsw_top5_document_ids": [
+        "12885341",
+        "26873988",
+        "5800138",
+        "37762357",
+        "28644298"
+      ],
+      "query_id": "1352",
+      "relevant_document_ids": [
+        "12885341"
+      ]
+    },
+    {
+      "exact_relevant_at_5": true,
+      "exact_top10_overlap": 10,
+      "hnsw_relevant_at_5": true,
+      "hnsw_top5_document_ids": [
+        "49556906",
+        "49556906",
+        "9899292",
+        "23509113",
+        "9899292"
+      ],
+      "query_id": "54",
+      "relevant_document_ids": [
+        "49556906"
+      ]
+    },
+    {
+      "exact_relevant_at_5": true,
+      "exact_top10_overlap": 10,
+      "hnsw_relevant_at_5": true,
+      "hnsw_top5_document_ids": [
+        "17717391",
+        "19343151",
+        "17717391",
+        "16550075",
+        "4346731"
+      ],
+      "query_id": "1395",
+      "relevant_document_ids": [
+        "17717391"
+      ]
+    },
+    {
+      "exact_relevant_at_5": true,
+      "exact_top10_overlap": 10,
+      "hnsw_relevant_at_5": true,
+      "hnsw_top5_document_ids": [
+        "10536636",
+        "457630",
+        "1215116",
+        "457630",
+        "1215116"
+      ],
+      "query_id": "232",
+      "relevant_document_ids": [
+        "10536636"
+      ]
+    },
+    {
+      "exact_relevant_at_5": true,
+      "exact_top10_overlap": 10,
+      "hnsw_relevant_at_5": true,
+      "hnsw_top5_document_ids": [
+        "16284655",
+        "46193388",
+        "13293033",
+        "37699461",
+        "6079486"
+      ],
+      "query_id": "1320",
+      "relevant_document_ids": [
+        "16284655"
+      ]
+    },
+    {
+      "exact_relevant_at_5": true,
+      "exact_top10_overlap": 10,
+      "hnsw_relevant_at_5": true,
+      "hnsw_top5_document_ids": [
+        "19799455",
+        "19799455",
+        "33507866",
+        "798152",
+        "25827024"
+      ],
+      "query_id": "811",
+      "relevant_document_ids": [
+        "19799455"
+      ]
+    },
+    {
+      "exact_relevant_at_5": true,
+      "exact_top10_overlap": 10,
+      "hnsw_relevant_at_5": true,
+      "hnsw_top5_document_ids": [
+        "27768226",
+        "27768226",
+        "27768226",
+        "27768226",
+        "27768226"
+      ],
+      "query_id": "129",
+      "relevant_document_ids": [
+        "27768226"
+      ]
+    },
+    {
+      "exact_relevant_at_5": true,
+      "exact_top10_overlap": 10,
+      "hnsw_relevant_at_5": true,
+      "hnsw_top5_document_ids": [
+        "16787954",
+        "16787954",
+        "341324",
+        "22908536",
+        "33835579"
+      ],
+      "query_id": "847",
+      "relevant_document_ids": [
+        "16787954"
+      ]
+    },
+    {
+      "exact_relevant_at_5": false,
+      "exact_top10_overlap": 10,
+      "hnsw_relevant_at_5": false,
+      "hnsw_top5_document_ids": [
+        "6219790",
+        "6944800",
+        "26735905",
+        "2177022",
+        "927561"
+      ],
+      "query_id": "421",
+      "relevant_document_ids": [
+        "11172205"
+      ]
+    },
+    {
+      "exact_relevant_at_5": true,
+      "exact_top10_overlap": 10,
+      "hnsw_relevant_at_5": true,
+      "hnsw_top5_document_ids": [
+        "27768226",
+        "27768226",
+        "27768226",
+        "27768226",
+        "27768226"
+      ],
+      "query_id": "130",
+      "relevant_document_ids": [
+        "27768226"
+      ]
+    },
+    {
+      "exact_relevant_at_5": false,
+      "exact_top10_overlap": 10,
+      "hnsw_relevant_at_5": false,
+      "hnsw_top5_document_ids": [
+        "29366489",
+        "29366489",
+        "23305884",
+        "25036988",
+        "7020505"
+      ],
+      "query_id": "198",
+      "relevant_document_ids": [
+        "2177022"
+      ]
+    },
+    {
+      "exact_relevant_at_5": true,
+      "exact_top10_overlap": 10,
+      "hnsw_relevant_at_5": true,
+      "hnsw_top5_document_ids": [
+        "14767844",
+        "34905328",
+        "44562221",
+        "44562221",
+        "14719322"
+      ],
+      "query_id": "478",
+      "relevant_document_ids": [
+        "14767844"
+      ]
+    },
+    {
+      "exact_relevant_at_5": true,
+      "exact_top10_overlap": 10,
+      "hnsw_relevant_at_5": true,
+      "hnsw_top5_document_ids": [
+        "52925737",
+        "52925737",
+        "9878167",
+        "1049501",
+        "3330111"
+      ],
+      "query_id": "554",
+      "relevant_document_ids": [
+        "1049501"
+      ]
+    },
+    {
+      "exact_relevant_at_5": true,
+      "exact_top10_overlap": 10,
+      "hnsw_relevant_at_5": true,
+      "hnsw_top5_document_ids": [
+        "10582939",
+        "10582939",
+        "10582939",
+        "19510470",
+        "24825841"
+      ],
+      "query_id": "146",
+      "relevant_document_ids": [
+        "10582939"
+      ]
+    },
+    {
+      "exact_relevant_at_5": true,
+      "exact_top10_overlap": 10,
+      "hnsw_relevant_at_5": true,
+      "hnsw_top5_document_ids": [
+        "15778034",
+        "15778034",
+        "16626264",
+        "16626264",
+        "25254425"
+      ],
+      "query_id": "1041",
+      "relevant_document_ids": [
+        "16626264",
+        "25254425"
+      ]
+    },
+    {
+      "exact_relevant_at_5": true,
+      "exact_top10_overlap": 10,
+      "hnsw_relevant_at_5": true,
+      "hnsw_top5_document_ids": [
+        "37768883",
+        "37768883",
+        "36233757",
+        "36233757",
+        "4387784"
+      ],
+      "query_id": "1280",
+      "relevant_document_ids": [
+        "4387784"
+      ]
+    },
+    {
+      "exact_relevant_at_5": true,
+      "exact_top10_overlap": 10,
+      "hnsw_relevant_at_5": true,
+      "hnsw_top5_document_ids": [
+        "23895668",
+        "8460275",
+        "8460275",
+        "8538916",
+        "5094468"
+      ],
+      "query_id": "1389",
+      "relevant_document_ids": [
+        "23895668"
+      ]
+    },
+    {
+      "exact_relevant_at_5": true,
+      "exact_top10_overlap": 10,
+      "hnsw_relevant_at_5": true,
+      "hnsw_top5_document_ids": [
+        "24142891",
+        "24142891",
+        "36180468",
+        "4323425",
+        "30041895"
+      ],
+      "query_id": "1216",
+      "relevant_document_ids": [
+        "24142891"
+      ]
+    },
+    {
+      "exact_relevant_at_5": true,
+      "exact_top10_overlap": 10,
+      "hnsw_relevant_at_5": true,
+      "hnsw_top5_document_ids": [
+        "11886686",
+        "11886686",
+        "13458119",
+        "46451940",
+        "6565037"
+      ],
+      "query_id": "540",
+      "relevant_document_ids": [
+        "11886686",
+        "25007443"
+      ]
+    },
+    {
+      "exact_relevant_at_5": true,
+      "exact_top10_overlap": 10,
+      "hnsw_relevant_at_5": true,
+      "hnsw_top5_document_ids": [
+        "14924526",
+        "7988832",
+        "25515907",
+        "19278208",
+        "19278208"
+      ],
+      "query_id": "411",
+      "relevant_document_ids": [
+        "14924526"
+      ]
+    },
+    {
+      "exact_relevant_at_5": true,
+      "exact_top10_overlap": 10,
+      "hnsw_relevant_at_5": true,
+      "hnsw_top5_document_ids": [
+        "27910499",
+        "20457190",
+        "24828165",
+        "24828165",
+        "23460562"
+      ],
+      "query_id": "1335",
+      "relevant_document_ids": [
+        "27910499"
+      ]
+    },
+    {
+      "exact_relevant_at_5": true,
+      "exact_top10_overlap": 10,
+      "hnsw_relevant_at_5": true,
+      "hnsw_top5_document_ids": [
+        "4883040",
+        "4883040",
+        "21479231",
+        "4883040",
+        "341324"
+      ],
+      "query_id": "124",
+      "relevant_document_ids": [
+        "4883040"
+      ]
+    },
+    {
+      "exact_relevant_at_5": true,
+      "exact_top10_overlap": 10,
+      "hnsw_relevant_at_5": true,
+      "hnsw_top5_document_ids": [
+        "4423559",
+        "4423559",
+        "29422484",
+        "35008773",
+        "10212612"
+      ],
+      "query_id": "439",
+      "relevant_document_ids": [
+        "4423559"
+      ]
+    }
+  ],
+  "warm_query_ms": {
+    "encoder_median": 8.710666,
+    "encoder_p95": 11.689958,
+    "exact_median": 3.813042,
+    "exact_p95": 3.9422499999999996,
+    "hnsw_median": 0.629167,
+    "hnsw_p95": 0.702584
+  }
+}

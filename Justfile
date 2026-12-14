@@ -48,6 +48,7 @@ acceptance:
     @cargo run --locked --example introductions
     @cargo run --locked --example peer-messaging
     @cargo run --locked --example snapshot-sharing
+    @cargo run --locked --example relationships
 
 # Create a separate encryption key for per-life backups; never overwrites.
 backup-key key_file:
@@ -72,3 +73,31 @@ live-probe config:
 # Opt-in live first-wake and pause-fence test in disposable life stores.
 live-continuity config:
     @cargo run --locked --example live-continuity -- {{quote(config)}}
+
+# Build the separately configured local retrieval encoder.
+embedding-worker:
+    swift build -c release --package-path scripts/probes/swift-mlx --product ReplicantEmbeddingWorker
+
+# Opt-in synthetic encoder probe; no daemon store or search index is opened.
+live-embedding config:
+    cargo run --locked --example live-embedding -- {{quote(config)}}
+
+# Verify and prepare a pinned public retrieval fixture; output must not exist.
+prepare-retrieval archive output:
+    python3 scripts/probes/prepare_scifact.py {{quote(archive)}} {{quote(output)}}
+
+# Opt-in live encoder and persisted index evaluation, independent of life stores.
+live-retrieval config fixture:
+    cargo run --release --locked --example retrieval-benchmark -- {{quote(config)}} {{quote(fixture)}}
+
+# Opt-in live encoder with disposable life-store publication/revocation/restart checks.
+live-semantic config:
+    cargo run --release --locked --example live-semantic -- {{quote(config)}}
+
+# Opt-in wall-clock daemon measurements in a new disposable output directory.
+operations-fixture lives seconds output:
+    cargo run --release --locked --example operations -- fixture {{quote(lives)}} {{quote(seconds)}} {{quote(output)}}
+
+# Requires explicit local_worker configuration; never falls back to scripted inference.
+operations-live config lives seconds output:
+    cargo run --release --locked --example operations -- live {{quote(config)}} {{quote(lives)}} {{quote(seconds)}} {{quote(output)}}

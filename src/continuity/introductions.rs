@@ -1,6 +1,77 @@
 //! Consent receipts live in each recipient's store. Broker work never infers consent.
 use super::*;
 const WINDOW: i64 = 7 * 86_400_000;
+#[derive(Serialize, Deserialize)]
+pub(super) struct IntroductionFence {
+    life_id: String,
+    peer_id: String,
+    block_revision: i64,
+    route: Option<String>,
+}
+fn directions(actor: &str, kind: &str, left: &str, right: &str) -> Vec<(String, String, bool)> {
+    let mut pairs = vec![
+        (left.into(), actor.into(), kind == "replicant"),
+        (right.into(), actor.into(), kind == "replicant"),
+        (left.into(), right.into(), false),
+        (right.into(), left.into(), false),
+    ];
+    if kind == "replicant" {
+        pairs.extend([
+            (actor.into(), left.into(), true),
+            (actor.into(), right.into(), true),
+        ]);
+    }
+    pairs
+}
+async fn capture_fence(
+    tx: &mut Transaction<'_, Sqlite>,
+    peer: &str,
+    require_route: bool,
+) -> Result<Option<IntroductionFence>> {
+    let life = state(tx).await?;
+    if life.status == "removed" || Store::contact_blocked(tx, &life, peer).await? {
+        return Ok(None);
+    }
+    let block_revision =
+        sqlx::query_scalar("SELECT block_revision FROM contact_revisions WHERE peer_id = ?")
+            .bind(peer)
+            .fetch_optional(&mut **tx)
+            .await?
+            .unwrap_or(0);
+    let route = if require_route {
+        let route: Option<String> = sqlx::query_scalar(
+            "SELECT route_id FROM acquaintances WHERE peer_id = ? AND status = 'active'",
+        )
+        .bind(peer)
+        .fetch_optional(&mut **tx)
+        .await?;
+        if route.is_none() {
+            return Ok(None);
+        }
+        route
+    } else {
+        None
+    };
+    Ok(Some(IntroductionFence {
+        life_id: life.id,
+        peer_id: peer.into(),
+        block_revision,
+        route,
+    }))
+}
+async fn save_fences(
+    tx: &mut Transaction<'_, Sqlite>,
+    offer: &str,
+    fences: &[IntroductionFence],
+) -> Result<()> {
+    // An idempotent repeat must never refresh the authorization of an old offer.
+    sqlx::query("INSERT INTO introduction_fences VALUES (?, ?) ON CONFLICT(offer_id) DO NOTHING")
+        .bind(offer)
+        .bind(serde_json::to_string(fences)?)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
 fn side<'a>(
     txs: &'a mut BTreeMap<String, Transaction<'static, Sqlite>>,
     id: &str,
@@ -8,6 +79,44 @@ fn side<'a>(
     txs.get_mut(id).ok_or(Error::NotFound)
 }
 impl Store {
+    /// Broker mutex is held before the source transaction; remote reads cannot
+    /// deadlock with another cross-life writer. Dispatch rechecks every fence.
+    pub(super) async fn prepare_introduction(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        action: &Action,
+    ) -> Result<Option<Vec<IntroductionFence>>> {
+        let Action::Introduce { left, right } = action else {
+            return Ok(None);
+        };
+        if !Self::introduction_action_valid(tx, action).await? {
+            return Ok(None);
+        }
+        let actor = state(tx).await?.id;
+        let (left, right) = if left < right {
+            (left, right)
+        } else {
+            (right, left)
+        };
+        let mut fences = Vec::new();
+        for (id, peer, required) in directions(&actor, "replicant", left, right) {
+            let fence = if id == actor {
+                capture_fence(tx, &peer, required).await?
+            } else {
+                let Ok(pool) = self.pool(&id).await else {
+                    return Ok(None);
+                };
+                let mut target = pool.begin().await?;
+                capture_fence(&mut target, &peer, required).await?
+            };
+            let Some(fence) = fence else {
+                return Ok(None);
+            };
+            fences.push(fence);
+        }
+        Ok(Some(fences))
+    }
+
     pub(super) async fn known_contact(
         tx: &mut Transaction<'_, Sqlite>,
         peer: &str,
@@ -88,7 +197,7 @@ impl Store {
         left: &str,
         right: &str,
         note: &str,
-    ) -> Result<String> {
+    ) -> Result<(String, bool)> {
         let (left, right) = if left < right {
             (left, right)
         } else {
@@ -96,7 +205,7 @@ impl Store {
         };
         let prior: Option<String> = sqlx::query_scalar("SELECT offer_id FROM introduction_offers WHERE left_id = ? AND right_id = ? AND status IN ('pending','delivered')").bind(left).bind(right).fetch_optional(&mut **tx).await?;
         if let Some(prior) = prior {
-            return Ok(prior);
+            return Ok((prior, false));
         }
         let count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM introduction_offers WHERE status IN ('pending','delivered')",
@@ -123,12 +232,13 @@ impl Store {
             json!({"offer_id":id,"introducer_id":actor,"left_id":left,"right_id":right}),
         )
         .await?;
-        Ok(id.into())
+        Ok((id.into(), true))
     }
     pub(super) async fn commit_introduction_action(
         tx: &mut Transaction<'_, Sqlite>,
         receipt: &str,
         action: &Action,
+        fences: Option<&[IntroductionFence]>,
     ) -> Result<()> {
         match action {
             Action::Introduce { left, right } => {
@@ -137,7 +247,7 @@ impl Store {
                 }
                 let life = state(tx).await?;
                 // The model chooses contacts, not private prose to disclose to them.
-                Self::insert_offer(
+                let (offer, inserted) = Self::insert_offer(
                     tx,
                     receipt,
                     &life.id,
@@ -147,6 +257,9 @@ impl Store {
                     "I would like to introduce you to one another.",
                 )
                 .await?;
+                if inserted {
+                    save_fences(tx, &offer, fences.ok_or(Error::Denied)?).await?;
+                }
             }
             Action::RespondIntroduction {
                 invitation_id,
@@ -225,11 +338,19 @@ impl Store {
         }
         let cid = command_id(p, key)?;
         let hash = digest(&format!("introduce:{left}:{right}:{note}"));
-        let source = side(&mut txs, left)?;
-        if let Some(value) = replay(source, &cid, &hash).await? {
+        if let Some(value) = replay(side(&mut txs, left)?, &cid, &hash).await? {
             return Ok(value);
         }
-        let id = Self::insert_offer(
+        let mut fences = Vec::new();
+        for (id, peer, required) in directions(&p.actor_id, "human", left, right) {
+            fences.push(
+                capture_fence(side(&mut txs, &id)?, &peer, required)
+                    .await?
+                    .ok_or(Error::Denied)?,
+            );
+        }
+        let source = side(&mut txs, left)?;
+        let (id, inserted) = Self::insert_offer(
             source,
             &Uuid::new_v4().to_string(),
             &p.actor_id,
@@ -239,6 +360,9 @@ impl Store {
             note,
         )
         .await?;
+        if inserted {
+            save_fences(source, &id, &fences).await?;
+        }
         let result = json!({"offer_id":id,"source_life_id":left,"status":"pending"});
         save_command(source, &cid, &hash, &result).await?;
         for (_, tx) in txs {
@@ -319,6 +443,35 @@ impl Store {
                     lives.insert(key.clone(), state(tx).await?);
                 }
                 let mut terminal = None;
+                let saved: Option<String> = sqlx::query_scalar(
+                    "SELECT snapshot FROM introduction_fences WHERE offer_id = ?",
+                )
+                .bind(&id)
+                .fetch_optional(&mut **side(&mut txs, &source)?)
+                .await?;
+                let fences = saved
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str::<Vec<IntroductionFence>>(s).ok());
+                let expected = directions(&actor, &kind, &left, &right);
+                if let Some(fences) = fences.filter(|f| f.len() == expected.len()) {
+                    for (fence, (target, peer, required)) in fences.iter().zip(expected) {
+                        if fence.life_id != target || fence.peer_id != peer {
+                            terminal = Some("cancelled");
+                            break;
+                        }
+                        let current =
+                            capture_fence(side(&mut txs, &target)?, &peer, required).await?;
+                        if current.is_none_or(|current| {
+                            current.block_revision != fence.block_revision
+                                || current.route != fence.route
+                        }) {
+                            terminal = Some("cancelled");
+                        }
+                    }
+                } else {
+                    // Legacy pending offers lack provable boundary snapshots.
+                    terminal = Some("cancelled");
+                }
                 for target in [&left, &right] {
                     let life = &lives[target];
                     let tx = side(&mut txs, target)?;
@@ -553,6 +706,7 @@ impl Store {
                         .execute(&mut **tx)
                         .await?;
                         if added {
+                            Self::ensure_relationship(tx, peer, false).await?;
                             event(tx,"acquaintance_established","observer",&id,json!({"peer_id":peer,"display_name":peer_life.name,"route_id":id,"introduced_by":actor})).await?;
                         }
                     }

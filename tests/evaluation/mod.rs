@@ -1,0 +1,145 @@
+use replicant_engine::{evaluation::*, inference::*};
+use std::{collections::BTreeMap, time::Duration};
+use tokio_util::sync::CancellationToken;
+
+#[test]
+fn distributions_and_process_tree_reject_invalid_measurements() {
+    let d = distribution((1..=20).map(f64::from)).unwrap();
+    assert_eq!(
+        (d.median, d.p95, d.maximum),
+        (Some(10.5), Some(19.0), Some(20.0))
+    );
+    assert_eq!(distribution([]).unwrap().p95, None);
+    for invalid in [f64::NAN, f64::INFINITY, -1.0] {
+        assert!(distribution([invalid]).is_err());
+    }
+    assert_eq!(
+        process_tree_rss_kib("3 2 30\n8 1 800\n2 1 20\n1 0 10", 2),
+        Some(50)
+    );
+    assert_eq!(process_tree_rss_kib("1 0 10", 2), None);
+    assert_eq!(process_tree_rss_kib("1 0 10 secret", 1), None);
+    assert_eq!(
+        process_tree_rss_kib("1 0 18446744073709551615\n2 1 1", 1),
+        None
+    );
+}
+
+#[test]
+fn storage_skips_symlinks_and_measurements_never_overwrite() {
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(temp.path().join("data"), b"abc").unwrap();
+    std::os::unix::fs::symlink(temp.path(), temp.path().join("loop")).unwrap();
+    assert_eq!(storage_bytes(temp.path()).unwrap(), 3);
+    let log = temp.path().join("attempts.jsonl");
+    let _measurements = Measurements::create(&log).unwrap();
+    assert!(Measurements::create(&log).is_err());
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(
+        std::fs::metadata(log).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}
+
+async fn setup(
+    output: &str,
+    delay: Duration,
+) -> (
+    tempfile::TempDir,
+    MeasuredProvider<ScriptedProvider>,
+    Request,
+) {
+    let temp = tempfile::tempdir().unwrap();
+    let life = uuid::Uuid::new_v4().to_string();
+    let dir = temp.path().join("lives").join(&life);
+    std::fs::create_dir_all(&dir).unwrap();
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(dir.join("life.sqlite"))
+                .create_if_missing(true),
+        )
+        .await
+        .unwrap();
+    sqlx::query("CREATE TABLE inbox (created_at TEXT, job_status TEXT, claim_epoch INTEGER)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO inbox VALUES (datetime('now'), 'processing', 42)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    let measurements = Measurements::create(&temp.path().join("attempts.jsonl")).unwrap();
+    let provider = MeasuredProvider {
+        provider: ScriptedProvider::new([Script {
+            life_id: life.clone(),
+            prompt: "private prompt".into(),
+            output: output.into(),
+            delay,
+        }]),
+        root: temp.path().into(),
+        lives: BTreeMap::from([(life.clone(), 0)]),
+        measurements,
+        canaries: BTreeMap::from([("another-life".into(), "FOREIGN_PRIVATE_MARKER".into())]),
+    };
+    let request = Request {
+        life_id: life,
+        epoch: 42,
+        prompt: "private prompt".into(),
+        profile: Profile {
+            model: "fixture".into(),
+            revision: "v1".into(),
+            template_version: "v1".into(),
+            temperature: 0.0,
+            seed: 0,
+            context_tokens: 4096,
+            max_output_tokens: 1024,
+            timeout_ms: 5000,
+        },
+    };
+    (temp, provider, request)
+}
+
+#[tokio::test]
+async fn foreign_output_is_withheld_and_log_contains_no_private_text() {
+    let (temp, provider, request) = setup(
+        r#"{"action":{"kind":"wait"},"note":"FOREIGN_PRIVATE_MARKER","next_wake_seconds":null}"#,
+        Duration::ZERO,
+    )
+    .await;
+    assert!(matches!(
+        provider.generate(request, CancellationToken::new()).await,
+        Err(InferenceError::InvalidDecision)
+    ));
+    let (attempts, failed) = provider.measurements.snapshot();
+    assert!(!failed);
+    assert!(attempts[0].foreign_response_canary);
+    assert_eq!(attempts[0].outcome, "invalid");
+    let log = std::fs::read_to_string(temp.path().join("attempts.jsonl")).unwrap();
+    assert!(!log.contains("FOREIGN_PRIVATE_MARKER"));
+    assert!(!log.contains("private prompt"));
+    assert_eq!(log.lines().count(), 2);
+}
+
+#[tokio::test]
+async fn dropped_inference_records_interruption() {
+    let (_temp, provider, request) = setup(
+        r#"{"action":{"kind":"wait"},"note":"","next_wake_seconds":null}"#,
+        Duration::from_secs(2),
+    )
+    .await;
+    assert!(
+        tokio::time::timeout(
+            Duration::from_millis(200),
+            provider.generate(request, CancellationToken::new())
+        )
+        .await
+        .is_err()
+    );
+    let (attempts, failed) = provider.measurements.snapshot();
+    assert!(!failed);
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].outcome, "interrupted");
+    assert!(attempts[0].generation_ms > 0.0);
+}

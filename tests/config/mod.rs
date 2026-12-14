@@ -52,3 +52,24 @@ fn local_worker_configuration_is_explicit_bounded_and_never_a_policy_override() 
     .unwrap();
     assert_eq!(config.local_worker.unwrap().revision, "r");
 }
+
+#[test]
+fn optional_embedding_config_validates_dimension_timeout_and_identity() {
+    let source = "[embedding]\nexecutable='/bin/test'\narguments=[]\nencoder_id='e'\nrevision='r'\ndimension=3\ntimeout_ms=1000";
+    assert_eq!(
+        EngineConfig::parse(source)
+            .unwrap()
+            .embedding
+            .unwrap()
+            .dimension,
+        3
+    );
+    for invalid in [
+        source.replace("dimension=3", "dimension=0"),
+        source.replace("timeout_ms=1000", "timeout_ms=0"),
+        source.replace("encoder_id='e'", "encoder_id=''"),
+        source.replace("'/bin/test'", "'relative'"),
+    ] {
+        assert!(EngineConfig::parse(&invalid).is_err());
+    }
+}

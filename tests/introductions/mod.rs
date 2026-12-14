@@ -542,3 +542,225 @@ async fn restoring_one_life_retains_history_but_requires_fresh_social_consent() 
     r.close().await;
     s.close().await;
 }
+
+async fn act(s: &Store, id: &str, key: &str, action: Action) {
+    s.deliver(&owner(), id, key, "Choose freely").await.unwrap();
+    let job = s.claim().await.unwrap().unwrap();
+    assert_eq!(job.life_id, id);
+    s.finish_response(&job, response(&job, action))
+        .await
+        .unwrap();
+}
+async fn database(root: &std::path::Path, id: &str) -> sqlx::SqlitePool {
+    sqlx::SqlitePool::connect(&format!(
+        "sqlite://{}",
+        root.join("lives").join(id).join("life.sqlite").display()
+    ))
+    .await
+    .unwrap()
+}
+#[tokio::test]
+async fn queued_human_offer_does_not_survive_block_unblock_or_refresh_on_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = TestClock::default();
+    let s = Store::with_clock(dir.path(), Arc::new(clock.clone()))
+        .await
+        .unwrap();
+    let a = create(&s, "a").await;
+    let b = create(&s, "b").await;
+    let offer = s.introduce(&owner(), &a, &b, "old", "Hello").await.unwrap();
+    // Choose the recipient that does not store the offer.
+    let target = if a < b { &b } else { &a };
+    s.set_contact_boundary(&owner(), target, "block", true)
+        .await
+        .unwrap();
+    s.set_contact_boundary(&owner(), target, "unblock", false)
+        .await
+        .unwrap();
+    assert_eq!(
+        s.introduce(&owner(), &a, &b, "retry-new-key", "Hello")
+            .await
+            .unwrap()["offer_id"],
+        offer["offer_id"]
+    );
+    s.close().await;
+    drop(s);
+    let s = Store::with_clock(dir.path(), Arc::new(clock))
+        .await
+        .unwrap();
+    s.process_introductions().await.unwrap();
+    for id in [&a, &b] {
+        assert!(state(&s, id).await["items"].as_array().unwrap().is_empty());
+        assert!(
+            !s.events(&owner(), id, 0)
+                .await
+                .unwrap()
+                .iter()
+                .any(|e| e.kind == "introduction_received")
+        );
+    }
+    let fresh = invite(&s, &a, &b, "fresh").await;
+    assert_ne!(fresh, offer["offer_id"].as_str().unwrap());
+    respond(&s, &fresh, &[a.clone(), b.clone()], true).await;
+    s.process_introductions().await.unwrap();
+    assert_eq!(
+        state(&s, &a).await["acquaintances"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    s.close().await;
+}
+#[tokio::test]
+async fn queued_replicant_offer_is_fenced_by_both_directions_and_route_replacement() {
+    for mutation in ["target_block", "source_block", "new_route"] {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::with_clock(dir.path(), Arc::new(TestClock::default()))
+            .await
+            .unwrap();
+        let a = create(&s, "a").await;
+        let b = create(&s, "b").await;
+        let c = create(&s, "c").await;
+        for (peer, key) in [(&a, "ab"), (&c, "bc")] {
+            let offer = invite(&s, &b, peer, key).await;
+            respond(&s, &offer, &[b.clone(), peer.clone()], true).await;
+            s.process_introductions().await.unwrap();
+        }
+        act(
+            &s,
+            &b,
+            "offer",
+            Action::Introduce {
+                left: a.clone(),
+                right: c.clone(),
+            },
+        )
+        .await;
+        if mutation == "new_route" {
+            // A freshly negotiated relationship has a new route, even when both
+            // sides agree on it. It cannot authorize an older queued offer.
+            for (id, peer) in [(&a, &b), (&b, &a)] {
+                let pool = database(dir.path(), id).await;
+                sqlx::query("UPDATE acquaintances SET route_id='new-consent' WHERE peer_id=?")
+                    .bind(peer)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+                pool.close().await;
+            }
+        } else {
+            let (id, peer) = if mutation == "target_block" {
+                (&a, &b)
+            } else {
+                (&b, &a)
+            };
+            act(
+                &s,
+                id,
+                "block",
+                Action::ContactBoundary {
+                    participant: peer.clone(),
+                    blocked: true,
+                },
+            )
+            .await;
+            act(
+                &s,
+                id,
+                "unblock",
+                Action::ContactBoundary {
+                    participant: peer.clone(),
+                    blocked: false,
+                },
+            )
+            .await;
+        }
+        // A second proposal before the broker runs must retain the old fences.
+        act(
+            &s,
+            &b,
+            "repeat",
+            Action::Introduce {
+                left: a.clone(),
+                right: c.clone(),
+            },
+        )
+        .await;
+        s.process_introductions().await.unwrap();
+        for id in [&a, &c] {
+            let view = state(&s, id).await;
+            assert_eq!(view["items"].as_array().unwrap().len(), 1, "{mutation}");
+            assert_eq!(view["acquaintances"].as_array().unwrap().len(), 1);
+            assert!(
+                !view["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|i| i["introducer_id"] == b)
+            );
+        }
+        s.close().await;
+    }
+}
+#[tokio::test]
+async fn schema_23_pending_offers_require_fresh_consent_but_established_contacts_survive() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::with_clock(dir.path(), Arc::new(TestClock::default()))
+        .await
+        .unwrap();
+    let a = create(&s, "a").await;
+    let b = create(&s, "b").await;
+    let c = create(&s, "c").await;
+    let established = invite(&s, &a, &b, "ab").await;
+    respond(&s, &established, &[a.clone(), b.clone()], true).await;
+    s.process_introductions().await.unwrap();
+    let old = s.introduce(&owner(), &a, &c, "ac", "Hello").await.unwrap();
+    s.close().await;
+    drop(s);
+    for id in [&a, &b, &c] {
+        let pool = database(dir.path(), id).await;
+        sqlx::raw_sql("DROP TABLE introduction_fences; PRAGMA user_version=23;")
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+    }
+    let s = Store::with_clock(dir.path(), Arc::new(TestClock::default()))
+        .await
+        .unwrap();
+    assert_eq!(
+        s.introduce(&owner(), &a, &c, "retry", "Hello")
+            .await
+            .unwrap()["offer_id"],
+        old["offer_id"]
+    );
+    s.process_introductions().await.unwrap();
+    assert_eq!(
+        state(&s, &a).await["acquaintances"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        state(&s, &b).await["acquaintances"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(state(&s, &c).await["items"].as_array().unwrap().is_empty());
+    let fresh = invite(&s, &a, &c, "fresh").await;
+    assert_ne!(fresh, old["offer_id"].as_str().unwrap());
+    respond(&s, &fresh, &[a.clone(), c.clone()], true).await;
+    s.process_introductions().await.unwrap();
+    assert_eq!(
+        state(&s, &a).await["acquaintances"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    s.close().await;
+}

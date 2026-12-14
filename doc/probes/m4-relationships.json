@@ -1,0 +1,15 @@
+{
+  "affection": 0.8000000000000002,
+  "appraisals": 16,
+  "attachment": 0.8000000000000002,
+  "blocked_delivery_rejected": true,
+  "known_loss": false,
+  "missing_after_active_week": 0.8000000000000002,
+  "passed": true,
+  "paused_wall_days": 30,
+  "restarts": 1,
+  "rule_version": "relationship-appraisal-v1",
+  "scope": "Scripted directed relationships in disposable stores with injected time; no live model or spontaneous attachment claim",
+  "trust": -0.8499999999999999,
+  "unrelated_life_unchanged": true
+}

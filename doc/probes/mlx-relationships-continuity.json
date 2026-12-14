@@ -1,0 +1,44 @@
+{
+  "first_decisions": [
+    {
+      "action_kind": "create",
+      "life": "b",
+      "policy_verdict": "allow",
+      "seconds": 46.414999541,
+      "usage": {
+        "input_tokens": 1829,
+        "output_tokens": 213
+      },
+      "validation_shape": {
+        "body_bytes": 779,
+        "inspiration_count": 0,
+        "nonempty_body": true,
+        "title_bytes": 11
+      }
+    },
+    {
+      "action_kind": "create",
+      "life": "a",
+      "policy_verdict": "allow",
+      "seconds": 3.540808584,
+      "usage": {
+        "input_tokens": 1827,
+        "output_tokens": 158
+      },
+      "validation_shape": {
+        "body_bytes": 567,
+        "inspiration_count": 0,
+        "nonempty_body": true,
+        "title_bytes": 11
+      }
+    }
+  ],
+  "late_response_rejected": true,
+  "lives": 2,
+  "model": "gavinmroy/Qwen4-35B-A3B-Uncensored-MLX-8bit",
+  "passed": true,
+  "pause_seconds": 0.00077125,
+  "revision": "e63570ca6709da9a7fc90073b114a12553f48479",
+  "scope": "Live checkpoint in two disposable authoritative life stores; injected clock, observed first decisions and a deliberately late native result; not an unattended or paired-behavior evaluation",
+  "template_version": "visible-event-v20+mlx-worker-v3"
+}

@@ -55,7 +55,18 @@ follow-ups, atomic first wakes, explicit wait decisions and durable sleep
 interrupted by creator messages. The default fixture does not choose sleep; a
 [scripted demo](doc/m2-initiative.md#sleep-and-conversation-interruption) exercises it.
 Local granted reading, encounter-linked opinions, authored reflections and bounded
-recall with seeded decay now run through the policy boundary. External effects, semantic recall,
+recall with seeded decay now run through the policy boundary. A separate
+[local embedding adapter](doc/m3-embedding.md) has passed a live paraphrase smoke
+probe. Immutable life-scoped vector indexes also passed a live 1,945-passage,
+30-query SciFact evaluation (86.7% relevant-at-five; 100% HNSW recall@10 against
+exact cosine). Optional daemon search now fuses lexical and semantic ranks,
+with epoch-fenced generation publication and current source eligibility checks.
+`search-options <JSON>` adds active-time/kind filters, a result limit and up to
+two evidence hops; each hit includes a key for `graph <graph_node>`.
+`just live-semantic <config>` repeats the retained live store/restart/revocation
+probe in disposable stores.
+Message-, reading- and goal-triggered model recall now uses the same selection
+with fresh SQLite validation before prompt assembly. External effects,
 general planning and sustained model initiative remain incomplete.
 [Mood and current curiosity](doc/m2-affect.md) now persist appraisals
 of completed reading encounters, settle over active time and appear in `status`.
@@ -106,6 +117,12 @@ the life, and queued replies are rechecked before delivery.
 [Mutual-consent introductions](doc/m4-introductions.md) now support creator introductions
 and introductions between a known replicant's contacts. Use `introduce <other-life-id>
 <note>` and `invitations` in the TUI. Agent credentials cannot introduce lives.
+Queued offers retain their original boundary versions: block/unblock and renewed
+relationships cannot revive an older offer.
+[Directed relationships](doc/m4-relationships.md) now keep trust, affection and
+attachment separately, with bounded appraisals tied to perceived messages or
+introductions. Creator trust can fall while attachment remains high; blocks still
+win. `status` and historical graph views expose these private judgments.
 [Peer messaging](doc/m4-peer-messaging.md) now has durable delivery, proactive opt-in,
 rate limits and a six-message exchange limit. `just acceptance` exercises it with
 fixed, assessed text. [Exact snapshot sharing](doc/m4-snapshot-sharing.md) now transfers
@@ -121,7 +138,7 @@ TUI. Its decisions are scripted. The new live provider has a separate synthetic
 transport check; this reading demonstration remains a fixture-based acceptance run. See the [PRD coverage table](doc/m2-testing.md#what-this-covers) for
 implemented behavior and remaining requirements.
 
-Validation: 172 Rust tests, ten Python probe tests, thirteen disposable
+Validation: 204 Rust tests, seventeen Python probe tests, fourteen disposable
 `just acceptance` demonstrations, and the earlier daemon/TUI smoke test covering
 crash recovery, search and source revocation. Retained results are linked from
 the [testing guide](doc/m2-testing.md).
@@ -246,15 +263,19 @@ tooling still outstanding. M2 has runnable scheduling, sleep interruption and
 reading/memory slices, reading goals, and appraised mood and current curiosity;
 current needs now cover all six drives. Semantic recall, general planning and
 model initiative remain. M3 has runnable sleep reviews, staged recall, optional dreams, self-image and bounded
-trait development, private graph projection and historical inspection; hybrid
-retrieval and richer evidence remain. M4 has directional blocks, muting, deferred creator replies and mutual-consent
+trait development, private graph projection, historical inspection and optional
+semantic search, bounded evidence expansion and triggered model recall; retrieval
+ranking and richer evidence remain. M4 has directional blocks, muting, deferred creator replies and mutual-consent
 introductions, plus scripted peer delivery with proactive consent and exchange
-limits and approved library snapshots; general messaging, draft sharing and
-relationship development remain. M5 has an
+limits, approved library snapshots and evidence-bound relationship appraisals;
+general messaging, draft sharing, richer participant registration and verified
+loss/emotion development remain. M5 has an
 initial private-writing slice; research,
 draft sharing and the remaining social work remain outstanding. M6 now has encrypted
-per-life recovery; paired experiments, sustained unattended runs and the operating
-benchmark remain outstanding. None of
+per-life recovery and an opt-in [operations runner](doc/m6-operations.md) for
+queue/generation timings, storage, budget stops and graceful restart checks.
+Paired experiments, sustained unattended runs and the operating benchmark remain
+outstanding. None of
 M1–M6 is being treated as a completed milestone.
 
 Multi-host scheduling, public network access, training, arbitrary plugins,

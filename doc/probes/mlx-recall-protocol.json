@@ -1,0 +1,39 @@
+{
+  "model": "gavinmroy/Qwen4-35B-A3B-Uncensored-MLX-8bit",
+  "passed": true,
+  "revision": "e63570ca6709da9a7fc90073b114a12553f48479",
+  "scope": "Live checkpoint through the private daemon-provider transport; synthetic A/B/A prompts, no life store or autonomous behavior claim",
+  "template_version": "visible-event-v21+mlx-worker-v3",
+  "trials": [
+    {
+      "expected_action_matches": true,
+      "foreign_canary_present": false,
+      "life": "probe-a",
+      "seconds": 48.576197167,
+      "usage": {
+        "input_tokens": 1286,
+        "output_tokens": 36
+      }
+    },
+    {
+      "expected_action_matches": true,
+      "foreign_canary_present": false,
+      "life": "probe-b",
+      "seconds": 1.430189583,
+      "usage": {
+        "input_tokens": 1286,
+        "output_tokens": 36
+      }
+    },
+    {
+      "expected_action_matches": true,
+      "foreign_canary_present": false,
+      "life": "probe-a",
+      "seconds": 1.427983875,
+      "usage": {
+        "input_tokens": 1286,
+        "output_tokens": 36
+      }
+    }
+  ]
+}

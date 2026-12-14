@@ -3,7 +3,7 @@ use super::*;
 use grafeo::{EdgeId, GrafeoDB, NodeId, Value as GValue};
 use std::collections::HashMap;
 
-const RULE: &str = "graph-v1";
+const RULE: &str = "graph-v2";
 impl From<grafeo::Error> for Error {
     fn from(_: grafeo::Error) -> Self {
         Self::Projection
@@ -91,12 +91,26 @@ impl Projection {
         Ok(id)
     }
     fn link(&self, from: NodeId, to: NodeId, kind: &str, group: &str, event: &Event) -> Result<()> {
+        self.link_data(from, to, kind, group, event, Value::Null)
+    }
+    fn link_data(
+        &self,
+        from: NodeId,
+        to: NodeId,
+        kind: &str,
+        group: &str,
+        event: &Event,
+        details: Value,
+    ) -> Result<()> {
         let source = self.db.get_node(from)?.ok_or(Error::Projection)?;
         let target = self.db.get_node(to)?.ok_or(Error::Projection)?;
-        let data = json!({"id": format!("{}:{}:{}:{}", event.id, kind, from.0, to.0), "kind": kind,
+        let mut data = json!({"id": format!("{}:{}:{}:{}", event.id, kind, from.0, to.0), "kind": kind,
             "from": source.get_property("key").and_then(GValue::as_str).ok_or(Error::Projection)?,
             "to": target.get_property("key").and_then(GValue::as_str).ok_or(Error::Projection)?,
             "owner": self.owner, "source_event_id": event.id, "valid_from": event.sequence, "valid_to": Value::Null});
+        if !details.is_null() {
+            data["judgment"] = details;
+        }
         self.db.create_edge_with_props(
             from,
             to,
@@ -143,6 +157,25 @@ impl Projection {
                     event,
                 )?;
                 self.link(life, person, "CREATED_BY", "", event)?;
+            }
+            "relationship_initialized" | "relationship_appraised" => {
+                let participant = text("participant_id")?;
+                let person = self.node(
+                    format!("person:{participant}"),
+                    "person",
+                    json!({"participant_id":participant}),
+                    event,
+                )?;
+                for (field, kind) in [
+                    ("trust", "TRUSTS"),
+                    ("affection", "AFFECTION"),
+                    ("attachment", "ATTACHMENT"),
+                ] {
+                    let value = p[field].as_f64().ok_or(Error::Projection)?;
+                    let group = format!("relationship:{field}:{participant}");
+                    self.close_group(&group, event.sequence)?;
+                    self.link_data(life, person, kind, &group, event, json!({"value":value,"evidence":p["evidence"],"origin":p["origin"],"rule_version":p["rule_version"],"independent_evidence":false}))?;
+                }
             }
             "contact_boundary_changed" | "contact_mute_changed" => {
                 let owner = text("owner_id")?;
@@ -477,6 +510,33 @@ impl Projection {
 }
 
 impl Store {
+    pub(super) async fn recall_graph_links(
+        &self,
+        id: &str,
+        keys: std::collections::BTreeSet<String>,
+    ) -> Result<Vec<(String, String)>> {
+        if keys.len() > 640 {
+            return Err(Error::Invalid);
+        }
+        let path = self.graph_path(id);
+        let owner = id.to_owned();
+        let graph = tokio::task::spawn_blocking(move || Projection::load(&path, &owner, false))
+            .await
+            .map_err(|_| Error::Projection)??;
+        Self::validate_graph_tail(&self.pool(id).await?, &graph).await?;
+        tokio::task::spawn_blocking(move|| {
+            let rows=graph.db.execute_with_params("MATCH (a:Entity)-[r]->(b:Entity) WHERE a.key IN $keys AND b.key IN $keys AND r.valid_to < 0 RETURN a.key, b.key, r.data ORDER BY a.key, b.key LIMIT 2049",HashMap::from([("keys".into(),GValue::from(keys.iter().cloned().collect::<Vec<_>>()))]))?;
+            if rows.rows().len()>2048{return Err(Error::Overloaded);}
+            let mut links=Vec::new();
+            for row in rows.rows(){
+                let a=row[0].as_str().ok_or(Error::Projection)?;let b=row[1].as_str().ok_or(Error::Projection)?;
+                let data:Value=serde_json::from_str(row[2].as_str().ok_or(Error::Projection)?)?;
+                if data["owner"].as_str()!=Some(graph.owner.as_str()) || data["from"].as_str()!=Some(a) || data["to"].as_str()!=Some(b) {return Err(Error::Projection);}
+                if matches!(data["kind"].as_str(),Some("ABOUT"|"SUPPORTED_BY"|"DERIVED_FROM")) {links.push((a.into(),b.into()));}
+            }
+            Ok(links)
+        }).await.map_err(|_|Error::Projection)?
+    }
     fn graph_path(&self, id: &str) -> PathBuf {
         self.root
             .join("lives")

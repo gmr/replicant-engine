@@ -5,6 +5,7 @@ use std::{io::Read, path::Path};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct EngineConfig {
+    pub embedding: Option<crate::embedding::EmbeddingConfig>,
     pub local_worker: Option<crate::local_worker::WorkerLaunch>,
     pub context_tokens: usize,
     pub max_output_tokens: usize,
@@ -18,6 +19,7 @@ pub struct EngineConfig {
 impl Default for EngineConfig {
     fn default() -> Self {
         Self {
+            embedding: None,
             local_worker: None,
             context_tokens: 32768,
             max_output_tokens: 1024,
@@ -46,6 +48,8 @@ pub enum ConfigError {
         "local_worker requires an absolute executable path, model identity, revision and bounded arguments"
     )]
     Worker,
+    #[error("invalid local embedding worker configuration")]
+    Embedding,
     #[error("timeout_ms must be between 1 and 300000")]
     Timeout,
     #[error("max_pending_inputs must be between 1 and 1024")]
@@ -81,6 +85,13 @@ impl EngineConfig {
         }
     }
     pub fn validate(&self) -> Result<(), ConfigError> {
+        if self
+            .embedding
+            .as_ref()
+            .is_some_and(|encoder| encoder.validate().is_err())
+        {
+            return Err(ConfigError::Embedding);
+        }
         if self
             .local_worker
             .as_ref()

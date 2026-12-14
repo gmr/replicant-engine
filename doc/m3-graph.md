@@ -12,7 +12,7 @@ opinions, the earlier view, zero projection lag and an identical rebuild.
 
 ## Projection and recovery
 
-Life schema 17 adds a checkpoint. `graph-v1` projects life, creator, granted work,
+Life schema 17 adds a checkpoint. Current `graph-v2` projects life, creator, granted work,
 encounter, opinion, reflection, remembered dream, goal/outcome, draft revision,
 memory review and development records. Typed edges preserve source events and
 ownership. Directional contact blocks and mutes, current opinions, source access and active goals have validity
@@ -20,6 +20,11 @@ intervals in journal sequence space. Previous opinions remain inspectable;
 revising an opinion does not rewrite its history. Draft nodes expose revision
 metadata and provenance, not a second copy of draft bodies. Dreams retain only
 the remembered fragment and explicit non-independent provenance.
+
+`graph-v2` adds independent TRUSTS, AFFECTION and ATTACHMENT intervals, including
+numeric judgment values and appraisal evidence. CREATED_BY stays immutable when
+trust changes. Existing `graph-v1` snapshots require `rebuild-graph`; the private
+SQLite journal remains available throughout.
 
 The worker applies at most 100 events per life in each maintenance pass. Native
 graph work runs outside SQLite transactions. A private temporary snapshot is
