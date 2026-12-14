@@ -1329,7 +1329,8 @@
           "latest_outcome",
           "inference_limits",
           "next_wake_active_ms",
-          "sleep"
+          "sleep",
+          "affect"
         ],
         "properties": {
           "life_id": {
@@ -1530,6 +1531,9 @@
                 "$ref": "#/components/schemas/SleepStatus"
               }
             ]
+          },
+          "affect": {
+            "$ref": "#/components/schemas/AffectStatus"
           }
         }
       },
@@ -1969,6 +1973,76 @@
               10,
               64
             ]
+          }
+        }
+      },
+      "AffectStatus": {
+        "type": "object",
+        "description": "Read-only projection of mood and current curiosity using active time. Seed sensitivities remain fixed; only observer/operator status exposes numeric state. Initialization is baseline mood and curiosity unmet need 0.5.",
+        "required": [
+          "rule_version",
+          "mood",
+          "curiosity",
+          "updated_active_ms",
+          "projected_active_ms"
+        ],
+        "properties": {
+          "rule_version": {
+            "const": "reading-affect-v1"
+          },
+          "mood": {
+            "type": "object",
+            "required": [
+              "valence",
+              "arousal"
+            ],
+            "properties": {
+              "valence": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "arousal": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            }
+          },
+          "curiosity": {
+            "type": "object",
+            "required": [
+              "sensitivity",
+              "unmet_need",
+              "pressure"
+            ],
+            "properties": {
+              "sensitivity": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "unmet_need": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "pressure": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            }
+          },
+          "updated_active_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Last persisted initialization or appraisal; reads do not advance this anchor."
+          },
+          "projected_active_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Active time used to settle mood for this response."
           }
         }
       }

@@ -20,6 +20,7 @@ fn response(job: &Job, seconds: Option<u64>) -> Response {
         life_id: job.life_id.clone(),
         epoch: job.epoch as u64,
         decision: Decision {
+            appraisal: None,
             action: Action::Wait {},
             note: "private note".into(),
             next_wake_seconds: seconds,
@@ -494,7 +495,7 @@ async fn failed_first_wake_insert_rolls_back_creation_and_retry_completes_once()
     );
     let pool = sqlx::SqlitePool::connect(&url).await.unwrap();
     // Leave an empty initialized life database, as an interrupted create can do.
-    sqlx::raw_sql("DELETE FROM scheduled_wakes; DELETE FROM events; DELETE FROM lifecycle; DELETE FROM identity; CREATE TRIGGER reject_first_wake BEFORE INSERT ON scheduled_wakes BEGIN SELECT RAISE(ABORT, 'injected schedule failure'); END;")
+    sqlx::raw_sql("DELETE FROM scheduled_wakes; DELETE FROM events; DELETE FROM affect; DELETE FROM lifecycle; DELETE FROM identity; CREATE TRIGGER reject_first_wake BEFORE INSERT ON scheduled_wakes BEGIN SELECT RAISE(ABORT, 'injected schedule failure'); END;")
         .execute(&pool).await.unwrap();
     pool.close().await;
     let store = Store::open(dir.path()).await.unwrap();
@@ -511,7 +512,13 @@ async fn failed_first_wake_insert_rolls_back_creation_and_retry_completes_once()
     );
     assert!(store.list(&owner()).await.unwrap().is_empty());
     let pool = sqlx::SqlitePool::connect(&url).await.unwrap();
-    for table in ["identity", "lifecycle", "events", "scheduled_wakes"] {
+    for table in [
+        "identity",
+        "lifecycle",
+        "events",
+        "scheduled_wakes",
+        "affect",
+    ] {
         let count: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
             .fetch_one(&pool)
             .await

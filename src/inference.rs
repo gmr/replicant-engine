@@ -59,7 +59,18 @@ pub struct Request {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+pub struct Appraisal {
+    pub encounter_id: String,
+    pub valence_impulse: f64,
+    pub arousal_impulse: f64,
+    pub curiosity_delta: f64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Decision {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appraisal: Option<Appraisal>,
     pub action: Action,
     pub note: String,
     pub next_wake_seconds: Option<u64>,
@@ -196,6 +207,7 @@ impl Provider for ScriptedProvider {
 
 pub fn fixture_decision(recipient: &str) -> Decision {
     Decision {
+        appraisal: None,
         action: Action::Send {
             recipient: recipient.into(),
             body: "Scripted provider: I received your message.".into(),
@@ -229,6 +241,7 @@ impl Provider for FixtureProvider {
             .ok_or(InferenceError::InvalidRequest)?;
         let decision = if context.get("wake").is_some() && context.get("message").is_none() {
             Decision {
+                appraisal: None,
                 action: Action::Wait {},
                 note: String::new(),
                 next_wake_seconds: None,

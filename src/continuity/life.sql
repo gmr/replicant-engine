@@ -128,4 +128,21 @@ CREATE TABLE IF NOT EXISTS reflection_sources (
     encounter_id TEXT NOT NULL REFERENCES encounters(encounter_id),
     PRIMARY KEY (reflection_id, encounter_id)
 );
-PRAGMA user_version = 7;
+CREATE TABLE IF NOT EXISTS affect (
+    life_id TEXT PRIMARY KEY REFERENCES identity(life_id),
+    valence REAL NOT NULL CHECK (valence BETWEEN -1 AND 1),
+    arousal REAL NOT NULL CHECK (arousal BETWEEN 0 AND 1),
+    curiosity_need REAL NOT NULL CHECK (curiosity_need BETWEEN 0 AND 1),
+    updated_active_ms INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS appraisals (
+    encounter_id TEXT PRIMARY KEY REFERENCES encounters(encounter_id),
+    decision_id TEXT NOT NULL UNIQUE REFERENCES inbox(receipt_id),
+    active_ms INTEGER NOT NULL,
+    appraisal TEXT NOT NULL,
+    rule_version TEXT NOT NULL
+);
+INSERT OR IGNORE INTO affect (life_id, valence, arousal, curiosity_need, updated_active_ms)
+SELECT life_id, json_extract(expanded_seed, '$.mood.baseline_valence'), json_extract(expanded_seed, '$.mood.baseline_arousal'), 0.5, active_ms
+FROM identity JOIN lifecycle USING (life_id);
+PRAGMA user_version = 8;

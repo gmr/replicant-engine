@@ -53,6 +53,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let opinions = store.inspect_memories(&owner, &life.id, None).await?;
     let decisions = store.inspect_decisions(&owner, &life.id, 0).await?;
     let status = store.inspect_status(&owner, &life.id).await?;
+    let appraisals = events
+        .iter()
+        .filter(|e| e.kind == "appraisal_applied")
+        .count();
+    assert_eq!(appraisals, 2);
+    assert!(
+        (status["affect"]["curiosity"]["unmet_need"]
+            .as_f64()
+            .expect("need")
+            - 0.45)
+            .abs()
+            < 1e-9
+    );
     assert_eq!(reads, 2);
     assert_eq!(opinions["items"].as_array().expect("items").len(), 3);
     assert_eq!(
@@ -73,6 +86,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "reads": reads, "memories": opinions["items"], "decision_kinds": decisions.iter().map(|d| d["action_kind"].clone()).collect::<Vec<_>>(),
             "restarts": 1, "messages": events.iter().filter(|e| e.kind == "message").count(),
             "final_work_state": status["work_state"], "reserved_tokens": status["budget"]["reserved"],
+            "appraisals": appraisals, "final_affect": status["affect"],
             "semantic_recall": false, "passed": true
         }))?
     );

@@ -1,0 +1,38 @@
+{
+  "scope": "Real loopback reading-demo daemon and TUI; disposable data; no live model",
+  "decision_kinds": [
+    "read",
+    "opinion",
+    "read",
+    "opinion",
+    "reflect",
+    "wait"
+  ],
+  "reads": 2,
+  "opinions": 2,
+  "reflections": 1,
+  "appraisals": 2,
+  "final_affect": {
+    "curiosity": {
+      "pressure": 0.36,
+      "sensitivity": 0.8,
+      "unmet_need": 0.44999999999999996
+    },
+    "mood": {
+      "arousal": 0.3097451054561799,
+      "valence": 0.10016964415017265
+    },
+    "projected_active_ms": 23165,
+    "rule_version": "reading-affect-v1",
+    "updated_active_ms": 12088
+  },
+  "tui_affect_rendered": true,
+  "messages": 0,
+  "sigkill_restarts": 1,
+  "paused_time_preserved": true,
+  "lexical_search_hits": 1,
+  "tui_library_memories_search_rendered": true,
+  "tui_revoke_removed_recall": true,
+  "final_work_state_before_revoke": "idle",
+  "passed": true
+}

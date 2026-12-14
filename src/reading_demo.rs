@@ -55,6 +55,7 @@ impl Provider for ReadingProvider {
             });
         let read = &context["reading"]["read_result"];
         let mut decision = Decision {
+            appraisal: None,
             action: Action::Wait {},
             note: String::new(),
             next_wake_seconds: None,
@@ -66,6 +67,15 @@ impl Provider for ReadingProvider {
                     .ok_or(InferenceError::InvalidRequest)?,
             );
         } else if permitted && read["work_id"] == work.work_id && read["revision"] == revision {
+            decision.appraisal = Some(inference::Appraisal {
+                encounter_id: read["encounter_id"]
+                    .as_str()
+                    .ok_or(InferenceError::InvalidRequest)?
+                    .into(),
+                valence_impulse: if opinions == 0 { -0.2 } else { 0.2 },
+                arousal_impulse: if opinions == 0 { 0.2 } else { -0.1 },
+                curiosity_delta: if opinions == 0 { 0.2 } else { -0.25 },
+            });
             decision.action = Action::Opinion {
                 work_id: work.work_id, revision,
                 encounter_id: read["encounter_id"].as_str().ok_or(InferenceError::InvalidRequest)?.into(),
