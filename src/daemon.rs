@@ -103,6 +103,11 @@ impl App {
                 encoder.shutdown().await;
             })
         });
+        let brave = self
+            .store
+            .brave_enabled()
+            .then(crate::brave::Brave::from_env)
+            .flatten();
         let mut next_projection = tokio::time::Instant::now();
         loop {
             if self.shutdown.is_cancelled() {
@@ -126,7 +131,17 @@ impl App {
                     } else {
                         self.store.inference_request(&job).await
                     };
-                    if let Ok(request) = request {
+                    if let Ok(mut request) = request {
+                        if self
+                            .store
+                            .attach_public_search(&job, &mut request, brave.as_ref(), &cancel)
+                            .await
+                            .is_err()
+                        {
+                            let _ = self.store.release(&job).await;
+                            *self.active.lock().await = None;
+                            continue;
+                        }
                         let timeout = Duration::from_millis(request.profile.timeout_ms);
                         // Enforce cancellation/deadlines even if an adapter ignores them.
                         let result = tokio::select! {

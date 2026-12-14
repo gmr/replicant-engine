@@ -140,7 +140,7 @@ TUI. Its decisions are scripted. The new live provider has a separate synthetic
 transport check; this reading demonstration remains a fixture-based acceptance run. See the [PRD coverage table](doc/m2-testing.md#what-this-covers) for
 implemented behavior and remaining requirements.
 
-Validation: 219 Rust tests, seventeen Python probe tests, fourteen disposable
+Validation: 223 Rust tests, seventeen Python probe tests, fourteen disposable
 `just acceptance` demonstrations, and the earlier daemon/TUI smoke test covering
 crash recovery, search and source revocation. Retained results are linked from
 the [testing guide](doc/m2-testing.md).
@@ -174,6 +174,9 @@ Private reasoning is excluded. Chat shows delivered messages only. The scripted
 provider acknowledges messages. Configure MLX or Basalt to enable direct
 model-written replies to the creator.
 [Live creator chat setup](doc/creator-chat.md)
+
+Use `/search <public topic>` in creator chat when Brave Search is enabled.
+[Brave Search setup](doc/brave-search.md)
 
 For remote inference, see [Using Basalt](doc/basalt.md).
 
@@ -288,9 +291,9 @@ ranking and richer evidence remain. M4 has directional blocks, muting, deferred 
 introductions, plus scripted peer delivery with proactive consent and exchange
 limits, approved library snapshots and evidence-bound relationship appraisals;
 general messaging, draft sharing, richer participant registration and verified
-loss/emotion development remain. M5 has an
-initial private-writing slice; research,
-draft sharing and the remaining social work remain outstanding. M6 now has encrypted
+loss/emotion development remain. M5 has private writing and creator-requested
+Brave Search. Autonomous research, URL fetching, knowledge portability and draft
+sharing remain outstanding. M6 now has encrypted
 per-life recovery and an opt-in [operations runner](doc/m6-operations.md) for
 queue/generation timings, storage, budget stops and graceful restart checks.
 Paired experiments, sustained unattended runs and the operating benchmark remain

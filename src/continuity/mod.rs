@@ -17,6 +17,7 @@ mod peers;
 pub use peers::PEER_FIXTURE_MESSAGE;
 mod reading;
 mod relationships;
+mod research;
 mod review;
 mod scheduler;
 mod semantic;
@@ -265,7 +266,7 @@ impl Store {
             file.sync_all()?;
             bytes
         };
-        let host = connect(&root.join("host.sqlite"), include_str!("host.sql"), 2).await?;
+        let host = connect(&root.join("host.sqlite"), include_str!("host.sql"), 3).await?;
         let mut lives = BTreeMap::new();
         for entry in std::fs::read_dir(root.join("lives"))? {
             let entry = entry?;

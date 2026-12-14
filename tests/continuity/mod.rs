@@ -211,7 +211,22 @@ async fn idempotency_scope_tombstone_and_private_payload_isolation() {
             .fetch_all(&host)
             .await
             .unwrap();
-    assert_eq!(names.len(), 4);
+    assert_eq!(names.len(), 5);
+    let search_columns: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM pragma_table_info('brave_calls') ORDER BY cid")
+            .fetch_all(&host)
+            .await
+            .unwrap();
+    assert_eq!(
+        search_columns,
+        [
+            "receipt_id",
+            "life_id",
+            "active_hour",
+            "wall_day",
+            "outcome"
+        ]
+    );
     assert!(names.contains(&"token_reservations".to_string()));
     assert!(names.contains(&"budget_clock".to_string()));
 }

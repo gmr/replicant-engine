@@ -5,6 +5,7 @@ use std::{io::Read, path::Path};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct EngineConfig {
+    pub brave_search: Option<BraveSearchConfig>,
     pub embedding: Option<crate::embedding::EmbeddingConfig>,
     // Read older config files and backup manifests without retaining reviewer settings.
     #[doc(hidden)]
@@ -21,9 +22,17 @@ pub struct EngineConfig {
     pub life_tokens_per_active_hour: i64,
     pub host_tokens_per_wall_hour: i64,
 }
+/// Presence enables creator-requested research with persisted chat answers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BraveSearchConfig {
+    pub allow_persisted_answers: bool,
+}
+
 impl Default for EngineConfig {
     fn default() -> Self {
         Self {
+            brave_search: None,
             embedding: None,
             creator_chat_review: (),
             basalt: None,

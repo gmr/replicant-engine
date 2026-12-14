@@ -22,4 +22,13 @@ CREATE TABLE IF NOT EXISTS token_reservations (
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE INDEX IF NOT EXISTS host_token_hour ON token_reservations(wall_hour);
-PRAGMA user_version = 2;
+CREATE TABLE IF NOT EXISTS brave_calls (
+    receipt_id TEXT PRIMARY KEY,
+    life_id TEXT NOT NULL,
+    active_hour INTEGER NOT NULL,
+    wall_day INTEGER NOT NULL,
+    outcome TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS brave_life_hour ON brave_calls(life_id, active_hour);
+CREATE INDEX IF NOT EXISTS brave_wall_day ON brave_calls(wall_day);
+PRAGMA user_version = 3;
