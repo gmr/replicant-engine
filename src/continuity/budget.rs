@@ -17,7 +17,7 @@ impl Store {
         .await?;
         tx.commit().await?;
         Ok(
-            json!({"unit": "fixture_byte_tokens", "limit": self.config.host_tokens_per_wall_hour,
+            json!({"unit": self.token_unit(), "limit": self.config.host_tokens_per_wall_hour,
             "reserved": reserved, "remaining": (self.config.host_tokens_per_wall_hour - reserved).max(0),
             "reservation_per_attempt": self.config.reservation(), "wall_hour": hour,
             "next_window_unix_ms": (hour + 1) * 3_600_000}),

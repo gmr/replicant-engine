@@ -94,7 +94,7 @@ impl Store {
             "epoch": life.epoch, "sequence": life.sequence, "active_ms": active_ms,
             "next_wake_active_ms": next_wake, "sleep": sleep, "sleep_review": sleep_review, "dream": dream, "development": development, "graph": graph, "contacts": contacts, "contact_waiting": contact_waiting, "drives": drives, "affect": affect, "rest": rest, "daily_routine": daily_routine,
             "work_state": work_state, "queue": {"pending": pending, "processing": processing, "delayed": delayed, "next_retry_active_ms": next_retry},
-            "budget": {"unit": "fixture_byte_tokens", "limit": self.config.life_tokens_per_active_hour,
+            "budget": {"unit": self.token_unit(), "limit": self.config.life_tokens_per_active_hour,
                 "reserved": reserved, "remaining": remaining, "reservation_per_attempt": self.config.reservation(),
                 "active_hour": active_hour, "next_window_active_ms": (active_hour + 1) * 3_600_000},
             "inference_limits": {"context_tokens": self.config.context_tokens, "max_output_tokens": self.config.max_output_tokens, "timeout_ms": self.config.timeout_ms, "max_inference_attempts": self.config.max_inference_attempts, "retry_backoff_ms": self.config.retry_backoff_ms, "max_pending_inputs": self.config.max_pending_inputs},

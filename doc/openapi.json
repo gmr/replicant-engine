@@ -18,11 +18,34 @@
   "paths": {
     "/v1/health": {
       "get": {
-        "summary": "Liveness and fixture provider",
+        "summary": "Liveness and selected provider",
         "parameters": [],
         "responses": {
           "200": {
-            "description": "Committed result or authorized snapshot"
+            "description": "Committed result or authorized snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "status",
+                    "provider"
+                  ],
+                  "properties": {
+                    "status": {
+                      "const": "ok"
+                    },
+                    "provider": {
+                      "enum": [
+                        "scripted-fixture",
+                        "scripted-reading-demo",
+                        "local-worker"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
           },
           "400": {
             "description": "Invalid request/cursor"
@@ -2278,7 +2301,10 @@
             ],
             "properties": {
               "unit": {
-                "const": "fixture_byte_tokens"
+                "enum": [
+                  "fixture_byte_tokens",
+                  "checkpoint_tokens"
+                ]
               },
               "limit": {
                 "type": "integer",
@@ -2549,7 +2575,10 @@
         ],
         "properties": {
           "unit": {
-            "const": "fixture_byte_tokens"
+            "enum": [
+              "fixture_byte_tokens",
+              "checkpoint_tokens"
+            ]
           },
           "limit": {
             "type": "integer",

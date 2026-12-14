@@ -12,3 +12,5 @@ pub mod daemon;
 pub mod tui;
 
 pub mod reading_demo;
+
+pub mod local_worker;

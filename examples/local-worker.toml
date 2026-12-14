@@ -1,0 +1,15 @@
+# Copy to a NEW test store as engine.toml and replace every /ABSOLUTE path.
+# Keep verification + cold model load within the request deadline.
+context_tokens = 16384
+max_output_tokens = 512
+timeout_ms = 300000
+
+[local_worker]
+executable = "/usr/bin/python3"
+arguments = [
+  "/ABSOLUTE/replicant-engine/scripts/probes/launch_mlx_worker.py",
+  "/ABSOLUTE/MLXModels/gavinmroy/Qwen4-35B-A3B-Uncensored-MLX-8bit",
+  "/ABSOLUTE/replicant-engine/scripts/probes/swift-mlx/.build/release/ReplicantMLXWorker",
+]
+model = "gavinmroy/Qwen4-35B-A3B-Uncensored-MLX-8bit"
+revision = "e63570ca6709da9a7fc90073b114a12553f48479"

@@ -5,6 +5,7 @@ use std::{io::Read, path::Path};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct EngineConfig {
+    pub local_worker: Option<crate::local_worker::WorkerLaunch>,
     pub context_tokens: usize,
     pub max_output_tokens: usize,
     pub timeout_ms: u64,
@@ -17,6 +18,7 @@ pub struct EngineConfig {
 impl Default for EngineConfig {
     fn default() -> Self {
         Self {
+            local_worker: None,
             context_tokens: 32768,
             max_output_tokens: 1024,
             timeout_ms: 61000,
@@ -40,6 +42,10 @@ pub enum ConfigError {
         "context_tokens must be between 2 and 1048576; max_output_tokens must be positive and smaller than context_tokens"
     )]
     Tokens,
+    #[error(
+        "local_worker requires an absolute executable path, model identity, revision and bounded arguments"
+    )]
+    Worker,
     #[error("timeout_ms must be between 1 and 300000")]
     Timeout,
     #[error("max_pending_inputs must be between 1 and 1024")]
@@ -75,6 +81,13 @@ impl EngineConfig {
         }
     }
     pub fn validate(&self) -> Result<(), ConfigError> {
+        if self
+            .local_worker
+            .as_ref()
+            .is_some_and(|worker| worker.validate().is_err())
+        {
+            return Err(ConfigError::Worker);
+        }
         if !(2..=1048576).contains(&self.context_tokens)
             || self.max_output_tokens == 0
             || self.max_output_tokens >= self.context_tokens

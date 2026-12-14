@@ -283,3 +283,9 @@ rebuildable projection. This feasibility work does not implement those stores.
 - [Pinned native architecture registry](https://github.com/oxiglade/mlx-rs/blob/f64029a0cfb778fd9fba5309e31b08c7450ddde7/mlx-lm/src/arch/mod.rs).
 
 - [Pinned patched Swift runtime](https://github.com/aleroot/mlx-swift-lm/tree/c944f3c7dff879844967e737857c3d81d886331f), inspected locally alongside Giselle's loader and resolved dependencies.
+
+The [M1 local-worker adapter](m1-local-worker.md) now reuses this pinned runtime
+for opt-in daemon inference. Its [live transport report](probes/mlx-daemon-provider.json)
+is separate from these M0 compatibility measurements. It exposes text decisions
+with thinking disabled; vision and native reasoning capture remain outside that
+initial adapter.

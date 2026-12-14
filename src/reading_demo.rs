@@ -180,6 +180,9 @@ pub async fn run(
         )?;
     }
     let store = Store::open(root).await?;
+    if store.local_worker().is_some() {
+        return Err("scripted reading demo requires fixture configuration".into());
+    }
     let token_path = root.join("operator.token");
     let token = if token_path.exists() {
         std::fs::read_to_string(&token_path)?

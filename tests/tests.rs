@@ -25,3 +25,5 @@ mod storage;
 mod peers;
 
 mod sharing;
+
+mod local_worker;

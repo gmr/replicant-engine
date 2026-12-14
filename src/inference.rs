@@ -407,3 +407,19 @@ impl Provider for FixtureProvider {
         .await
     }
 }
+
+impl<P: Provider> Provider for &P {
+    fn capabilities(&self) -> Capabilities {
+        (**self).capabilities()
+    }
+    fn count_tokens(&self, text: &str) -> usize {
+        (**self).count_tokens(text)
+    }
+    async fn generate(
+        &self,
+        request: Request,
+        cancellation: CancellationToken,
+    ) -> Result<Response, InferenceError> {
+        (**self).generate(request, cancellation).await
+    }
+}

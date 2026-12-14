@@ -60,3 +60,15 @@ backup life_id archive key_file data_dir="data/engine":
 # Restore into a new store, paused and without source grants or old credentials.
 restore archive key_file reasoning_key new_data_dir:
     @cargo run --locked -- restore {{quote(archive)}} {{quote(key_file)}} {{quote(reasoning_key)}} {{quote(new_data_dir)}}
+
+# Build the pinned local MLX worker (requires the Xcode Metal Toolchain).
+mlx-worker:
+    @swift build -c release --package-path scripts/probes/swift-mlx --product ReplicantMLXWorker
+
+# Opt-in synthetic live transport check; never part of offline acceptance.
+live-probe config:
+    @cargo run --locked --example live-provider -- {{quote(config)}}
+
+# Opt-in live first-wake and pause-fence test in disposable life stores.
+live-continuity config:
+    @cargo run --locked --example live-continuity -- {{quote(config)}}

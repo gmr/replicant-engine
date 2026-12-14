@@ -36,3 +36,19 @@ fn defaults_and_example_match_and_invalid_configuration_fails_closed() {
         1234
     );
 }
+
+#[test]
+fn local_worker_configuration_is_explicit_bounded_and_never_a_policy_override() {
+    for source in [
+        "[local_worker]\nexecutable='relative'\narguments=[]\nmodel='m'\nrevision='r'",
+        "[local_worker]\nexecutable='/bin/test'\narguments=[]\nmodel=''\nrevision='r'",
+        "[local_worker]\nexecutable='/bin/test'\narguments=[]\nmodel='m'\nrevision='r'\nallow_all=true",
+    ] {
+        assert!(EngineConfig::parse(source).is_err());
+    }
+    let config = EngineConfig::parse(
+        "[local_worker]\nexecutable='/bin/test'\narguments=['--local']\nmodel='m'\nrevision='r'",
+    )
+    .unwrap();
+    assert_eq!(config.local_worker.unwrap().revision, "r");
+}

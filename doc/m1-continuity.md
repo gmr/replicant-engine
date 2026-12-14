@@ -346,3 +346,8 @@ The [M2 initiative slices](m2-initiative.md) add self-scheduled follow-ups,
 wait decisions, sleep interruption and granted reading with fading recall.
 The current life schema is version 9. The [interactive testing guide](m2-testing.md)
 tracks PRD coverage and remaining work across both milestones.
+
+The optional [local MLX worker](m1-local-worker.md) now supplies real model
+decisions through the same lifecycle and budget fences. Default runs remain
+scripted. Live transport validation does not complete the broader policy or
+unattended-operation requirements.

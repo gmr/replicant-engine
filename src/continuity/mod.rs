@@ -651,6 +651,16 @@ impl Store {
         }
         Ok(value)
     }
+    pub fn local_worker(&self) -> Option<crate::local_worker::WorkerLaunch> {
+        self.config.local_worker.clone()
+    }
+    pub(super) fn token_unit(&self) -> &'static str {
+        if self.config.local_worker.is_some() {
+            "checkpoint_tokens"
+        } else {
+            "fixture_byte_tokens"
+        }
+    }
     pub async fn claim(&self) -> Result<Option<Job>> {
         let pools = self.lives.read().await.clone();
         let entries: Vec<_> = pools.iter().collect();
@@ -841,9 +851,24 @@ impl Store {
             epoch: job.epoch as u64,
             prompt,
             profile: crate::inference::Profile {
-                model: "scripted-fixture".into(),
-                revision: "scripted-v1".into(),
-                template_version: "visible-event-v19".into(),
+                model: self
+                    .config
+                    .local_worker
+                    .as_ref()
+                    .map_or("scripted-fixture", |w| w.model.as_str())
+                    .into(),
+                revision: self
+                    .config
+                    .local_worker
+                    .as_ref()
+                    .map_or("scripted-v1", |w| w.revision.as_str())
+                    .into(),
+                template_version: if self.config.local_worker.is_some() {
+                    crate::local_worker::TEMPLATE_VERSION
+                } else {
+                    "visible-event-v19"
+                }
+                .into(),
                 temperature: 0.0,
                 seed: 0,
                 context_tokens: self.config.context_tokens,
@@ -1213,7 +1238,7 @@ impl Store {
         .bind(serde_json::to_string(&response.usage)?)
         .execute(&mut *tx)
         .await?;
-        sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status) VALUES (?, 'scripted-v1', 'visible-event-v19', 'unavailable') ON CONFLICT(decision_id) DO NOTHING").bind(&job.receipt_id).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status) VALUES (?, ?, ?, 'unavailable') ON CONFLICT(decision_id) DO NOTHING").bind(&job.receipt_id).bind(self.config.local_worker.as_ref().map_or("scripted-v1",|w|w.revision.as_str())).bind(if self.config.local_worker.is_some() {crate::local_worker::TEMPLATE_VERSION} else {"visible-event-v19"}).execute(&mut *tx).await?;
         sqlx::query("UPDATE inbox SET job_status = 'done' WHERE receipt_id = ?")
             .bind(&job.receipt_id)
             .execute(&mut *tx)
