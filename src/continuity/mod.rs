@@ -1,5 +1,6 @@
 //! Durable M1 continuity. Life SQLite transactions are the authorization fence.
 mod affect;
+mod backup;
 mod budget;
 mod development;
 mod draft;
@@ -12,6 +13,7 @@ mod reading;
 mod review;
 mod scheduler;
 mod sleep;
+pub use backup::{create_backup_key, restore_backup};
 pub use reading::WorkInput;
 use std::{
     collections::BTreeMap,
@@ -76,6 +78,7 @@ pub enum Error {
     Crypto,
 }
 pub type Result<T> = std::result::Result<T, Error>;
+const LIFE_SCHEMA_VERSION: i64 = 18;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -250,7 +253,7 @@ impl Store {
             let pool = connect(
                 &entry.path().join("life.sqlite"),
                 include_str!("life.sql"),
-                18,
+                LIFE_SCHEMA_VERSION,
             )
             .await?;
             let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM identity")
@@ -441,7 +444,12 @@ impl Store {
         let dir = self.root.join("lives").join(&id);
         std::fs::create_dir_all(&dir)?;
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
-        let pool = connect(&dir.join("life.sqlite"), include_str!("life.sql"), 18).await?;
+        let pool = connect(
+            &dir.join("life.sqlite"),
+            include_str!("life.sql"),
+            LIFE_SCHEMA_VERSION,
+        )
+        .await?;
         let creator = Creator {
             id: p.actor_id.clone(),
             display_name: p.display_name.clone(),

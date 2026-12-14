@@ -1,0 +1,13 @@
+{
+  "active_time_preserved": true,
+  "draft_identical": true,
+  "encrypted_archive_bytes": 381531,
+  "graph_lag_events": 0,
+  "inference_dispatched": false,
+  "old_credential_rejected": true,
+  "passed": true,
+  "per_life_reservations_preserved": true,
+  "restored_lives": 1,
+  "restored_state": "paused",
+  "scope": "Disposable encrypted backup/restore with scripted writing; no live model"
+}

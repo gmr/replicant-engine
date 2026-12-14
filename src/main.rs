@@ -15,6 +15,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .collect::<Vec<_>>()
         .as_slice()
     {
+        ["backup-key", path] => {
+            replicant_engine::continuity::create_backup_key(Path::new(path))?;
+            println!("Backup key created. Store it separately from archives and reasoning.key.");
+        }
+        ["backup", directory, life_id, archive, key] => {
+            use replicant_engine::continuity::{Principal, Role, Store};
+            let store = Store::open(Path::new(directory)).await?;
+            let operator = Principal {
+                actor_id: "local-operator".into(),
+                display_name: "Local operator".into(),
+                role: Role::Operator,
+                life_scope: "*".into(),
+            };
+            let result = store
+                .backup_life(&operator, life_id, Path::new(archive), Path::new(key))
+                .await?;
+            store.close().await;
+            println!("{}", serde_json::to_string_pretty(&result)?);
+        }
+        ["restore", archive, key, reasoning_key, new_directory] => {
+            let result = replicant_engine::continuity::restore_backup(
+                Path::new(archive),
+                Path::new(key),
+                Path::new(reasoning_key),
+                Path::new(new_directory),
+            )
+            .await?;
+            println!("{}", serde_json::to_string_pretty(&result)?);
+        }
         ["reading-demo", directory, address] => {
             replicant_engine::reading_demo::run(Path::new(directory), address.parse()?).await?;
         }
@@ -154,7 +183,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
         [] | ["--help"] => println!(
-            "replicant-engine\n  reading-demo <new-demo-directory> <loopback-address:port>\n  init <data-dir> <new-token-file>\n  serve <data-dir> <loopback-address:port> [scripted-delay-ms]\n  tui <http://127.0.0.1:port> <token-file>\n  credential <data-dir> <role> <life-id-or-*> <actor-id> <new-token-file>\n  config-check <engine.toml>\n  seed-check <seed.toml>\n  demo\n  graph-probe <new-directory>"
+            "replicant-engine\n  backup-key <new-key-file>\n  backup <stopped-data-dir> <paused-life-id> <new-archive> <backup-key>\n  restore <archive> <backup-key> <reasoning-key> <new-data-dir>\n  reading-demo <new-demo-directory> <loopback-address:port>\n  init <data-dir> <new-token-file>\n  serve <data-dir> <loopback-address:port> [scripted-delay-ms]\n  tui <http://127.0.0.1:port> <token-file>\n  credential <data-dir> <role> <life-id-or-*> <actor-id> <new-token-file>\n  config-check <engine.toml>\n  seed-check <seed.toml>\n  demo\n  graph-probe <new-directory>"
         ),
         _ => return Err("unknown command; use --help".into()),
     }

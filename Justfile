@@ -42,3 +42,16 @@ acceptance:
     @cargo run --locked --example dream-writing
     @cargo run --locked --example development
     @cargo run --locked --example drives
+    @cargo run --locked --example backup-restore
+
+# Create a separate encryption key for per-life backups; never overwrites.
+backup-key key_file:
+    @cargo run --locked -- backup-key {{quote(key_file)}}
+
+# Pause the life and stop the daemon first. Archive one life, excluding credentials.
+backup life_id archive key_file data_dir="data/engine":
+    @cargo run --locked -- backup {{quote(data_dir)}} {{quote(life_id)}} {{quote(archive)}} {{quote(key_file)}}
+
+# Restore into a new store, paused and without source grants or old credentials.
+restore archive key_file reasoning_key new_data_dir:
+    @cargo run --locked -- restore {{quote(archive)}} {{quote(key_file)}} {{quote(reasoning_key)}} {{quote(new_data_dir)}}

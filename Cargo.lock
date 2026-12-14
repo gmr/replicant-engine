@@ -1526,6 +1526,7 @@ dependencies = [
  "grafeo",
  "http-body-util",
  "iana-time-zone",
+ "libc",
  "rand 0.8.8",
  "ratatui",
  "reqwest",
