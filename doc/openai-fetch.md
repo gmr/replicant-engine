@@ -5,16 +5,15 @@ Add this section to the store's private `engine.toml` and restart the daemon.
 ```toml
 [openai_fetch]
 api_key = "your-openai-api-key"
-model = "gpt-5.4"
-allow_persisted_answers = true
 ```
 
-Use a model your OpenAI project can access that supports page opening through
-Responses API web search. This model summarizes the page on OpenAI’s servers.
+The tool defaults to `gpt-5.4`. You can set `model` to another model your OpenAI
+project can access that supports page opening through Responses API web search. This model summarizes the page on OpenAI’s servers.
 The existing local or remote inference provider still controls the replicant. Keep the config file private. Config-check output
 and backup manifests omit API keys.
 
-Type `/fetch https://example.com/article` into creator chat. The daemon sends
+Replicants can choose public HTTPS pages to read during their own turns. You can
+also ask them to open a page in chat or use `/fetch https://example.com/article`. The daemon sends
 the explicit public HTTPS URL to OpenAI and requests a cited page summary.
 The API can open pages as part of hosted web search. The daemon requires a
 completed page-opening action and a citation matching the requested URL.
@@ -28,10 +27,10 @@ material. The raw provider response is transient. Mara's resulting chat message
 and source URL can persist in her journal. Enable this only if your settings and
 source terms permit that use.
 
-OpenAI fetch and Brave Search share the limits of two calls per life per active
-hour and twenty calls per store per UTC day. Calls are charged against the
+OpenAI fetch and Brave Search share limits of 60 calls per life per active
+hour and 1,000 calls per store per UTC day. Calls are charged against the
 local quota before dispatch, including calls interrupted by pause or shutdown.
 
-For unattended use of approved URLs, see [Autonomous activity](autonomy.md).
+See [Autonomous activity](autonomy.md) for how research wakes work.
 
 [OpenAI web search documentation](https://developers.openai.com/api/docs/guides/tools-web-search)

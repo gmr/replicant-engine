@@ -22,7 +22,7 @@ pub const LAWS: [(u8, &str); 3] = [
 ];
 
 // Increment whenever enforcement semantics change. No runtime policy overrides.
-const RULE_VERSION: &str = "m5-policy-v7";
+const RULE_VERSION: &str = "m5-policy-v8";
 
 pub fn policy_id() -> String {
     let mut hash = Sha256::new();
@@ -73,6 +73,8 @@ pub enum Action {
     Wait {},
     Research {
         grant: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input: Option<String>,
     },
     Introduce {
         left: String,

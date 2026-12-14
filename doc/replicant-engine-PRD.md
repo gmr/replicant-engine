@@ -379,7 +379,7 @@ The enforceable guarantee is that every action passes through the policy boundar
 
 Use a single logical writer per life with a bounded mailbox and a shared, fair inference queue. Serialize decisions within one life. Let different lives make progress independently. Prioritize human input with aging for unattended work. Control operations must bypass inference. Keep blocking database or native MLX calls off Tokio executor threads. Never hold a transaction across an inference or network await.
 
-Start with configurable limits of 12 autonomous decisions per active life per hour, 2 Brave calls per life per hour and 20 Brave calls per host per day. Set finite input, output, wall time and queue limits per profile. Enforce a host token budget as well as per life budgets. Count retries. After exhaustion, preserve intentions, record a reason and schedule the next eligible time. Incoming traffic has its own bounded allowance. Defaults are tuning parameters, not personality traits.
+Start with configurable limits of 12 autonomous decisions per active life per hour, 60 web-tool calls per active life per hour and 1,000 web-tool calls per host per UTC day, shared by the configured web providers. Set finite input, output, wall time and queue limits per profile. Enforce a host token budget as well as per life budgets. Count retries. After exhaustion, preserve intentions, record a reason and schedule the next eligible time. Incoming traffic has its own bounded allowance. Defaults are tuning parameters, not personality traits.
 
 | Operation | Required semantics |
 | --- | --- |

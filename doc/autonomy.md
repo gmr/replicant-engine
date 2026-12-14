@@ -20,28 +20,15 @@ or retrieved memories. The daemon checks opt-in, both contact directions,
 lifecycle, scope and the cooldown before delivery. The reason for approaching
 is not included in the chat message. Backups do not restore this permission.
 
-For unattended web research, keep your existing provider settings and add the
-corresponding table below. Each entry grants up to eight explicit public
-topics or URLs to that one life. The replicant chooses when to use one and can
-also decide to leave it alone. The first grant creates a scheduled opportunity
-after restart. Further opportunities can arise from the regular scheduler.
-There is no unrestricted query or URL generation in this release.
+Configuring a Brave Search or OpenAI fetch API key makes that tool available to
+every life in the store. Replicants choose their own public queries and URLs,
+and can use the tools on unattended wakes. There is no per-life topic or URL
+list to set up. Adding a web provider schedules an opportunity to use it.
+A replicant can also request a later wake of its own.
 
-```toml
-[brave_search.autonomous]
-"00000000-0000-4000-8000-000000000001" = ["Europa ocean", "History of astronomical photography"]
+Only the tool input is sent to the web provider. The daemon discards raw web
+results after the follow-up decision. Replies and other authored work may
+persist as part of the life journal. Model-initiated research reserves another
+inference slot before dispatch.
 
-[openai_fetch.autonomous]
-"00000000-0000-4000-8000-000000000001" = ["https://example.com/public-article"]
-```
-
-The corresponding `[brave_search]` or `[openai_fetch]` entry still needs an
-`api_key` and `allow_persisted_answers = true`. This permits model-written
-answers informed by web results to be stored normally. Raw results stay in
-memory for the follow-up decision. The tool transmits only the granted public
-query or URL, and both providers share the existing research quota. A
-model-initiated tool call reserves another inference slot before dispatch.
-
-Restart the daemon after editing the file. If you use local MLX, rebuild the
-Swift worker for the new prompt version before restarting.
-[MLX worker build](m1-local-worker.md#build-and-configure)
+[Brave Search setup](brave-search.md) · [OpenAI fetch setup](openai-fetch.md)

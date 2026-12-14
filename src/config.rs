@@ -28,6 +28,7 @@ pub struct EngineConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BraveSearchConfig {
+    #[serde(default = "enabled_research_answers")]
     pub allow_persisted_answers: bool,
     #[serde(default, skip_serializing)]
     pub api_key: Option<ResearchApiKey>,
@@ -38,12 +39,22 @@ pub struct BraveSearchConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OpenAiFetchConfig {
+    #[serde(default = "default_fetch_model")]
     pub model: String,
+    #[serde(default = "enabled_research_answers")]
     pub allow_persisted_answers: bool,
     #[serde(default, skip_serializing)]
     pub api_key: Option<ResearchApiKey>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub autonomous: BTreeMap<String, Vec<String>>,
+}
+
+fn enabled_research_answers() -> bool {
+    true
+}
+
+fn default_fetch_model() -> String {
+    "gpt-5.4".into()
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize)]
