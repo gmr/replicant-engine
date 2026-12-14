@@ -40,7 +40,7 @@ last timeline or decision view. Global operators can use `host` to inspect the
 shared inference allowance. `pending` lists mutations whose outcome is unknown;
 `retry <id>` resends the original request safely within the current TUI session.
 
-The daemon runs a fixed reply provider through the bounded inference interface.
+By default, the daemon runs a fixed reply provider through the bounded inference interface.
 Durable host and per-life token reservations, bounded retries, recorded decisions
 and failure events keep
 continuity testable independently of model support. The [M1 guide](doc/m1-continuity.md)
@@ -54,6 +54,18 @@ Local granted reading, encounter-linked opinions and bounded recall with seeded
 decay now run through the policy boundary. External effects, semantic recall,
 sleep-pressure routines, changing drives and general model initiative remain
 unimplemented.
+
+The current acceptance slice is **read → opinion → revisit → revised opinion →
+silence**, available with `just demo` and `just demo-tui`. It survives pause and
+daemon restart and exposes granted sources, memories and lexical search in the
+TUI. Its decisions are scripted; live-model behavior has not been validated in
+the daemon. See the [PRD coverage table](doc/m2-testing.md#what-this-covers) for
+implemented behavior and remaining requirements.
+
+Validation for this slice: 69 Rust tests, six Python probe tests, both disposable
+`just acceptance` demonstrations, and a real daemon/TUI smoke test covering
+crash recovery, search and source revocation. Retained results are linked from
+the [testing guide](doc/m2-testing.md).
 
 ```sh
 just compile
@@ -166,6 +178,13 @@ hardware, model weights or live API keys; real inference and search are opt-in
 integration runs. The PRD defines the full invariant suite and paired experiment.
 A working engine with no detectable behavioral effect is a valid, inconclusive
 experimental result.
+
+Current progress: M0 feasibility is complete. M1 has runnable continuity,
+isolation and operational controls, with broader policy evidence and operational
+tooling still outstanding. M2 has runnable scheduling, sleep interruption and
+reading/memory slices; mutable mood and drives, goals, reflection and general
+model initiative remain. M3–M6 are planned, with only supporting foundations
+implemented. Neither M1 nor M2 is being treated as a completed milestone.
 
 Multi-host scheduling, public network access, training, arbitrary plugins,
 external messaging, self-installing tools and a graphical desktop client are

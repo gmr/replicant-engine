@@ -340,5 +340,7 @@ server acceptance, followed by a TUI retry returning the original receipt with
 one input event. It also covers two forced daemon restarts and operational TUI
 views. Pause took 1.88 ms in that disposable local run, not a latency guarantee.
 
-The initial [M2 scheduler slice](m2-initiative.md) adds self-scheduled follow-ups
-and wait decisions. Its additive life schema is version 6.
+The [M2 initiative slices](m2-initiative.md) add self-scheduled follow-ups,
+wait decisions, sleep interruption and granted reading with fading recall.
+The current life schema is version 6. The [interactive testing guide](m2-testing.md)
+tracks PRD coverage and remaining work across both milestones.

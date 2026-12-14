@@ -1,12 +1,16 @@
-# M2 initiative: scheduled follow-ups
+# M2 initiative: scheduling, sleep and reading
 
-This is the first scheduler slice, not a completed M2 milestone. An approved
-structured decision can now request a future wake and later choose silence with
-no client connected. The default daemon still uses a deterministic fixture; it
-replies to incoming messages and waits quietly on scheduled wakes. It does not
-spontaneously propose follow-ups.
+M2 now has runnable slices for scheduled follow-ups, durable sleep and creator
+interruption, granted reading, encounter-linked opinions and fading recall. It
+is not a completed milestone. An approved structured decision can request a
+future wake and later choose silence with no client connected. The default
+daemon uses a deterministic fixture that replies to incoming messages and waits
+quietly on scheduled wakes. The separate `just demo` provider reads a story,
+revisits it, revises its opinion and chooses silence using scripted decisions.
+See the [testing guide and PRD coverage table](m2-testing.md) for the interactive
+walkthrough, retained results and remaining requirements.
 
-Run the disposable offline demonstration:
+Run the focused disposable offline scheduler demonstration:
 
 ```sh
 cargo run --locked --offline --example scheduled-wake
