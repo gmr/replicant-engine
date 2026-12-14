@@ -6,6 +6,7 @@ use std::{io::Read, path::Path};
 #[serde(default, deny_unknown_fields)]
 pub struct EngineConfig {
     pub brave_search: Option<BraveSearchConfig>,
+    pub openai_fetch: Option<OpenAiFetchConfig>,
     pub embedding: Option<crate::embedding::EmbeddingConfig>,
     // Read older config files and backup manifests without retaining reviewer settings.
     #[doc(hidden)]
@@ -27,12 +28,44 @@ pub struct EngineConfig {
 #[serde(deny_unknown_fields)]
 pub struct BraveSearchConfig {
     pub allow_persisted_answers: bool,
+    #[serde(default, skip_serializing)]
+    pub api_key: Option<ResearchApiKey>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OpenAiFetchConfig {
+    pub model: String,
+    pub allow_persisted_answers: bool,
+    #[serde(default, skip_serializing)]
+    pub api_key: Option<ResearchApiKey>,
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[serde(transparent)]
+pub struct ResearchApiKey(String);
+
+impl std::fmt::Debug for ResearchApiKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("[redacted]")
+    }
+}
+
+impl ResearchApiKey {
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    fn valid(&self) -> bool {
+        !self.0.is_empty() && self.0.len() <= 512 && self.0.bytes().all(|b| b.is_ascii_graphic())
+    }
 }
 
 impl Default for EngineConfig {
     fn default() -> Self {
         Self {
             brave_search: None,
+            openai_fetch: None,
             embedding: None,
             creator_chat_review: (),
             basalt: None,
@@ -56,6 +89,8 @@ pub enum ConfigError {
     TooLarge,
     #[error("invalid engine TOML configuration (check field names and value types)")]
     Syntax,
+    #[error("invalid research API key or OpenAI fetch model")]
+    Research,
     #[error(
         "context_tokens must be between 2 and 1048576; max_output_tokens must be positive and smaller than context_tokens"
     )]
@@ -105,6 +140,21 @@ impl EngineConfig {
         }
     }
     pub fn validate(&self) -> Result<(), ConfigError> {
+        if self
+            .brave_search
+            .as_ref()
+            .and_then(|c| c.api_key.as_ref())
+            .is_some_and(|k| !k.valid())
+            || self.openai_fetch.as_ref().is_some_and(|c| {
+                c.model.trim().is_empty()
+                    || c.model.len() > 128
+                    || c.model.chars().any(char::is_control)
+                    || c.api_key.as_ref().is_some_and(|k| !k.valid())
+            })
+        {
+            return Err(ConfigError::Research);
+        }
+
         if let Some(config) = &self.basalt
             && (self.local_worker.is_some() || !config.valid())
         {

@@ -103,11 +103,7 @@ impl App {
                 encoder.shutdown().await;
             })
         });
-        let brave = self
-            .store
-            .brave_enabled()
-            .then(crate::brave::Brave::from_env)
-            .flatten();
+        let research = self.store.research_clients();
         let mut next_projection = tokio::time::Instant::now();
         loop {
             if self.shutdown.is_cancelled() {
@@ -134,7 +130,7 @@ impl App {
                     if let Ok(mut request) = request {
                         if self
                             .store
-                            .attach_public_search(&job, &mut request, brave.as_ref(), &cancel)
+                            .attach_public_research(&job, &mut request, &research, &cancel)
                             .await
                             .is_err()
                         {

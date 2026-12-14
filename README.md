@@ -140,7 +140,7 @@ TUI. Its decisions are scripted. The new live provider has a separate synthetic
 transport check; this reading demonstration remains a fixture-based acceptance run. See the [PRD coverage table](doc/m2-testing.md#what-this-covers) for
 implemented behavior and remaining requirements.
 
-Validation: 223 Rust tests, seventeen Python probe tests, fourteen disposable
+Validation: 225 Rust tests, seventeen Python probe tests, fourteen disposable
 `just acceptance` demonstrations, and the earlier daemon/TUI smoke test covering
 crash recovery, search and source revocation. Retained results are linked from
 the [testing guide](doc/m2-testing.md).
@@ -175,10 +175,23 @@ provider acknowledges messages. Configure MLX or Basalt to enable direct
 model-written replies to the creator.
 [Live creator chat setup](doc/creator-chat.md)
 
-Use `/search <public topic>` in creator chat when Brave Search is enabled.
-[Brave Search setup](doc/brave-search.md)
+Use `/search <public topic>` in creator chat for Brave Search and
+`/fetch <public HTTPS URL>` for OpenAI page summaries. Enable either tool in the
+store's private `engine.toml` and restart the daemon.
 
-For remote inference, see [Using Basalt](doc/basalt.md).
+```toml
+[brave_search]
+api_key = "your-brave-search-key"
+allow_persisted_answers = true
+
+[openai_fetch]
+api_key = "your-openai-api-key"
+model = "gpt-5.4"
+allow_persisted_answers = true
+```
+
+Keep keys in the local store. Config-check output and backups omit them.
+[Brave Search setup](doc/brave-search.md) · [OpenAI fetch setup](doc/openai-fetch.md)
 
 To tune inference limits, copy `examples/engine.toml` to `data/engine/engine.toml`,
 edit it, and run `just config-check data/engine/engine.toml` before restarting the
@@ -292,8 +305,8 @@ introductions, plus scripted peer delivery with proactive consent and exchange
 limits, approved library snapshots and evidence-bound relationship appraisals;
 general messaging, draft sharing, richer participant registration and verified
 loss/emotion development remain. M5 has private writing and creator-requested
-Brave Search. Autonomous research, URL fetching, knowledge portability and draft
-sharing remain outstanding. M6 now has encrypted
+Brave Search and OpenAI page summaries. Autonomous research, knowledge
+portability and draft sharing remain outstanding. M6 now has encrypted
 per-life recovery and an opt-in [operations runner](doc/m6-operations.md) for
 queue/generation timings, storage, budget stops and graceful restart checks.
 Paired experiments, sustained unattended runs and the operating benchmark remain

@@ -466,7 +466,7 @@ pub fn draw(frame: &mut Frame, chat: &Chat) {
     let mut lines = Vec::<Line>::new();
     let hint = if chat.help {
         Some(
-            "F3 closes help. F2 opens advanced commands.\nTab switches focus. ↑ ↓ selects a life.\nEnter sends. Ctrl+J inserts a new line.\n/search <public topic> asks for web research when enabled.\nPgUp / PgDn scroll. Ctrl+R retries an uncertain send.\nF4 toggles activity for operators and observers. Private reasoning is excluded.\nCtrl+Q exits.",
+            "F3 closes help. F2 opens advanced commands.\nTab switches focus. ↑ ↓ selects a life.\nEnter sends. Ctrl+J inserts a new line.\n/search <public topic> and /fetch <public HTTPS URL> use enabled web tools.\nPgUp / PgDn scroll. Ctrl+R retries an uncertain send.\nF4 toggles activity for operators and observers. Private reasoning is excluded.\nCtrl+Q exits.",
         )
     } else if life.is_none() {
         Some("Use F2 and type create examples/mara.toml to get started.")

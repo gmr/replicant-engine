@@ -73,3 +73,35 @@ fn optional_embedding_config_validates_dimension_timeout_and_identity() {
         assert!(EngineConfig::parse(&invalid).is_err());
     }
 }
+
+#[test]
+fn web_tool_api_keys_are_readable_but_omitted_from_exports_and_debug() {
+    let source = r#"
+[brave_search]
+allow_persisted_answers = true
+api_key = "brave-fixture-secret"
+
+[openai_fetch]
+allow_persisted_answers = true
+model = "test-model"
+api_key = "openai-fixture-secret"
+"#;
+    let config = EngineConfig::parse(source).unwrap();
+    assert!(config.brave_search.as_ref().unwrap().api_key.is_some());
+    assert!(config.openai_fetch.as_ref().unwrap().api_key.is_some());
+    let exported = toml::to_string(&config).unwrap();
+    assert!(exported.contains("test-model"));
+    for text in [
+        &exported,
+        &serde_json::to_string(&config).unwrap(),
+        &format!("{config:?}"),
+    ] {
+        assert!(!text.contains("fixture-secret"));
+    }
+    let restored = EngineConfig::parse(&exported).unwrap();
+    assert!(restored.brave_search.unwrap().api_key.is_none());
+    assert!(restored.openai_fetch.unwrap().api_key.is_none());
+    assert!(
+        EngineConfig::parse(&source.replace("brave-fixture-secret", "invalid whitespace")).is_err()
+    );
+}

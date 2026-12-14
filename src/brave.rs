@@ -1,11 +1,10 @@
 //! Fixed-endpoint public search. Result excerpts live only in the current request.
+use crate::research_http::{research_client, research_response};
 use reqwest::{Client, Url, header::HeaderValue};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::time::Duration;
 
 const ENDPOINT: &str = "https://api.search.brave.com/res/v1/llm/context";
-const MAX_RESPONSE_BYTES: usize = 128 * 1024;
 
 pub(crate) struct Brave {
     client: Client,
@@ -13,19 +12,13 @@ pub(crate) struct Brave {
 }
 
 impl Brave {
-    pub(crate) fn from_env() -> Option<Self> {
-        let mut key = HeaderValue::from_str(&std::env::var("BRAVE_SEARCH_API_KEY").ok()?).ok()?;
+    pub(crate) fn new(api_key: &str) -> Option<Self> {
+        let mut key = HeaderValue::from_str(api_key).ok()?;
         if key.is_empty() {
             return None;
         }
         key.set_sensitive(true);
-        let client = Client::builder()
-            .no_proxy()
-            .https_only(true)
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(12))
-            .build()
-            .ok()?;
+        let client = research_client()?;
         Some(Self { client, key })
     }
 
@@ -34,30 +27,15 @@ impl Brave {
     }
 
     async fn search_at(&self, endpoint: &str, query: &str) -> Result<Vec<Value>, &'static str> {
-        let mut response = self
+        let request = self
             .client
             .post(endpoint)
             .header("X-Subscription-Token", self.key.clone())
             .json(&json!({
                 "q": query, "maximum_number_of_urls": 4, "maximum_number_of_tokens": 1024,
                 "enable_local": false, "operators": false, "safesearch": "strict"
-            }))
-            .send()
-            .await
-            .map_err(|_| "unavailable")?;
-        if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
-            return Err("rate_limited");
-        }
-        if !response.status().is_success() {
-            return Err("unavailable");
-        }
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|_| "unavailable")? {
-            if bytes.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
-                return Err("invalid_response");
-            }
-            bytes.extend_from_slice(&chunk);
-        }
+            }));
+        let bytes = research_response(request).await?;
         parse_results(&bytes)
     }
 }

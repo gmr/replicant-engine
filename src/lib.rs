@@ -25,3 +25,7 @@ pub mod evaluation;
 pub mod basalt;
 
 mod brave;
+
+mod openai_fetch;
+
+mod research_http;
