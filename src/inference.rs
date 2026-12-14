@@ -50,6 +50,7 @@ pub struct Capabilities {
     pub cancellation: bool,
 }
 
+#[derive(Clone)]
 pub struct Request {
     pub life_id: String,
     pub epoch: u64,

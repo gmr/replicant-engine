@@ -9,6 +9,8 @@ const ENDPOINT: &str = "https://api.search.brave.com/res/v1/llm/context";
 pub(crate) struct Brave {
     client: Client,
     key: HeaderValue,
+    #[cfg(test)]
+    test_endpoint: Option<String>,
 }
 
 impl Brave {
@@ -19,11 +21,29 @@ impl Brave {
         }
         key.set_sensitive(true);
         let client = research_client()?;
-        Some(Self { client, key })
+        Some(Self {
+            client,
+            key,
+            #[cfg(test)]
+            test_endpoint: None,
+        })
     }
 
     pub(crate) async fn search(&self, query: &str) -> Result<Vec<Value>, &'static str> {
+        #[cfg(test)]
+        if let Some(endpoint) = &self.test_endpoint {
+            return self.search_at(endpoint, query).await;
+        }
         self.search_at(ENDPOINT, query).await
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fixture(test_endpoint: String) -> Self {
+        Self {
+            client: Client::builder().no_proxy().build().unwrap(),
+            key: HeaderValue::from_static("fixture-key"),
+            test_endpoint: Some(test_endpoint),
+        }
     }
 
     async fn search_at(&self, endpoint: &str, query: &str) -> Result<Vec<Value>, &'static str> {
@@ -105,6 +125,7 @@ mod tests {
         let browser = Brave {
             client: Client::builder().no_proxy().build().unwrap(),
             key: HeaderValue::from_static("fixture-key"),
+            test_endpoint: None,
         };
         let hits = browser
             .search_at(&format!("http://{addr}/res/v1/llm/context"), "Europa ocean")

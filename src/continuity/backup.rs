@@ -16,6 +16,17 @@ struct Manifest {
     database_sha256: String,
     reasoning_key_sha256: String,
 }
+fn backup_config(config: &EngineConfig) -> EngineConfig {
+    let mut config = config.clone();
+    config.proactive_creator_chat.clear();
+    if let Some(search) = &mut config.brave_search {
+        search.autonomous.clear();
+    }
+    if let Some(fetch) = &mut config.openai_fetch {
+        fetch.autonomous.clear();
+    }
+    config
+}
 fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
@@ -87,7 +98,7 @@ impl Store {
         let database = read_bounded(&snapshot, MAX_BYTES)?;
         let manifest = Manifest {
             format: 1,
-            config: self.config.clone(),
+            config: backup_config(&self.config),
             life_id: id.into(),
             epoch: life.epoch,
             sequence: life.sequence,
@@ -189,7 +200,7 @@ pub async fn restore_backup(
     private_write(&staging.path().join("reasoning.key"), &reasoning_key)?;
     private_write(
         &staging.path().join("engine.toml"),
-        toml::to_string(&manifest.config)
+        toml::to_string(&backup_config(&manifest.config))
             .map_err(|_| Error::Invalid)?
             .as_bytes(),
     )?;

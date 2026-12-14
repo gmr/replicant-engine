@@ -7,7 +7,7 @@ use crate::private_worker::JsonWorker;
 use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, time::Duration};
 use tokio_util::sync::CancellationToken;
-pub const TEMPLATE_VERSION: &str = "visible-event-v21+mlx-worker-v3";
+pub const TEMPLATE_VERSION: &str = "visible-event-v22+mlx-worker-v4";
 const MAX_REQUEST_BYTES: usize = 1_048_576;
 const MAX_RESPONSE_BYTES: usize = 65_536;
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

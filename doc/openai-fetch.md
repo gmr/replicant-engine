@@ -10,7 +10,8 @@ allow_persisted_answers = true
 ```
 
 Use a model your OpenAI project can access that supports page opening through
-Responses API web search. Keep the config file private. Config-check output
+Responses API web search. This model summarizes the page on OpenAI’s servers.
+The existing local or remote inference provider still controls the replicant. Keep the config file private. Config-check output
 and backup manifests omit API keys.
 
 Type `/fetch https://example.com/article` into creator chat. The daemon sends
@@ -30,5 +31,7 @@ source terms permit that use.
 OpenAI fetch and Brave Search share the limits of two calls per life per active
 hour and twenty calls per store per UTC day. Calls are charged against the
 local quota before dispatch, including calls interrupted by pause or shutdown.
+
+For unattended use of approved URLs, see [Autonomous activity](autonomy.md).
 
 [OpenAI web search documentation](https://developers.openai.com/api/docs/guides/tools-web-search)

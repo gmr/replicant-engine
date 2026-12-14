@@ -140,7 +140,7 @@ TUI. Its decisions are scripted. The new live provider has a separate synthetic
 transport check; this reading demonstration remains a fixture-based acceptance run. See the [PRD coverage table](doc/m2-testing.md#what-this-covers) for
 implemented behavior and remaining requirements.
 
-Validation: 225 Rust tests, seventeen Python probe tests, fourteen disposable
+Validation: 227 Rust tests, seventeen Python probe tests, fourteen disposable
 `just acceptance` demonstrations, and the earlier daemon/TUI smoke test covering
 crash recovery, search and source revocation. Retained results are linked from
 the [testing guide](doc/m2-testing.md).
@@ -192,6 +192,10 @@ allow_persisted_answers = true
 
 Keep keys in the local store. Config-check output and backups omit them.
 [Brave Search setup](doc/brave-search.md) · [OpenAI fetch setup](doc/openai-fetch.md)
+
+For unattended research or creator outreach, configure per-life grants. A
+replicant can decide to use a granted web tool or start a conversation while
+the daemon runs with the TUI closed. [Autonomous activity](doc/autonomy.md)
 
 To tune inference limits, copy `examples/engine.toml` to `data/engine/engine.toml`,
 edit it, and run `just config-check data/engine/engine.toml` before restarting the
@@ -305,8 +309,9 @@ introductions, plus scripted peer delivery with proactive consent and exchange
 limits, approved library snapshots and evidence-bound relationship appraisals;
 general messaging, draft sharing, richer participant registration and verified
 loss/emotion development remain. M5 has private writing and creator-requested
-Brave Search and OpenAI page summaries. Autonomous research, knowledge
-portability and draft sharing remain outstanding. M6 now has encrypted
+Brave Search and OpenAI page summaries, with scoped unattended research and
+opt-in creator outreach. Open-ended research, knowledge portability and draft
+sharing remain outstanding. M6 now has encrypted
 per-life recovery and an opt-in [operations runner](doc/m6-operations.md) for
 queue/generation timings, storage, budget stops and graceful restart checks.
 Paired experiments, sustained unattended runs and the operating benchmark remain

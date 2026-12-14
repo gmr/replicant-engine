@@ -46,6 +46,22 @@ pub struct App {
     pub reading_demo: bool,
     embedding: Option<Arc<crate::embedding::LocalEmbeddingProvider>>,
 }
+async fn generate_decision(
+    provider: &impl crate::inference::Provider,
+    request: crate::inference::Request,
+    cancel: &CancellationToken,
+) -> Result<crate::inference::Response, crate::inference::InferenceError> {
+    use crate::inference::InferenceError;
+    let timeout = Duration::from_millis(request.profile.timeout_ms);
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(InferenceError::Cancelled),
+        result = tokio::time::timeout(timeout, provider.generate(request, cancel.clone())) => {
+            result.unwrap_or(Err(InferenceError::Timeout))
+        }
+    }
+}
+
 impl App {
     pub fn new(store: Arc<Store>, delay: Duration) -> Self {
         let embedding = store.embedding_config().map(|config| {
@@ -138,14 +154,30 @@ impl App {
                             *self.active.lock().await = None;
                             continue;
                         }
-                        let timeout = Duration::from_millis(request.profile.timeout_ms);
-                        // Enforce cancellation/deadlines even if an adapter ignores them.
-                        let result = tokio::select! {
-                            biased;
-                            _ = cancel.cancelled() => Err(crate::inference::InferenceError::Cancelled),
-                            result = tokio::time::timeout(timeout, provider.generate(request, cancel.clone())) => {
-                                result.unwrap_or(Err(crate::inference::InferenceError::Timeout))
+                        let result = generate_decision(&provider, request.clone(), &cancel).await;
+                        let result = match result {
+                            Ok(response)
+                                if matches!(
+                                    response.decision.action,
+                                    crate::policy::Action::Research { .. }
+                                ) =>
+                            {
+                                match self
+                                    .store
+                                    .run_granted_research(
+                                        &job,
+                                        &mut request,
+                                        &response,
+                                        &research,
+                                        &cancel,
+                                    )
+                                    .await
+                                {
+                                    Ok(()) => generate_decision(&provider, request, &cancel).await,
+                                    Err(error) => Err(error),
+                                }
                             }
+                            result => result,
                         };
                         match result {
                             Ok(response) => {

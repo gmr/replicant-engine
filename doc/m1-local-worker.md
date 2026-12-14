@@ -105,7 +105,8 @@ The Swift worker counts the complete templated input before generation and rejec
 requests that cannot fit the reserved context. Rust also checks returned usage.
 `count_tokens` on this adapter is only a conservative byte bound; it is not the
 checkpoint tokenizer. Status budget units become `checkpoint_tokens`, and decision
-metadata records the configured checkpoint and `visible-event-v21+mlx-worker-v3`
+metadata records the configured checkpoint and current template version
+(`visible-event-v22+mlx-worker-v4` for the autonomous-tool build)
 template. Full context reservations and durable retry accounting still apply.
 
 Cancellation, timeout, dropped generation futures, invalid replies and provider

@@ -349,6 +349,7 @@ impl Store {
         if prompt.get("sleep_review").is_some()
             || prompt.get("dream_task").is_some()
             || prompt.get("creator_chat").is_some()
+            || prompt.get("creator_contact_opportunity").is_some()
         {
             return Ok(base);
         }

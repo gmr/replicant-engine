@@ -29,6 +29,6 @@ UTC day. The quota ledger records call status without query text or excerpts.
 An interrupted or failed call consumes its reservation. The model gets bounded
 excerpts and URLs as untrusted material and can use those sources in its reply.
 Use `/fetch` with the separately configured OpenAI tool to work from a public
-URL. Autonomous searches remain outside this path.
+URL. For unattended research using approved topics, see [Autonomous activity](autonomy.md).
 
 [Brave LLM Context documentation](https://api-dashboard.search.brave.com/documentation/services/llm-context)

@@ -1,12 +1,13 @@
 //! Operator-owned limits, read before any store is opened. No model or policy overrides.
 use serde::{Deserialize, Serialize};
-use std::{io::Read, path::Path};
+use std::{collections::BTreeMap, io::Read, path::Path};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct EngineConfig {
     pub brave_search: Option<BraveSearchConfig>,
     pub openai_fetch: Option<OpenAiFetchConfig>,
+    pub proactive_creator_chat: Vec<String>,
     pub embedding: Option<crate::embedding::EmbeddingConfig>,
     // Read older config files and backup manifests without retaining reviewer settings.
     #[doc(hidden)]
@@ -30,6 +31,8 @@ pub struct BraveSearchConfig {
     pub allow_persisted_answers: bool,
     #[serde(default, skip_serializing)]
     pub api_key: Option<ResearchApiKey>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub autonomous: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +42,8 @@ pub struct OpenAiFetchConfig {
     pub allow_persisted_answers: bool,
     #[serde(default, skip_serializing)]
     pub api_key: Option<ResearchApiKey>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub autonomous: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize)]
@@ -66,6 +71,7 @@ impl Default for EngineConfig {
         Self {
             brave_search: None,
             openai_fetch: None,
+            proactive_creator_chat: Vec::new(),
             embedding: None,
             creator_chat_review: (),
             basalt: None,
@@ -89,8 +95,10 @@ pub enum ConfigError {
     TooLarge,
     #[error("invalid engine TOML configuration (check field names and value types)")]
     Syntax,
-    #[error("invalid research API key or OpenAI fetch model")]
+    #[error("invalid research API key, model, or autonomous grant")]
     Research,
+    #[error("proactive_creator_chat requires up to 32 life UUIDs")]
+    ProactiveChat,
     #[error(
         "context_tokens must be between 2 and 1048576; max_output_tokens must be positive and smaller than context_tokens"
     )]
@@ -140,6 +148,35 @@ impl EngineConfig {
         }
     }
     pub fn validate(&self) -> Result<(), ConfigError> {
+        if self.proactive_creator_chat.len() > 32
+            || self
+                .proactive_creator_chat
+                .iter()
+                .any(|id| uuid::Uuid::parse_str(id).is_err())
+        {
+            return Err(ConfigError::ProactiveChat);
+        }
+        let valid_grants = |grants: &BTreeMap<String, Vec<String>>,
+                            valid_input: fn(&str) -> bool| {
+            grants.len() <= 32
+                && grants.iter().all(|(id, inputs)| {
+                    uuid::Uuid::parse_str(id).is_ok()
+                        && inputs.len() <= 8
+                        && inputs.iter().all(|input| valid_input(input))
+                })
+        };
+        if self
+            .brave_search
+            .as_ref()
+            .is_some_and(|c| !valid_grants(&c.autonomous, crate::continuity::valid_public_query))
+            || self.openai_fetch.as_ref().is_some_and(|c| {
+                !valid_grants(&c.autonomous, |input| {
+                    crate::openai_fetch::public_url(input).is_some()
+                })
+            })
+        {
+            return Err(ConfigError::Research);
+        }
         if self
             .brave_search
             .as_ref()
