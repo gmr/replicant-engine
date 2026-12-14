@@ -43,8 +43,8 @@ That question remains part of the paired live-model evaluation.
 Current personality produces qualitative tendencies in model context and shapes
 sleep-interruption context. Numeric traits and type labels stay in observer state.
 Curiosity pressure uses learned curiosity sensitivity with its separate current
-unmet need. Other sensitivities now persist, but their current-need dynamics and
-broader action-selection effects remain incomplete.
+unmet need. [Current needs](m2-drives.md) now provide separate pressure for all six drives.
+Broader social appraisals and live action-selection effects remain unvalidated.
 
 ## Self-image
 

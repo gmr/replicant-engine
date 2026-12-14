@@ -1666,7 +1666,8 @@
           "sleep_review",
           "dream",
           "development",
-          "graph"
+          "graph",
+          "drives"
         ],
         "properties": {
           "life_id": {
@@ -1902,6 +1903,9 @@
           },
           "graph": {
             "$ref": "#/components/schemas/GraphProgress"
+          },
+          "drives": {
+            "$ref": "#/components/schemas/DrivesStatus"
           }
         }
       },
@@ -2987,6 +2991,78 @@
           },
           "recall_backend": {
             "const": "authoritative_sql"
+          }
+        }
+      },
+      "DriveState": {
+        "type": "object",
+        "required": [
+          "sensitivity",
+          "unmet_need",
+          "pressure"
+        ],
+        "properties": {
+          "sensitivity": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "unmet_need": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "pressure": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        }
+      },
+      "DrivesStatus": {
+        "type": "object",
+        "required": [
+          "rule_version",
+          "projected_active_ms",
+          "needs"
+        ],
+        "properties": {
+          "rule_version": {
+            "const": "current-drives-v1"
+          },
+          "projected_active_ms": {
+            "type": "integer"
+          },
+          "needs": {
+            "type": "object",
+            "required": [
+              "curiosity",
+              "connection",
+              "mastery",
+              "expression",
+              "autonomy",
+              "rest"
+            ],
+            "properties": {
+              "curiosity": {
+                "$ref": "#/components/schemas/DriveState"
+              },
+              "connection": {
+                "$ref": "#/components/schemas/DriveState"
+              },
+              "mastery": {
+                "$ref": "#/components/schemas/DriveState"
+              },
+              "expression": {
+                "$ref": "#/components/schemas/DriveState"
+              },
+              "autonomy": {
+                "$ref": "#/components/schemas/DriveState"
+              },
+              "rest": {
+                "$ref": "#/components/schemas/DriveState"
+              }
+            }
           }
         }
       }

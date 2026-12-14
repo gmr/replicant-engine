@@ -22,20 +22,56 @@
     "rule_version": "reading-affect-v1",
     "updated_active_ms": 10000
   },
+  "final_drives": {
+    "needs": {
+      "autonomy": {
+        "pressure": 0.00004050925925929315,
+        "sensitivity": 0.7,
+        "unmet_need": 0.00005787037037041879
+      },
+      "connection": {
+        "pressure": 0.17502700617283948,
+        "sensitivity": 0.35,
+        "unmet_need": 0.5000771604938271
+      },
+      "curiosity": {
+        "pressure": 0.36,
+        "sensitivity": 0.8,
+        "unmet_need": 0.44999999999999996
+      },
+      "expression": {
+        "pressure": 0.22006365740740744,
+        "sensitivity": 0.55,
+        "unmet_need": 0.40011574074074074
+      },
+      "mastery": {
+        "pressure": 0.21006944444444445,
+        "sensitivity": 0.6,
+        "unmet_need": 0.35011574074074076
+      },
+      "rest": {
+        "pressure": 0.00010416666666666667,
+        "sensitivity": 0.3,
+        "unmet_need": 0.00034722222222222224
+      }
+    },
+    "projected_active_ms": 20000,
+    "rule_version": "current-drives-v1"
+  },
   "final_work_state": "idle",
   "goals": [
     {
       "closed_active_ms": 10000,
-      "completion_encounter_id": "b82a32b7-9072-4a09-99db-3d041bee5bd4",
+      "completion_encounter_id": "cab6bc7f-c818-41a2-9ab9-6554a48e5ae5",
       "created_active_ms": 0,
       "expires_active_ms": 3600000,
-      "goal_id": "333a1713-36a8-46dd-acef-dec628a4114a",
+      "goal_id": "a7038cb3-6323-40ce-984a-ead96e9ac513",
       "intention": "Reread the ending and reconsider my first impression.",
       "kind": "reread",
       "persisted_status": "completed",
       "reason": "later read verified",
       "revision": "8e4c9c8f8ac81fbbbaf10c03b5d07ca8002ff62c9376f86af7b36fd2a5d51cc1",
-      "source_encounter_id": "3443ec53-0fb7-42f2-bba5-8bc2a9c1dd80",
+      "source_encounter_id": "7b153aa6-ca63-445e-9454-78b700efdaf6",
       "status": "completed",
       "work_id": "the-last-lantern"
     }
@@ -54,10 +90,10 @@
       "active_ms": 15000,
       "assessment": "I changed my interpretation when I paid attention to the matches. My first impression was incomplete; I want to leave room for another reading. This is a reflection on my two encounters, not new evidence about the story.",
       "evidence_ids": [
-        "b82a32b7-9072-4a09-99db-3d041bee5bd4",
-        "3443ec53-0fb7-42f2-bba5-8bc2a9c1dd80"
+        "cab6bc7f-c818-41a2-9ab9-6554a48e5ae5",
+        "7b153aa6-ca63-445e-9454-78b700efdaf6"
       ],
-      "memory_id": "2831a1dc-b8cd-4bee-a15c-c5b6527d5193",
+      "memory_id": "134268f1-9d88-4de9-a001-fc0691b18073",
       "origin": "reflection",
       "stage": "short_term",
       "strength": 0.9996791500108889,
@@ -66,8 +102,8 @@
     {
       "active_ms": 10000,
       "assessment": "On rereading, the box of matches changes my view: Iona passes responsibility to someone else. I now read the final lantern as shared care, not merely solitary habit. The unknown keeper makes the ending stronger for me.",
-      "encounter_id": "b82a32b7-9072-4a09-99db-3d041bee5bd4",
-      "memory_id": "51a6af96-4766-4e59-bd0b-cd38319032ce",
+      "encounter_id": "cab6bc7f-c818-41a2-9ab9-6554a48e5ae5",
+      "memory_id": "ff23e570-5939-4d97-b5d8-af1b591c4c6f",
       "origin": "opinion",
       "revision": "8e4c9c8f8ac81fbbbaf10c03b5d07ca8002ff62c9376f86af7b36fd2a5d51cc1",
       "stage": "short_term",
@@ -78,8 +114,8 @@
     {
       "active_ms": 0,
       "assessment": "My first impression is that Iona's lantern represents a solitary habit. I like the spare ending, but I am uncertain whether her departure resolves anything.",
-      "encounter_id": "3443ec53-0fb7-42f2-bba5-8bc2a9c1dd80",
-      "memory_id": "333a1713-36a8-46dd-acef-dec628a4114a",
+      "encounter_id": "7b153aa6-ca63-445e-9454-78b700efdaf6",
+      "memory_id": "a7038cb3-6323-40ce-984a-ead96e9ac513",
       "origin": "opinion",
       "revision": "8e4c9c8f8ac81fbbbaf10c03b5d07ca8002ff62c9376f86af7b36fd2a5d51cc1",
       "stage": "short_term",

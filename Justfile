@@ -41,3 +41,4 @@ acceptance:
     @cargo run --locked --example dream
     @cargo run --locked --example dream-writing
     @cargo run --locked --example development
+    @cargo run --locked --example drives

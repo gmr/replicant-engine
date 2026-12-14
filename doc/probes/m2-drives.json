@@ -1,0 +1,119 @@
+{
+  "after_12_active_hours": {
+    "needs": {
+      "autonomy": {
+        "pressure": 0.4375,
+        "sensitivity": 0.7,
+        "unmet_need": 0.625
+      },
+      "connection": {
+        "pressure": 0.16333333333333333,
+        "sensitivity": 0.35,
+        "unmet_need": 0.4666666666666667
+      },
+      "curiosity": {
+        "pressure": 0.4,
+        "sensitivity": 0.8,
+        "unmet_need": 0.5
+      },
+      "expression": {
+        "pressure": 0.41250000000000003,
+        "sensitivity": 0.55,
+        "unmet_need": 0.75
+      },
+      "mastery": {
+        "pressure": 0.44999999999999996,
+        "sensitivity": 0.6,
+        "unmet_need": 0.75
+      },
+      "rest": {
+        "pressure": 0.24,
+        "sensitivity": 0.3,
+        "unmet_need": 0.8
+      }
+    },
+    "projected_active_ms": 43200000,
+    "rule_version": "current-drives-v1"
+  },
+  "after_exchange": {
+    "needs": {
+      "autonomy": {
+        "pressure": 0.35,
+        "sensitivity": 0.7,
+        "unmet_need": 0.5
+      },
+      "connection": {
+        "pressure": 0.105,
+        "sensitivity": 0.35,
+        "unmet_need": 0.3
+      },
+      "curiosity": {
+        "pressure": 0.4,
+        "sensitivity": 0.8,
+        "unmet_need": 0.5
+      },
+      "expression": {
+        "pressure": 0.275,
+        "sensitivity": 0.55,
+        "unmet_need": 0.5
+      },
+      "mastery": {
+        "pressure": 0.3,
+        "sensitivity": 0.6,
+        "unmet_need": 0.5
+      },
+      "rest": {
+        "pressure": 0.015,
+        "sensitivity": 0.3,
+        "unmet_need": 0.05
+      }
+    },
+    "projected_active_ms": 0,
+    "rule_version": "current-drives-v1"
+  },
+  "completed_activity_updates": 1,
+  "ignored_message_changed_needs": false,
+  "initial": {
+    "needs": {
+      "autonomy": {
+        "pressure": 0.35,
+        "sensitivity": 0.7,
+        "unmet_need": 0.5
+      },
+      "connection": {
+        "pressure": 0.175,
+        "sensitivity": 0.35,
+        "unmet_need": 0.5
+      },
+      "curiosity": {
+        "pressure": 0.4,
+        "sensitivity": 0.8,
+        "unmet_need": 0.5
+      },
+      "expression": {
+        "pressure": 0.275,
+        "sensitivity": 0.55,
+        "unmet_need": 0.5
+      },
+      "mastery": {
+        "pressure": 0.3,
+        "sensitivity": 0.6,
+        "unmet_need": 0.5
+      },
+      "rest": {
+        "pressure": 0.0,
+        "sensitivity": 0.3,
+        "unmet_need": 0.0
+      }
+    },
+    "projected_active_ms": 0,
+    "rule_version": "current-drives-v1"
+  },
+  "passed": true,
+  "pause_changed_needs": false,
+  "pause_wall_hours": 24,
+  "restart_preserved_needs": true,
+  "restarts": 1,
+  "rule_version": "current-drives-v1",
+  "scope": "Scripted current-needs demonstration, disposable store and injected time; no live model"
+}

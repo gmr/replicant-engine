@@ -85,7 +85,7 @@ or erase its authorized audit. Aggregate mood contains no source text.
 
 ## Context and remaining work
 
-Provider context `visible-event-v6` includes `felt_state`, with qualitative
+Provider context (currently `visible-event-v14`) includes `felt_state`, with qualitative
 valence (unpleasant/neutral/pleasant), arousal (settled/moderate/activated) and
 curiosity (low/present/strong). Thresholds are ±0.1 for valence, 0.33/0.66 for
 arousal and 0.25/0.5 for curiosity pressure. It excludes numeric traits, seed
@@ -93,7 +93,7 @@ weights, baselines, reactivity and raw appraisal audits. Existing prompt budgets
 still apply. The scripted demo does not yet alter its choices in response to
 these labels.
 
-Life schema 8 introduced `affect` and `appraisals`; the current schema is 16,
+Life schema 8 introduced `affect` and `appraisals`; the current schema is 18,
 including separate learned trait state. Host schema remains 2. Migration
 initializes baseline state without inventing appraisals or replaying historical
 encounters. The current policy revision is `m3-policy-v4`.
@@ -103,8 +103,8 @@ replay, clamping, nonfinite/out-of-range proposals, foreign/revoked evidence,
 stale lifecycle results, migration and injected transaction failure. Stable
 personality and curiosity sensitivity are checked unchanged by ordinary appraisals.
 Later slices add qualified consolidation, sleep pressure and interruption context.
-Other current-need dynamics, broader evidence and live-model behavioral comparisons
-remain incomplete.
+[Current needs](m2-drives.md) now cover all six drives. Broader evidence and
+live-model behavioral comparisons remain incomplete.
 
 
 The later [development slice](m3-development.md) adds qualified consolidation of

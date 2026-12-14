@@ -126,7 +126,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "reads": reads, "memories": opinions["items"], "decision_kinds": decisions.iter().map(|d| d["action_kind"].clone()).collect::<Vec<_>>(),
             "restarts": 1, "messages": events.iter().filter(|e| e.kind == "message").count(),
             "final_work_state": status["work_state"], "reserved_tokens": status["budget"]["reserved"],
-            "appraisals": appraisals, "final_affect": status["affect"],
+            "appraisals": appraisals, "final_affect": status["affect"], "final_drives": status["drives"],
             "goals": goals["items"],
             "graph": {"nodes": graph["nodes"].as_array().expect("nodes").len(), "edges": graph["edges"].as_array().expect("edges").len(), "lag_events": graph["lag_events"], "historical_opinions": 1, "current_and_previous_opinions": 2, "rebuild_identical": true, "observation_added_events": 0},
             "semantic_recall": false, "passed": true

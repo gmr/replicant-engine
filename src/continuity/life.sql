@@ -270,4 +270,9 @@ CREATE TABLE IF NOT EXISTS graph_checkpoint (
     rule_version TEXT NOT NULL,
     last_error TEXT
 );
-PRAGMA user_version = 17;
+CREATE TABLE IF NOT EXISTS current_needs (
+    target TEXT PRIMARY KEY CHECK (target IN ('connection', 'mastery', 'expression', 'autonomy')),
+    unmet_need REAL NOT NULL CHECK (unmet_need BETWEEN 0 AND 1),
+    updated_active_ms INTEGER NOT NULL
+);
+PRAGMA user_version = 18;

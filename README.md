@@ -25,7 +25,7 @@ her opinion, reflects privately and chooses silence. This is an explicit scripte
 acceptance scenario using a separate store, not a live-model demonstration. See the
 [testing walkthrough and PRD coverage](doc/m2-testing.md) for expected results,
 pause/restart experiments, and remaining work. `just acceptance` runs disposable
-offline reading, sleep-interruption, memory-review, dream, writing and development scenarios.
+offline reading, sleep-interruption, memory-review, dream, writing, development and current-need scenarios.
 
 ## Status
 
@@ -52,13 +52,16 @@ interrupted by creator messages. The default fixture does not choose sleep; a
 [scripted demo](doc/m2-initiative.md#sleep-and-conversation-interruption) exercises it.
 Local granted reading, encounter-linked opinions, authored reflections and bounded
 recall with seeded decay now run through the policy boundary. External effects, semantic recall,
-other mutable drives and general model initiative remain
-unimplemented. [Mood and current curiosity](doc/m2-affect.md) now persist appraisals
+general planning and model initiative remain unimplemented.
+[Mood and current curiosity](doc/m2-affect.md) now persist appraisals
 of completed reading encounters, settle over active time and appear in `status`.
 Sleep pressure now rises with active awake time and falls only during credited
 rest; pauses freeze it and late wake-ups accrue awake pressure after the deadline.
 `status` exposes the versioned calculation; model context receives a qualitative
-rest state. Interruption context now includes personality-derived social and
+rest state. [Current needs](doc/m2-drives.md) now cover all six drives, separately
+from learned sensitivities. Completed activity changes current pressure; ignored
+messages do not satisfy connection, and pauses freeze elapsed changes.
+Interruption context now includes personality-derived social and
 routine tendencies; a separate, source-checked appraisal records how welcome the
 interruption was without forcing a reply or changing trust. Paired scripted tests
 cover staying awake and silently returning to sleep. Local bedtime tendencies
@@ -94,7 +97,7 @@ TUI. Its decisions are scripted; live-model behavior has not been validated in
 the daemon. See the [PRD coverage table](doc/m2-testing.md#what-this-covers) for
 implemented behavior and remaining requirements.
 
-Validation: 118 Rust tests, six Python probe tests, six disposable
+Validation: 123 Rust tests, six Python probe tests, seven disposable
 `just acceptance` demonstrations, and the earlier daemon/TUI smoke test covering
 crash recovery, search and source revocation. Retained results are linked from
 the [testing guide](doc/m2-testing.md).
@@ -216,8 +219,8 @@ Current progress: M0 feasibility is complete. M1 has runnable continuity,
 isolation and operational controls, with broader policy evidence and operational
 tooling still outstanding. M2 has runnable scheduling, sleep interruption and
 reading/memory slices, reading goals, and appraised mood and current curiosity;
-other drives, semantic recall, general planning and model initiative remain. M3
-has runnable sleep reviews, staged recall, optional dreams, self-image and bounded
+current needs now cover all six drives. Semantic recall, general planning and
+model initiative remain. M3 has runnable sleep reviews, staged recall, optional dreams, self-image and bounded
 trait development, private graph projection and historical inspection; hybrid
 retrieval and richer evidence remain. M5 has an initial private-writing slice; research,
 sharing, the remaining social work and M6 evaluation remain outstanding. None of
