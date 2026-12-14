@@ -226,6 +226,7 @@ impl Store {
         tx: &mut Transaction<'_, Sqlite>,
         decision: &str,
         seconds: u64,
+        request_dream: bool,
     ) -> Result<()> {
         // A message accepted during inference must not be stranded by a later
         // sleep commit. The provider can choose again on that pending input.
@@ -244,6 +245,9 @@ impl Store {
         sqlx::query("INSERT INTO sleep_cycles (cycle_id, decision_id, started_active_ms, due_active_ms) VALUES (?, ?, ?, ?)")
             .bind(&cycle).bind(decision).bind(life.active_ms).bind(due).execute(&mut **tx).await?;
         Self::prepare_review(tx, &cycle).await?;
+        if request_dream {
+            Self::prepare_dream(tx, &cycle).await?;
+        }
         sqlx::query("UPDATE lifecycle SET epoch = epoch + 1")
             .execute(&mut **tx)
             .await?;
@@ -277,6 +281,7 @@ impl Store {
             reason
         };
         Self::defer_review(tx, &cycle).await?;
+        Self::cancel_dream(tx, &cycle).await?;
         sqlx::query("UPDATE sleep_cycles SET ended_active_ms = ?, wake_reason = ?, ended_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE cycle_id = ?")
             .bind(ended).bind(reason).bind(&cycle).execute(&mut **tx).await?;
         sqlx::query("UPDATE lifecycle SET epoch = epoch + 1")

@@ -70,6 +70,44 @@ reinforce memory. The OpenAPI contract includes these fields.
 
 Tests cover the three outcomes, strength continuity, restart, interrupted review,
 expired results, invalid and duplicate evidence, eight-item bounds, revocation,
-three deferrals and schema-12 migration. Dreams, gist retention, richer review
+three deferrals and schema-12 migration. Gist retention, richer review
 evidence, self-image, learned personality and graph/semantic retrieval remain
 outstanding.
+
+
+## Optional dreams
+
+Life schema 14 and prompt `visible-event-v11` add a separate optional dream task.
+A waking sleep decision may set `request_dream: true`. The request is invalid on
+any other action. It selects at most eight currently eligible encounter sources,
+then waits for that cycle's review to finish or be declined. Source grants and
+recall eligibility are checked again when constructing context and committing.
+A review that fades a source makes it unavailable to the dream.
+
+The dream task permits only wait, optionally with
+`dream: {cycle_id, evidence_ids, scene, remembered}`. Scene is bounded to 2048 bytes;
+remembered is either null or a nonempty fragment of at most 1024 bytes. Sources
+must be distinct members of this task's authorized inputs. Plain wait declines.
+The task consumes the normal durable inference budget and retry allowance. It
+cannot send, set goals, change ordinary appraisals or schedule external work.
+
+A committed scene is stored privately with origin `dream` and source links.
+Ordinary recall receives only the remembered fragment, after the sleep interval
+has ended, labeled `independent_evidence: false`. The fragment decays as short-term
+memory and cannot outlive any source's grant or recall eligibility. The original
+scene remains in the observer journal, outside model recall. Dreams cannot provide
+encounter evidence to appraisals, reviews, reflections or goal completion, and do
+not mutate trust or beliefs. A later waking action requires a fresh fenced decision.
+
+An interruption or due wake cancels an unfinished dream immediately. Epoch and
+attempt fences reject late results; restart can resume a pending attempt only
+while the same sleep is still open. A committed fragment may survive an interrupted
+sleep, but no late scene is accepted. No missed nights generate dreams.
+
+`status` includes the latest dream task state. `memories` and `search` preserve
+dream provenance. `just acceptance` runs the disposable dream example; its
+[report](probes/m3-dream.json) verifies one scene, remembered-only waking recall,
+restart continuity and no messages. Tests also cover declined/forgotten dreams,
+invalid sources, revocation, interruption, late results and rejection of a goal
+based on a dream. Live dream generation, creative drafts inspired by dreams and
+dream-derived mood updates remain unverified or unimplemented.

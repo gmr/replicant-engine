@@ -219,6 +219,7 @@ impl Store {
                 "assessment": r.get::<String,_>("body"), "active_ms": r.get::<i64,_>("active_ms"),
                 "strength": strength, "stage": "short_term"}));
         }
+        memories.extend(Self::recalled_dreams(tx, active_ms).await?);
         memories.sort_by(|a, b| b["active_ms"].as_i64().cmp(&a["active_ms"].as_i64()));
         memories.truncate(64);
         Ok(memories)

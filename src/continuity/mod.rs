@@ -1,6 +1,7 @@
 //! Durable M1 continuity. Life SQLite transactions are the authorization fence.
 mod affect;
 mod budget;
+mod dream;
 mod goals;
 mod inspection;
 mod reading;
@@ -242,7 +243,7 @@ impl Store {
             let pool = connect(
                 &entry.path().join("life.sqlite"),
                 include_str!("life.sql"),
-                13,
+                14,
             )
             .await?;
             let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM identity")
@@ -428,7 +429,7 @@ impl Store {
         let dir = self.root.join("lives").join(&id);
         std::fs::create_dir_all(&dir)?;
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
-        let pool = connect(&dir.join("life.sqlite"), include_str!("life.sql"), 13).await?;
+        let pool = connect(&dir.join("life.sqlite"), include_str!("life.sql"), 14).await?;
         let creator = Creator {
             id: p.actor_id.clone(),
             display_name: p.display_name.clone(),
@@ -645,7 +646,7 @@ impl Store {
                 self.enqueue_due_wake(&mut tx, &life).await?;
                 Self::offer_bedtime(&mut tx, &life, self.now()).await?;
             }
-            let receipt: Option<String> = sqlx::query_scalar("SELECT i.receipt_id FROM inbox AS i LEFT JOIN inbox_attempts AS a USING (receipt_id) WHERE i.job_status = 'pending' AND COALESCE(a.retry_after_active_ms, 0) <= ? AND (? = 0 OR EXISTS (SELECT 1 FROM sleep_reviews r JOIN sleep_cycles s USING (cycle_id) WHERE r.receipt_id = i.receipt_id AND r.status = 'pending' AND s.ended_active_ms IS NULL)) ORDER BY i.created_at, i.receipt_id LIMIT 1").bind(life.active_ms).bind(asleep).fetch_optional(&mut *tx).await?;
+            let receipt: Option<String> = sqlx::query_scalar("SELECT i.receipt_id FROM inbox AS i LEFT JOIN inbox_attempts AS a USING (receipt_id) WHERE i.job_status = 'pending' AND COALESCE(a.retry_after_active_ms, 0) <= ? AND (? = 0 OR EXISTS (SELECT 1 FROM sleep_reviews r JOIN sleep_cycles s USING (cycle_id) WHERE r.receipt_id = i.receipt_id AND r.status = 'pending' AND s.ended_active_ms IS NULL) OR EXISTS (SELECT 1 FROM dream_jobs d JOIN sleep_cycles s USING (cycle_id) WHERE d.receipt_id = i.receipt_id AND d.status = 'pending' AND s.ended_active_ms IS NULL AND NOT EXISTS (SELECT 1 FROM sleep_reviews r WHERE r.cycle_id = d.cycle_id AND r.status = 'pending'))) ORDER BY i.created_at, i.receipt_id LIMIT 1").bind(life.active_ms).bind(asleep).fetch_optional(&mut *tx).await?;
             if let Some(receipt) = receipt {
                 let reservation_id = Uuid::new_v4().to_string();
                 // Host commits first. A crash may overcharge, but never creates
@@ -735,17 +736,21 @@ impl Store {
             if active_now >= due {
                 return Err(Error::Stale);
             }
-            prompt["sleep_review"] = Self::review_context(&mut tx, &job.receipt_id)
-                .await?
-                .ok_or(Error::Stale)?;
-            // Sleep reviews get only the bounded cutoff items, not an opportunity
+            if let Some(review) = Self::review_context(&mut tx, &job.receipt_id).await? {
+                prompt["sleep_review"] = review;
+            } else {
+                prompt["dream_task"] = Self::dream_context(&mut tx, &job.receipt_id, active_now)
+                    .await?
+                    .ok_or(Error::Stale)?;
+            }
+            // Sleep tasks get only their bounded source items, not an opportunity
             // to act on ordinary reading, messages, or goals.
             for key in ["reading", "message", "goals"] {
                 prompt.as_object_mut().expect("object").remove(key);
             }
         }
         prompt["daily_routine"] = Self::bedtime_context(&mut tx, self.now()).await?;
-        if prompt.get("sleep_review").is_none() {
+        if prompt.get("sleep_review").is_none() && prompt.get("dream_task").is_none() {
             prompt["goals"] = Value::Array(Self::goal_records(&mut tx, active_now, true).await?);
         }
         let prompt = prompt.to_string();
@@ -757,7 +762,7 @@ impl Store {
             profile: crate::inference::Profile {
                 model: "scripted-fixture".into(),
                 revision: "scripted-v1".into(),
-                template_version: "visible-event-v10".into(),
+                template_version: "visible-event-v11".into(),
                 temperature: 0.0,
                 seed: 0,
                 context_tokens: self.config.context_tokens,
@@ -841,6 +846,11 @@ impl Store {
         if response.life_id != job.life_id || response.epoch != job.epoch as u64 {
             return Err(Error::Stale);
         }
+        if response.decision.request_dream
+            && !matches!(response.decision.action, Action::Sleep { .. })
+        {
+            return Err(Error::Invalid);
+        }
         if let Action::Sleep { duration_seconds } = response.decision.action
             && (!(1..86400).contains(&duration_seconds)
                 || response.decision.next_wake_seconds.is_some())
@@ -894,11 +904,16 @@ impl Store {
         // Waiting and sleeping have no external effect; only the fixture send has assessed
         // disclosure evidence. Model-authored claims never establish risk evidence.
         tick(&mut tx, self.now()).await?;
-        let review_cycle = if let Some((cycle, _, due)) = Self::open_sleep(&mut tx).await? {
-            if state(&mut tx).await?.active_ms >= due
-                || Self::review_context(&mut tx, &job.receipt_id)
-                    .await?
-                    .is_none()
+        let sleep_task = if let Some((cycle, _, due)) = Self::open_sleep(&mut tx).await? {
+            let now = state(&mut tx).await?.active_ms;
+            let is_review = Self::review_context(&mut tx, &job.receipt_id)
+                .await?
+                .is_some();
+            if now >= due
+                || (!is_review
+                    && Self::dream_context(&mut tx, &job.receipt_id, now)
+                        .await?
+                        .is_none())
             {
                 return Err(Error::Stale);
             }
@@ -907,12 +922,14 @@ impl Store {
                 || response.decision.appraisal.is_some()
                 || response.decision.interruption.is_some()
                 || response.decision.next_wake_seconds.is_some()
+                || (is_review && response.decision.dream.is_some())
+                || (!is_review && response.decision.review.is_some())
             {
                 return Err(Error::Invalid);
             }
-            Some(cycle)
+            Some((cycle, is_review))
         } else {
-            if response.decision.review.is_some() {
+            if response.decision.review.is_some() || response.decision.dream.is_some() {
                 return Err(Error::Invalid);
             }
             None
@@ -959,7 +976,7 @@ impl Store {
             .is_some_and(|a| policy::revalidate(a, &proposal, &context));
         tick(&mut tx, self.now()).await?;
         let active_now = state(&mut tx).await?.active_ms;
-        if review_cycle.is_some()
+        if sleep_task.is_some()
             && Self::open_sleep(&mut tx)
                 .await?
                 .is_none_or(|(_, _, due)| active_now >= due)
@@ -981,8 +998,11 @@ impl Store {
             event(&mut tx, "message", "participant", &job.receipt_id, json!({"sender_id": life.id, "body": body, "receipt_id": job.receipt_id, "scripted": true})).await?;
         }
         if allowed {
-            if let Some(cycle) = review_cycle {
-                if let Some(review) = &response.decision.review {
+            if let Some((cycle, is_review)) = sleep_task {
+                if !is_review {
+                    Self::apply_dream(&mut tx, &job.receipt_id, response.decision.dream.as_ref())
+                        .await?;
+                } else if let Some(review) = &response.decision.review {
                     Self::apply_review(&mut tx, &job.receipt_id, review).await?;
                 } else {
                     Self::defer_review(&mut tx, &cycle).await?;
@@ -1000,7 +1020,13 @@ impl Store {
             Self::commit_reading(&mut tx, &job.receipt_id, &response.decision.action).await?;
         }
         if allowed && let Action::Sleep { duration_seconds } = response.decision.action {
-            Self::start_sleep(&mut tx, &job.receipt_id, duration_seconds).await?;
+            Self::start_sleep(
+                &mut tx,
+                &job.receipt_id,
+                duration_seconds,
+                response.decision.request_dream,
+            )
+            .await?;
         }
         if allowed && let Some(seconds) = response.decision.next_wake_seconds {
             Self::schedule_wake(&mut tx, &job.receipt_id, seconds).await?;
@@ -1014,7 +1040,7 @@ impl Store {
         .bind(serde_json::to_string(&response.usage)?)
         .execute(&mut *tx)
         .await?;
-        sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status) VALUES (?, 'scripted-v1', 'visible-event-v10', 'unavailable') ON CONFLICT(decision_id) DO NOTHING").bind(&job.receipt_id).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status) VALUES (?, 'scripted-v1', 'visible-event-v11', 'unavailable') ON CONFLICT(decision_id) DO NOTHING").bind(&job.receipt_id).execute(&mut *tx).await?;
         sqlx::query("UPDATE inbox SET job_status = 'done' WHERE receipt_id = ?")
             .bind(&job.receipt_id)
             .execute(&mut *tx)

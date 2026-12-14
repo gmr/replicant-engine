@@ -6,6 +6,13 @@ impl Store {
         tx: &mut Transaction<'_, Sqlite>,
         cause: &str,
     ) -> Result<&'static str> {
+        let dream: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM dream_jobs WHERE receipt_id = ?")
+            .bind(cause)
+            .fetch_one(&mut **tx)
+            .await?;
+        if dream > 0 {
+            return Ok("dream");
+        }
         let review: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM sleep_reviews WHERE receipt_id = ?")
                 .bind(cause)

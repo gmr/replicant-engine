@@ -38,3 +38,4 @@ acceptance:
     @cargo run --locked --example reading-continuity
     @cargo run --locked --example sleep-interruption
     @cargo run --locked --example sleep-review
+    @cargo run --locked --example dream

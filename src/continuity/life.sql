@@ -201,4 +201,26 @@ CREATE TABLE IF NOT EXISTS sleep_review_items (
     encounter_id TEXT NOT NULL REFERENCES encounters(encounter_id),
     PRIMARY KEY (cycle_id, encounter_id)
 );
-PRAGMA user_version = 13;
+CREATE TABLE IF NOT EXISTS dream_jobs (
+    cycle_id TEXT PRIMARY KEY REFERENCES sleep_cycles(cycle_id),
+    receipt_id TEXT NOT NULL UNIQUE REFERENCES inbox(receipt_id),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'completed', 'declined', 'cancelled'))
+);
+CREATE TABLE IF NOT EXISTS dream_inputs (
+    cycle_id TEXT NOT NULL REFERENCES dream_jobs(cycle_id),
+    encounter_id TEXT NOT NULL REFERENCES encounters(encounter_id),
+    PRIMARY KEY (cycle_id, encounter_id)
+);
+CREATE TABLE IF NOT EXISTS dreams (
+    dream_id TEXT PRIMARY KEY REFERENCES inbox(receipt_id),
+    cycle_id TEXT NOT NULL UNIQUE REFERENCES sleep_cycles(cycle_id),
+    scene TEXT NOT NULL,
+    remembered TEXT,
+    active_ms INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS dream_sources (
+    dream_id TEXT NOT NULL REFERENCES dreams(dream_id),
+    encounter_id TEXT NOT NULL REFERENCES encounters(encounter_id),
+    PRIMARY KEY (dream_id, encounter_id)
+);
+PRAGMA user_version = 14;

@@ -2,6 +2,7 @@ mod affect;
 mod clock;
 mod config;
 mod continuity;
+mod dream;
 mod goals;
 mod http;
 mod inference;

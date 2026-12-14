@@ -25,7 +25,7 @@ her opinion, reflects privately and chooses silence. This is an explicit scripte
 acceptance scenario using a separate store, not a live-model demonstration. See the
 [testing walkthrough and PRD coverage](doc/m2-testing.md) for expected results,
 pause/restart experiments, and remaining work. `just acceptance` runs disposable
-offline reading, sleep-interruption and memory-review scenarios.
+offline reading, sleep-interruption, memory-review and dream scenarios.
 
 ## Status
 
@@ -70,7 +70,9 @@ remain pending.
 sleep, promote important episodes without refreshing strength, defer unresolved
 items and remove low-rated items from ordinary recall. Interrupted reviews retain
 pending work for the next cycle. `status` shows review state; `memories` shows
-short- and long-term stages. Dreams and broader memory consolidation remain pending.
+short- and long-term stages. Optional dreams run as separate bounded sleep tasks;
+remembered fragments enter waking recall with dream provenance and cannot count
+as independent evidence. Dreams do not yet inspire creative drafts or mood changes.
 Stable personality and drive sensitivities remain fixed. [Durable reading goals](doc/m2-goals.md)
 now preserve intentions across restarts, verify later-read completion and support
 abandonment and expiry; inspect them with `goals` in the TUI.
@@ -204,8 +206,8 @@ isolation and operational controls, with broader policy evidence and operational
 tooling still outstanding. M2 has runnable scheduling, sleep interruption and
 reading/memory slices, reading goals, and appraised mood and current curiosity;
 other drives, semantic recall, general planning and model initiative remain. M3
-has a runnable sleep-review and staged-recall slice; dreams, self-image and graph
-projection remain. M4–M6 are planned with supporting foundations only. None of
+has runnable sleep reviews, staged recall and optional dreams; self-image and
+graph projection remain. M4–M6 are planned with supporting foundations only. None of
 M1–M6 is being treated as a completed milestone.
 
 Multi-host scheduling, public network access, training, arbitrary plugins,

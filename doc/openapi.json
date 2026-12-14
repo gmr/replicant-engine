@@ -1380,7 +1380,8 @@
           "affect",
           "rest",
           "daily_routine",
-          "sleep_review"
+          "sleep_review",
+          "dream"
         ],
         "properties": {
           "life_id": {
@@ -1598,6 +1599,16 @@
               },
               {
                 "$ref": "#/components/schemas/SleepReviewStatus"
+              }
+            ]
+          },
+          "dream": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DreamStatus"
               }
             ]
           }
@@ -1952,7 +1963,8 @@
             "enum": [
               "opinion",
               "encounter",
-              "reflection"
+              "reflection",
+              "dream"
             ]
           },
           "assessment": {
@@ -1984,7 +1996,11 @@
             "items": {
               "type": "string"
             },
-            "description": "For authored reflections, the original supporting encounter IDs. Reflections are not independent evidence."
+            "description": "Original source encounter IDs for reflections and dreams. Neither is independent evidence."
+          },
+          "independent_evidence": {
+            "type": "boolean",
+            "const": false
           }
         },
         "oneOf": [
@@ -2006,7 +2022,10 @@
           {
             "properties": {
               "origin": {
-                "const": "reflection"
+                "enum": [
+                  "reflection",
+                  "dream"
+                ]
               }
             },
             "required": [
@@ -2330,6 +2349,38 @@
           },
           "rule_version": {
             "const": "sleep-review-v1"
+          }
+        }
+      },
+      "DreamStatus": {
+        "type": "object",
+        "required": [
+          "cycle_id",
+          "receipt_id",
+          "status",
+          "remembered_fragment",
+          "rule_version"
+        ],
+        "properties": {
+          "cycle_id": {
+            "type": "string"
+          },
+          "receipt_id": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "completed",
+              "declined",
+              "cancelled"
+            ]
+          },
+          "remembered_fragment": {
+            "type": "boolean"
+          },
+          "rule_version": {
+            "const": "dream-v1"
           }
         }
       }

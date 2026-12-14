@@ -29,6 +29,8 @@ fn response(job: &Job, action: Action, appraisal: Option<Appraisal>) -> Response
             appraisal,
             interruption: None,
             review: None,
+            request_dream: false,
+            dream: None,
             note: String::new(),
             next_wake_seconds: None,
         },

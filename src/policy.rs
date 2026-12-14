@@ -22,7 +22,7 @@ pub const LAWS: [(u8, &str); 3] = [
 ];
 
 // Increment whenever enforcement semantics change. No runtime policy overrides.
-const RULE_VERSION: &str = "m3-policy-v1";
+const RULE_VERSION: &str = "m3-policy-v2";
 
 pub fn policy_id() -> String {
     let mut hash = Sha256::new();

@@ -59,6 +59,8 @@ impl Provider for ReadingProvider {
             appraisal: None,
             interruption: None,
             review: None,
+            request_dream: false,
+            dream: None,
             action: Action::Wait {},
             note: String::new(),
             next_wake_seconds: None,
