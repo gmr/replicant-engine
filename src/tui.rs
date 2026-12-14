@@ -71,7 +71,7 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
     loop {
         terminal.draw(|frame| {
             let regions = Layout::vertical([Constraint::Length(6), Constraint::Min(2), Constraint::Length(3)]).split(frame.area());
-            frame.render_widget(Paragraph::new(format!("replicant-engine · {identity}\nSelected: {}\nlist | select <id> | say <text> | timeline | status | decisions | library | memories | search <text> | help | quit · PgUp/PgDn", sanitize(&selected))).wrap(Wrap { trim: true }).block(Block::bordered()), regions[0]);
+            frame.render_widget(Paragraph::new(format!("replicant-engine · {identity}\nSelected: {}\nlist | select <id> | say <text> | timeline | status | decisions | library | goals | memories | search <text> | help | quit · PgUp/PgDn", sanitize(&selected))).wrap(Wrap { trim: true }).block(Block::bordered()), regions[0]);
             frame.render_widget(Paragraph::new(sanitize(&output)).wrap(Wrap { trim: false }).scroll((scroll, 0)).block(Block::bordered().title("Authorized API response")), regions[1]);
             frame.render_widget(Paragraph::new(sanitize(&input)).block(Block::bordered().title("Command")), regions[2]);
         })?;
@@ -110,7 +110,7 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
                         continue;
                     }
                     if cmd == "help" {
-                        output = "list | host | create <seed.toml> | select <id>\nsay <text> | timeline | decisions | more | status\nlibrary | import <work.json> | revoke <work-id>\nmemories | search <words> (bounded lexical recall)\npause | resume | remove | pending | retry <id> | quit\nReads never wake a life. PgUp/PgDn scroll. Provider shown above.".into();
+                        output = "list | host | create <seed.toml> | select <id>\nsay <text> | timeline | decisions | more | status\nlibrary | import <work.json> | revoke <work-id>\ngoals | memories | search <words> (bounded lexical recall)\npause | resume | remove | pending | retry <id> | quit\nReads never wake a life. PgUp/PgDn scroll. Provider shown above.".into();
                         continue;
                     }
                     if cmd == "pending" {
@@ -138,7 +138,8 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
                                 format!("/v1/threads/{selected}/messages"),
                                 Some(json!({"body":arg})),
                             )),
-                            "timeline" | "status" | "decisions" | "library" | "memories" => Ok((
+                            "timeline" | "status" | "decisions" | "library" | "memories"
+                            | "goals" => Ok((
                                 Method::GET,
                                 format!("/v1/replicants/{selected}/{cmd}"),
                                 None,

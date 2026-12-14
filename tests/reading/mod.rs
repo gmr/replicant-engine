@@ -32,6 +32,7 @@ fn response(job: &Job, action: Action) -> Response {
         life_id: job.life_id.clone(),
         epoch: job.epoch as u64,
         decision: Decision {
+            goal: None,
             appraisal: None,
             action,
             note: "PRIVATE_PROVIDER_NOTE".into(),

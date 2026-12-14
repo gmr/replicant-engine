@@ -55,7 +55,9 @@ recall with seeded decay now run through the policy boundary. External effects, 
 sleep-pressure routines, other mutable drives and general model initiative remain
 unimplemented. [Mood and current curiosity](doc/m2-affect.md) now persist appraisals
 of completed reading encounters, settle over active time and appear in `status`.
-Stable personality and drive sensitivities remain fixed.
+Stable personality and drive sensitivities remain fixed. [Durable reading goals](doc/m2-goals.md)
+now preserve intentions across restarts, verify later-read completion and support
+abandonment and expiry; inspect them with `goals` in the TUI.
 
 The current acceptance slice is **read → opinion → revisit → revised opinion →
 reflection → silence**, available with `just demo` and `just demo-tui`. It survives
@@ -64,7 +66,7 @@ TUI. Its decisions are scripted; live-model behavior has not been validated in
 the daemon. See the [PRD coverage table](doc/m2-testing.md#what-this-covers) for
 implemented behavior and remaining requirements.
 
-Validation for this slice: 78 Rust tests, six Python probe tests, both disposable
+Validation for this slice: 84 Rust tests, six Python probe tests, both disposable
 `just acceptance` demonstrations, and a real daemon/TUI smoke test covering
 crash recovery, search and source revocation. Retained results are linked from
 the [testing guide](doc/m2-testing.md).
@@ -184,9 +186,9 @@ experimental result.
 Current progress: M0 feasibility is complete. M1 has runnable continuity,
 isolation and operational controls, with broader policy evidence and operational
 tooling still outstanding. M2 has runnable scheduling, sleep interruption and
-reading/memory slices, plus appraised mood and current curiosity; other drives,
-goals and general model initiative remain. M3–M6 are planned, with only supporting foundations
-implemented. Neither M1 nor M2 is being treated as a completed milestone.
+reading/memory slices, reading goals, and appraised mood and current curiosity;
+other drives, general planning and model initiative remain. M3–M6 are planned,
+with only supporting foundations implemented. Neither M1 nor M2 is being treated as a completed milestone.
 
 Multi-host scheduling, public network access, training, arbitrary plugins,
 external messaging, self-installing tools and a graphical desktop client are

@@ -52,6 +52,7 @@ After selecting Mara, use:
 | `memories` | Both opinions and the reflection, with source IDs and current recall strengths. PgUp/PgDn scroll. |
 | `search shared care` | One matching opinion. Search is bounded lexical recall, explicitly marked non-semantic. |
 | `decisions` | Audited read/opinion/read/opinion/reflect/wait actions. Raw provider notes and private reasoning are excluded. |
+| `goals` | One rereading goal, initially active and later completed with the second encounter. |
 | `status` | Eventually `idle`, no next wake, durable token reservations and current `affect` state. |
 | `help` | Available commands, including import, revoke, lifecycle controls and safe request retries. |
 
@@ -90,14 +91,14 @@ just acceptance
 ```
 
 The [offline report](probes/m2-reading-continuity.json) records the six-decision
-reading flow. The [daemon/TUI smoke report](probes/m2-affect-tui.json) records a
+reading flow. The [daemon/TUI smoke report](probes/m2-goals-tui.json) records a
 SIGKILL restart while paused, the six-decision sequence, rendered library/memory/
-search/status views, two mood/curiosity appraisals and revocation removing recall. All 78 Rust tests and six Python
+search/status views, two mood/curiosity appraisals and revocation removing recall. All 84 Rust tests and six Python
 probe tests pass for this slice.
 
 The acceptance commands print JSON results for reading/revisiting across restart and for interruption
 two hours into an eight-hour sleep. The reading example asserts two encounters,
-two opinions, two appraisals, one reflection, six decisions and an idle final state. Both use temporary stores
+one completed goal, two opinions, two appraisals, one reflection, six decisions and an idle final state. Both use temporary stores
 and injected time. Run the full Rust and probe suites with:
 
 ```sh
@@ -123,15 +124,16 @@ and `host` explain the block, while pause and removal remain available.
 | A16/A23 sleep mechanics | Durable cycles, frozen pause time, one interruption per cycle, rest credit and stale-result rejection. | Muting/blocking, sleep pressure, A24 personality appraisal, review and dream executors. |
 | A12 semantic quality | Explicit lexical fallback only. No semantic-quality claim. | Encoder integration, life-scoped Grafeo projection and the specified retrieval benchmark. |
 | A2 mood recovery | [Reading appraisals](m2-affect.md) shift mood and current curiosity once per encounter. Half-life recovery, pause and restart are tested; stable traits remain unchanged. | Repeated-evidence personality evolution, other drives and live behavioral comparisons. |
-| Other M2 behavior | Seed values stay out of model context; authored reading reflections retain their source IDs and restrictions. | Long-term personality/drive changes, goals and general reflection beyond granted reading. |
+| M2 goals | [Reading goals](m2-goals.md) survive restart, require a later read for completion, and support abandonment, expiry and revocation. | General planning, creative projects and measured live initiative. |
+| Other M2 behavior | Seed values stay out of model context; authored reading reflections retain their source IDs and restrictions. | Long-term personality/drive changes and general reflection beyond granted reading. |
 | M3–M6 | Feasibility and policy foundations only. | Full identity graph, social exchange, exploration, tools, creation and experiment evaluation. |
 
 ## Data and recall limits
 
-Life schema version 8 adds `affect` and `appraisals` alongside the reading and
-reflection tables transactionally;
+Life schema version 9 adds `goals` alongside the reading, reflection, affect and
+appraisal tables transactionally;
 host schema stays at version 2. Existing stores receive no invented encounters.
-Every read, opinion and reflection passes the compiled `m2-policy-v5` boundary. A failed read
+Every read, opinion and reflection passes the compiled `m2-policy-v6` boundary. A failed read
 result enqueue rolls back the encounter, audit and outcome together. A stale,
 foreign, revoked or fabricated encounter cannot support an opinion.
 

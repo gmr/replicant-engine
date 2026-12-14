@@ -161,7 +161,7 @@ receipt survived, and history contained exactly one input, one reply and one
 reply policy audit. A pseudo-terminal run authenticated the TUI, rendered Mara
 in the list and exited normally. This is a local observation, not a general
 latency guarantee. The provider/budget extension adds recovery, exhaustion,
-invalid-output, schema upgrade and host-budget tests; all 78 Rust tests and six
+invalid-output, schema upgrade and host-budget tests; all 84 Rust tests and six
 offline Python tests pass, along with formatting and Clippy with warnings denied.
 
 The worker runs one fixture at a time, rotates eligible life claims and bounds
@@ -201,10 +201,10 @@ temporary provider unavailability get bounded retries with durable backoff; othe
 errors complete the input without a reply. Schema-repair prompting remains future
 work. Decisions and reported usage are stored privately alongside the
 atomic reply transaction; reported usage does not reduce the reservation.
-Existing life stores upgrade transactionally to schema version 8, adding budget,
-decision, attempt-tracking, scheduled-wake, sleep-cycle, work, encounter, opinion
-reflection, affect and appraisal tables. Host stores upgrade transactionally to version 2 for the
-aggregate budget ledger.
+Existing life stores upgrade transactionally to schema version 9, adding budget,
+decision, attempt-tracking, scheduled-wake, sleep-cycle, work, encounter, opinion,
+reflection, affect, appraisal and goal tables. Host stores upgrade transactionally
+to version 2 for the aggregate budget ledger.
 
 ## Operational inspection
 
@@ -344,5 +344,5 @@ views. Pause took 1.88 ms in that disposable local run, not a latency guarantee.
 
 The [M2 initiative slices](m2-initiative.md) add self-scheduled follow-ups,
 wait decisions, sleep interruption and granted reading with fading recall.
-The current life schema is version 8. The [interactive testing guide](m2-testing.md)
+The current life schema is version 9. The [interactive testing guide](m2-testing.md)
 tracks PRD coverage and remaining work across both milestones.

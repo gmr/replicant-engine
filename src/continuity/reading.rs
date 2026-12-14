@@ -128,6 +128,7 @@ impl Store {
                 .bind(work_id).bind(work_id).execute(&mut *tx).await?;
             sqlx::query("DELETE FROM scheduled_wakes WHERE cause_id IN (SELECT s.reflection_id FROM reflection_sources AS s JOIN encounters AS e USING (encounter_id) WHERE e.work_id = ?)")
                 .bind(work_id).execute(&mut *tx).await?;
+            Self::expire_goals(&mut tx).await?;
             event(
                 &mut tx,
                 "work_revoked",
@@ -163,7 +164,7 @@ impl Store {
         Ok(json!({"items": items, "limit": 32}))
     }
 
-    async fn forgetfulness(tx: &mut Transaction<'_, Sqlite>) -> Result<f64> {
+    pub(super) async fn forgetfulness(tx: &mut Transaction<'_, Sqlite>) -> Result<f64> {
         let seed: String = sqlx::query_scalar("SELECT expanded_seed FROM identity")
             .fetch_one(&mut **tx)
             .await?;
@@ -171,7 +172,7 @@ impl Store {
             .as_f64()
             .ok_or(Error::Invalid)
     }
-    fn strength(forgetfulness: f64, now: i64, then: i64) -> f64 {
+    pub(super) fn strength(forgetfulness: f64, now: i64, then: i64) -> f64 {
         let hours = now.saturating_sub(then).max(0) as f64 / 3_600_000.0;
         2.0_f64.powf(-2.0 * forgetfulness * hours / 12.0)
     }

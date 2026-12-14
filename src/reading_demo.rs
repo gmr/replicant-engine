@@ -55,6 +55,7 @@ impl Provider for ReadingProvider {
             });
         let read = &context["reading"]["read_result"];
         let mut decision = Decision {
+            goal: None,
             appraisal: None,
             action: Action::Wait {},
             note: String::new(),
@@ -67,6 +68,28 @@ impl Provider for ReadingProvider {
                     .ok_or(InferenceError::InvalidRequest)?,
             );
         } else if permitted && read["work_id"] == work.work_id && read["revision"] == revision {
+            let encounter_id = read["encounter_id"]
+                .as_str()
+                .ok_or(InferenceError::InvalidRequest)?;
+            if opinions == 0 {
+                decision.goal = Some(inference::GoalChange::SetReading {
+                    encounter_id: encounter_id.into(),
+                    intention: "Reread the ending and reconsider my first impression.".into(),
+                    expires_after_seconds: 3600,
+                });
+            } else if let Some(goal) = context["goals"].as_array().and_then(|goals| {
+                goals
+                    .iter()
+                    .find(|g| g["work_id"] == work.work_id && g["revision"] == revision)
+            }) {
+                decision.goal = Some(inference::GoalChange::Complete {
+                    goal_id: goal["goal_id"]
+                        .as_str()
+                        .ok_or(InferenceError::InvalidRequest)?
+                        .into(),
+                    encounter_id: encounter_id.into(),
+                });
+            }
             decision.appraisal = Some(inference::Appraisal {
                 encounter_id: read["encounter_id"]
                     .as_str()

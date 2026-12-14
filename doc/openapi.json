@@ -1127,6 +1127,53 @@
         },
         "description": "AND-match case-insensitive terms against title and assessment, at most 10 hits from the latest 64 candidates. This is an explicit lexical fallback, not semantic search. No wake or reinforcement occurs."
       }
+    },
+    "/v1/replicants/{id}/goals": {
+      "get": {
+        "summary": "Inspect the latest 32 private reading goals; expiry is projected without mutation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "x-roles": [
+          "operator",
+          "observer"
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "403": {
+            "description": "Scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/work"
+          },
+          "409": {
+            "description": "Idempotency or immutable revision conflict"
+          },
+          "429": {
+            "description": "Collection limit reached"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2043,6 +2090,110 @@
             "type": "integer",
             "minimum": 0,
             "description": "Active time used to settle mood for this response."
+          }
+        }
+      },
+      "Goal": {
+        "type": "object",
+        "required": [
+          "goal_id",
+          "kind",
+          "source_encounter_id",
+          "work_id",
+          "revision",
+          "intention",
+          "status",
+          "persisted_status",
+          "created_active_ms",
+          "expires_active_ms",
+          "closed_active_ms",
+          "completion_encounter_id",
+          "reason"
+        ],
+        "properties": {
+          "goal_id": {
+            "type": "string"
+          },
+          "kind": {
+            "const": "reread"
+          },
+          "source_encounter_id": {
+            "type": "string"
+          },
+          "work_id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "intention": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "status": {
+            "enum": [
+              "active",
+              "completed",
+              "abandoned",
+              "expired",
+              "revoked"
+            ]
+          },
+          "persisted_status": {
+            "enum": [
+              "active",
+              "completed",
+              "abandoned",
+              "expired",
+              "revoked"
+            ],
+            "description": "Stored status; status can project expiry before scheduler housekeeping persists it."
+          },
+          "created_active_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "expires_active_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "closed_active_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "completion_encounter_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "GoalResults": {
+        "type": "object",
+        "required": [
+          "items",
+          "limit"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "$ref": "#/components/schemas/Goal"
+            }
+          },
+          "limit": {
+            "const": 32
           }
         }
       }

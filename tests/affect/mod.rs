@@ -24,6 +24,7 @@ fn response(job: &Job, action: Action, appraisal: Option<Appraisal>) -> Response
         life_id: job.life_id.clone(),
         epoch: job.epoch as u64,
         decision: Decision {
+            goal: None,
             action,
             appraisal,
             note: String::new(),

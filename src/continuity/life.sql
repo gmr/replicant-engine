@@ -145,4 +145,19 @@ CREATE TABLE IF NOT EXISTS appraisals (
 INSERT OR IGNORE INTO affect (life_id, valence, arousal, curiosity_need, updated_active_ms)
 SELECT life_id, json_extract(expanded_seed, '$.mood.baseline_valence'), json_extract(expanded_seed, '$.mood.baseline_arousal'), 0.5, active_ms
 FROM identity JOIN lifecycle USING (life_id);
-PRAGMA user_version = 8;
+CREATE TABLE IF NOT EXISTS goals (
+    goal_id TEXT PRIMARY KEY REFERENCES inbox(receipt_id),
+    source_encounter_id TEXT NOT NULL REFERENCES encounters(encounter_id),
+    work_id TEXT NOT NULL REFERENCES works(work_id),
+    revision TEXT NOT NULL,
+    intention TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('active', 'completed', 'abandoned', 'expired', 'revoked')),
+    created_active_ms INTEGER NOT NULL,
+    expires_active_ms INTEGER NOT NULL,
+    max_encounter_rowid INTEGER NOT NULL,
+    closed_active_ms INTEGER,
+    completion_encounter_id TEXT REFERENCES encounters(encounter_id),
+    reason TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_active_reading_goal ON goals(work_id) WHERE status = 'active';
+PRAGMA user_version = 9;

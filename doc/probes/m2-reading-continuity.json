@@ -23,15 +23,32 @@
     "updated_active_ms": 10000
   },
   "final_work_state": "idle",
+  "goals": [
+    {
+      "closed_active_ms": 10000,
+      "completion_encounter_id": "e9c845b6-f7f0-4d37-885d-d280ff556fb8",
+      "created_active_ms": 0,
+      "expires_active_ms": 3600000,
+      "goal_id": "07b63753-23cf-437b-a784-2b8e20b4c26b",
+      "intention": "Reread the ending and reconsider my first impression.",
+      "kind": "reread",
+      "persisted_status": "completed",
+      "reason": "later read verified",
+      "revision": "8e4c9c8f8ac81fbbbaf10c03b5d07ca8002ff62c9376f86af7b36fd2a5d51cc1",
+      "source_encounter_id": "cfc6e0f7-a56b-432f-a046-2f5f40bbca0d",
+      "status": "completed",
+      "work_id": "the-last-lantern"
+    }
+  ],
   "memories": [
     {
       "active_ms": 15000,
       "assessment": "I changed my interpretation when I paid attention to the matches. My first impression was incomplete; I want to leave room for another reading. This is a reflection on my two encounters, not new evidence about the story.",
       "evidence_ids": [
-        "d18717fa-1261-45c2-846d-4fa10aa1beba",
-        "948c9097-5a18-4765-b445-c7c811b9e700"
+        "e9c845b6-f7f0-4d37-885d-d280ff556fb8",
+        "cfc6e0f7-a56b-432f-a046-2f5f40bbca0d"
       ],
-      "memory_id": "c9e758c4-1285-429d-95e2-7b5423d57a96",
+      "memory_id": "837fec18-c58d-4250-9892-1c4b9287843e",
       "origin": "reflection",
       "stage": "short_term",
       "strength": 0.9996791500108889,
@@ -40,8 +57,8 @@
     {
       "active_ms": 10000,
       "assessment": "On rereading, the box of matches changes my view: Iona passes responsibility to someone else. I now read the final lantern as shared care, not merely solitary habit. The unknown keeper makes the ending stronger for me.",
-      "encounter_id": "d18717fa-1261-45c2-846d-4fa10aa1beba",
-      "memory_id": "6b84a2d0-fe3b-4b50-a5c0-182ab07054d3",
+      "encounter_id": "e9c845b6-f7f0-4d37-885d-d280ff556fb8",
+      "memory_id": "2c47c107-c65b-4cbb-945d-1913cef3609d",
       "origin": "opinion",
       "revision": "8e4c9c8f8ac81fbbbaf10c03b5d07ca8002ff62c9376f86af7b36fd2a5d51cc1",
       "stage": "short_term",
@@ -52,8 +69,8 @@
     {
       "active_ms": 0,
       "assessment": "My first impression is that Iona's lantern represents a solitary habit. I like the spare ending, but I am uncertain whether her departure resolves anything.",
-      "encounter_id": "948c9097-5a18-4765-b445-c7c811b9e700",
-      "memory_id": "c57c9a79-3d79-48db-a457-5174e548eef7",
+      "encounter_id": "cfc6e0f7-a56b-432f-a046-2f5f40bbca0d",
+      "memory_id": "07b63753-23cf-437b-a784-2b8e20b4c26b",
       "origin": "opinion",
       "revision": "8e4c9c8f8ac81fbbbaf10c03b5d07ca8002ff62c9376f86af7b36fd2a5d51cc1",
       "stage": "short_term",

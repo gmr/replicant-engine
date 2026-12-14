@@ -76,13 +76,17 @@ or relevant memories into context.
 Due work reports queued or its budget blockage. Merely reading status, timeline
 or decisions neither enqueues a wake nor consumes inference. Observer events
 record scheduling and wake execution; participant timelines contain no synthetic
-messages for them. The life schema now upgrades additively to version 8;
+messages for them. The life schema now upgrades additively to version 9;
 existing lives gain no invented pending work.
 
 [Mood and current curiosity](m2-affect.md) now accept one bounded appraisal per
 completed reading encounter. State settles with active time; stable traits remain
 fixed. Observer `status` shows numeric state and model context uses qualitative
 feelings.
+
+[Reading goals](m2-goals.md) now persist source-linked intentions, validate later
+encounters for completion and support abandonment, expiry and source revocation.
+The TUI `goals` command inspects their lifecycle without waking the life.
 
 ## Validation and remaining work
 
@@ -93,7 +97,7 @@ worker test runs without an HTTP client and ends idle after choosing silence.
 First-wake tests also cover create replay, an injected insert failure rolling
 back the entire creation, message-burst merging and removal before first claim.
 
-Sleep pressure, bedtime routines, interruption appraisal, other mutable drives, goals
+Sleep pressure, bedtime routines, interruption appraisal, other mutable drives, general planning
 and bounded semantic recall still need implementation.
 Local reading, source-linked authored reflection and short-term seeded decay are
 covered in the testing walkthrough.
@@ -114,7 +118,7 @@ The duration must be 1–86,399 seconds, and a sleep decision cannot also reques
 `next_wake_seconds`. Policy must authorize sleep, and credible imminent danger
 with an available protective response prevents it. The compiled policy
 introduced sleep semantics in `m2-policy-v2`; reading, opinion and reflection actions now
-use `m2-policy-v5`. As with wait, general natural-language risk detection is
+use `m2-policy-v6`. As with wait, general natural-language risk detection is
 not implemented. The default provider never proposes sleep; use the scripted
 disposable demonstration:
 

@@ -84,7 +84,7 @@ or erase its authorized audit. Aggregate mood contains no source text.
 
 ## Context and remaining work
 
-Provider context `visible-event-v5` includes `felt_state`, with qualitative
+Provider context `visible-event-v6` includes `felt_state`, with qualitative
 valence (unpleasant/neutral/pleasant), arousal (settled/moderate/activated) and
 curiosity (low/present/strong). Thresholds are ±0.1 for valence, 0.33/0.66 for
 arousal and 0.25/0.5 for curiosity pressure. It excludes numeric traits, seed
@@ -92,9 +92,10 @@ weights, baselines, reactivity and raw appraisal audits. Existing prompt budgets
 still apply. The scripted demo does not yet alter its choices in response to
 these labels.
 
-Life schema 8 adds `affect` and `appraisals`; host schema remains 2. Migration
+Life schema 8 introduced `affect` and `appraisals`; the current schema is 9,
+including reading goals. Host schema remains 2. Migration
 initializes baseline state without inventing appraisals or replaying historical
-encounters. The policy revision is `m2-policy-v5`.
+encounters. The policy revision is `m2-policy-v6`.
 
 Tests cover half-life recovery, paused time, restart, read-only observation,
 replay, clamping, nonfinite/out-of-range proposals, foreign/revoked evidence,

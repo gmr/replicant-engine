@@ -67,8 +67,28 @@ pub struct Appraisal {
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum GoalChange {
+    SetReading {
+        encounter_id: String,
+        intention: String,
+        expires_after_seconds: u64,
+    },
+    Complete {
+        goal_id: String,
+        encounter_id: String,
+    },
+    Abandon {
+        goal_id: String,
+        reason: String,
+    },
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Decision {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal: Option<GoalChange>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub appraisal: Option<Appraisal>,
     pub action: Action,
@@ -207,6 +227,7 @@ impl Provider for ScriptedProvider {
 
 pub fn fixture_decision(recipient: &str) -> Decision {
     Decision {
+        goal: None,
         appraisal: None,
         action: Action::Send {
             recipient: recipient.into(),
@@ -241,6 +262,7 @@ impl Provider for FixtureProvider {
             .ok_or(InferenceError::InvalidRequest)?;
         let decision = if context.get("wake").is_some() && context.get("message").is_none() {
             Decision {
+                goal: None,
                 appraisal: None,
                 action: Action::Wait {},
                 note: String::new(),

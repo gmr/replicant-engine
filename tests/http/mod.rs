@@ -616,7 +616,7 @@ async fn library_and_memory_api_enforce_scope_idempotency_and_nonmutating_search
         receipt,
         call(&router, "POST", &path, &token, "grant", work).await.1
     );
-    for suffix in ["library", "memories"] {
+    for suffix in ["library", "memories", "goals"] {
         let path = format!("/v1/replicants/{id}/{suffix}");
         assert_eq!(
             call(&router, "GET", &path, &participant, "", Value::Null)

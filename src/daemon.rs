@@ -187,6 +187,7 @@ pub fn router(app: App) -> Router {
         .route("/v1/replicants/{id}/library", get(library).post(grant_work))
         .route("/v1/replicants/{id}/library/{work}", axum::routing::delete(revoke_work))
         .route("/v1/replicants/{id}/memories", get(memories))
+        .route("/v1/replicants/{id}/goals", get(goals))
         .route("/v1/replicants/{id}/search", post(search_memories))
         .route("/v1/threads/{id}/messages", post(deliver).get(timeline))
         .route("/v1/events", get(stream))
@@ -422,6 +423,13 @@ async fn memories(State(app): State<App>, Path(id): Path<String>, headers: Heade
     value(
         app.store
             .inspect_memories(&principal(&app, &headers).await?, &id, None)
+            .await?,
+    )
+}
+async fn goals(State(app): State<App>, Path(id): Path<String>, headers: HeaderMap) -> ApiResult {
+    value(
+        app.store
+            .inspect_goals(&principal(&app, &headers).await?, &id)
             .await?,
     )
 }
