@@ -35,6 +35,7 @@ fn response(job: &Job, action: Action) -> Response {
             goal: None,
             appraisal: None,
             interruption: None,
+            review: None,
             action,
             note: "PRIVATE_PROVIDER_NOTE".into(),
             next_wake_seconds: None,

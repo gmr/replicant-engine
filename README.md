@@ -25,7 +25,7 @@ her opinion, reflects privately and chooses silence. This is an explicit scripte
 acceptance scenario using a separate store, not a live-model demonstration. See the
 [testing walkthrough and PRD coverage](doc/m2-testing.md) for expected results,
 pause/restart experiments, and remaining work. `just acceptance` runs disposable
-offline reading and sleep scenarios.
+offline reading, sleep-interruption and memory-review scenarios.
 
 ## Status
 
@@ -66,6 +66,11 @@ now appear in decision context and `status`, including timezone and DST handling
 Idle lives receive at most one budgeted bedtime opportunity per local night;
 missed nights do not replay. Relationship inputs and repeated live-model trials
 remain pending.
+[Sleep reviews](doc/m3-memory.md) now process bounded encounter batches during
+sleep, promote important episodes without refreshing strength, defer unresolved
+items and remove low-rated items from ordinary recall. Interrupted reviews retain
+pending work for the next cycle. `status` shows review state; `memories` shows
+short- and long-term stages. Dreams and broader memory consolidation remain pending.
 Stable personality and drive sensitivities remain fixed. [Durable reading goals](doc/m2-goals.md)
 now preserve intentions across restarts, verify later-read completion and support
 abandonment and expiry; inspect them with `goals` in the TUI.
@@ -198,8 +203,10 @@ Current progress: M0 feasibility is complete. M1 has runnable continuity,
 isolation and operational controls, with broader policy evidence and operational
 tooling still outstanding. M2 has runnable scheduling, sleep interruption and
 reading/memory slices, reading goals, and appraised mood and current curiosity;
-other drives, general planning and model initiative remain. M3–M6 are planned,
-with only supporting foundations implemented. Neither M1 nor M2 is being treated as a completed milestone.
+other drives, semantic recall, general planning and model initiative remain. M3
+has a runnable sleep-review and staged-recall slice; dreams, self-image and graph
+projection remain. M4–M6 are planned with supporting foundations only. None of
+M1–M6 is being treated as a completed milestone.
 
 Multi-host scheduling, public network access, training, arbitrary plugins,
 external messaging, self-installing tools and a graphical desktop client are

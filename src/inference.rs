@@ -86,6 +86,21 @@ pub enum GoalChange {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+pub struct SleepReview {
+    pub cycle_id: String,
+    pub ratings: Vec<MemoryRating>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemoryRating {
+    pub encounter_id: String,
+    pub importance: f64,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct InterruptionAppraisal {
     pub cycle_id: String,
     pub welcome: f64,
@@ -94,6 +109,8 @@ pub struct InterruptionAppraisal {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Decision {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<SleepReview>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal: Option<GoalChange>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -239,6 +256,7 @@ pub fn fixture_decision(recipient: &str) -> Decision {
         goal: None,
         appraisal: None,
         interruption: None,
+        review: None,
         action: Action::Send {
             recipient: recipient.into(),
             body: "Scripted provider: I received your message.".into(),
@@ -275,6 +293,7 @@ impl Provider for FixtureProvider {
                 goal: None,
                 appraisal: None,
                 interruption: None,
+                review: None,
                 action: Action::Wait {},
                 note: String::new(),
                 next_wake_seconds: None,

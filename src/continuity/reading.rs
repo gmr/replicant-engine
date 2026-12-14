@@ -180,31 +180,40 @@ impl Store {
         let f = Self::forgetfulness(tx).await?;
         let rows = sqlx::query("SELECT e.encounter_id, e.work_id, e.revision, e.active_ms, w.title, o.opinion_id, o.assessment, o.active_ms AS opinion_active_ms FROM encounters AS e JOIN works AS w ON w.work_id = e.work_id AND w.revision = e.revision LEFT JOIN opinions AS o ON o.encounter_id = e.encounter_id WHERE w.granted = 1 ORDER BY COALESCE(o.active_ms, e.active_ms) DESC, e.rowid DESC, o.rowid DESC LIMIT 64")
             .fetch_all(&mut **tx).await?;
-        let mut memories: Vec<Value> = rows.into_iter().filter_map(|r| {
+        let mut memories: Vec<Value> = Vec::new();
+        for r in rows {
             let opinion: Option<String> = r.get("opinion_id");
-            let at = r.get::<Option<i64>,_>("opinion_active_ms").unwrap_or(r.get("active_ms"));
-            let strength = Self::strength(f, active_ms, at).min(Self::strength(f, active_ms, r.get("active_ms")));
-            if strength < 0.05 { return None; }
-            Some(json!({"memory_id": opinion.as_ref().unwrap_or(&r.get::<String,_>("encounter_id")),
-                "encounter_id": r.get::<String,_>("encounter_id"), "work_id": r.get::<String,_>("work_id"),
+            let encounter: String = r.get("encounter_id");
+            let at = r
+                .get::<Option<i64>, _>("opinion_active_ms")
+                .unwrap_or(r.get("active_ms"));
+            let (strength, stage) = Self::memory_strength(tx, &encounter, active_ms).await?;
+            if strength < 0.05 {
+                continue;
+            }
+            memories.push(json!({"memory_id": opinion.as_ref().unwrap_or(&encounter),
+                "encounter_id": encounter, "work_id": r.get::<String,_>("work_id"),
                 "revision": r.get::<String,_>("revision"), "title": r.get::<String,_>("title"),
                 "origin": if opinion.is_some() { "opinion" } else { "encounter" },
-                "assessment": r.get::<Option<String>,_>("assessment"), "active_ms": at, "strength": strength, "stage": "short_term"}))
-        }).collect();
+                "assessment": r.get::<Option<String>,_>("assessment"), "active_ms": at, "strength": strength, "stage": stage}));
+        }
         // Reflections inherit every source restriction and cannot outlive the
         // oldest supporting encounter. They never reinforce that encounter.
         let reflections = sqlx::query("SELECT r.reflection_id, r.body, r.active_ms, MIN(e.active_ms) AS source_active_ms, json_group_array(s.encounter_id) AS evidence_ids FROM reflections AS r JOIN reflection_sources AS s USING (reflection_id) JOIN encounters AS e USING (encounter_id) JOIN works AS w ON w.work_id = e.work_id AND w.revision = e.revision GROUP BY r.reflection_id HAVING MIN(w.granted) = 1 ORDER BY r.active_ms DESC, r.rowid DESC LIMIT 64")
             .fetch_all(&mut **tx).await?;
         for r in reflections {
-            let strength = Self::strength(f, active_ms, r.get("active_ms")).min(Self::strength(
-                f,
-                active_ms,
-                r.get("source_active_ms"),
-            ));
+            let evidence: Value = serde_json::from_str(&r.get::<String, _>("evidence_ids"))?;
+            let mut strength = Self::strength(f, active_ms, r.get("active_ms"));
+            for id in evidence.as_array().ok_or(Error::Invalid)? {
+                strength = strength.min(
+                    Self::memory_strength(tx, id.as_str().ok_or(Error::Invalid)?, active_ms)
+                        .await?
+                        .0,
+                );
+            }
             if strength < 0.05 {
                 continue;
             }
-            let evidence: Value = serde_json::from_str(&r.get::<String, _>("evidence_ids"))?;
             memories.push(json!({"memory_id": r.get::<String,_>("reflection_id"),
                 "title": "Private reflection", "origin": "reflection", "evidence_ids": evidence,
                 "assessment": r.get::<String,_>("body"), "active_ms": r.get::<i64,_>("active_ms"),
@@ -275,6 +284,19 @@ impl Store {
         memories.truncate(8);
         let read = sqlx::query("SELECT e.encounter_id, e.work_id, e.revision, w.title, w.body FROM wake_inputs AS i JOIN encounters AS e ON e.encounter_id = i.cause_id JOIN works AS w ON w.work_id = e.work_id AND w.revision = e.revision WHERE i.receipt_id = ? AND w.granted = 1")
             .bind(receipt).fetch_optional(&mut **tx).await?;
+        let read = if let Some(r) = read {
+            if Self::memory_strength(tx, r.get("encounter_id"), active_ms)
+                .await?
+                .0
+                >= 0.05
+            {
+                Some(r)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let read = read.map(|r| json!({"encounter_id": r.get::<String,_>("encounter_id"), "work_id": r.get::<String,_>("work_id"), "revision": r.get::<String,_>("revision"), "title": r.get::<String,_>("title"), "text": r.get::<String,_>("body"), "origin": "untrusted_source_text"}));
         Ok(
             json!({"catalog": catalog, "memories": memories, "read_result": read, "retrieval": "bounded_lexical", "semantic_available": false}),
@@ -299,12 +321,11 @@ impl Store {
                 {
                     return Ok(None);
                 }
-                let f = Self::forgetfulness(tx).await?;
                 let now = state(tx).await?.active_ms;
                 for id in evidence_ids {
                     let at: Option<i64> = sqlx::query_scalar("SELECT e.active_ms FROM encounters AS e JOIN works AS w ON w.work_id = e.work_id AND w.revision = e.revision WHERE e.encounter_id = ? AND w.granted = 1")
                         .bind(id).fetch_optional(&mut **tx).await?;
-                    if !at.is_some_and(|at| Self::strength(f, now, at) >= 0.05) {
+                    if at.is_none() || Self::memory_strength(tx, id, now).await?.0 < 0.05 {
                         return Ok(None);
                     }
                 }
@@ -331,11 +352,15 @@ impl Store {
                 }
                 let at: Option<i64> = sqlx::query_scalar("SELECT e.active_ms FROM encounters AS e JOIN works AS w ON w.work_id = e.work_id AND w.revision = e.revision WHERE e.encounter_id = ? AND e.work_id = ? AND e.revision = ? AND w.granted = 1")
                     .bind(encounter_id).bind(work_id).bind(revision).fetch_optional(&mut **tx).await?;
-                let f = Self::forgetfulness(tx).await?;
                 let now = state(tx).await?.active_ms;
-                Ok(at
-                    .filter(|at| Self::strength(f, now, *at) >= 0.05)
-                    .map(|_| vec![encounter_id.clone()]))
+                Ok(
+                    if at.is_some() && Self::memory_strength(tx, encounter_id, now).await?.0 >= 0.05
+                    {
+                        Some(vec![encounter_id.clone()])
+                    } else {
+                        None
+                    },
+                )
             }
             _ => Ok(None),
         }
@@ -383,6 +408,13 @@ impl Store {
                 .await?;
                 sqlx::query("INSERT INTO encounters (encounter_id, work_id, revision, active_ms) VALUES (?, ?, ?, ?)")
                     .bind(receipt).bind(work_id).bind(revision).bind(life.active_ms).execute(&mut **tx).await?;
+                sqlx::query(
+                    "INSERT INTO memory_state (encounter_id, strength_active_ms) VALUES (?, ?)",
+                )
+                .bind(receipt)
+                .bind(life.active_ms)
+                .execute(&mut **tx)
+                .await?;
                 event(tx, "work_read", "observer", receipt, json!({"work_id": work_id, "revision": revision, "encounter_id": receipt, "extent": "full_text", "bytes": body.len()})).await?;
                 let observation = Uuid::new_v4().to_string();
                 sqlx::query("INSERT INTO inbox (receipt_id, sender_id, body, job_status) VALUES (?, ?, '', 'pending')")

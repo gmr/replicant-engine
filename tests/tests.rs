@@ -7,6 +7,7 @@ mod http;
 mod inference;
 mod policy;
 mod reading;
+mod review;
 mod scheduler;
 mod seed;
 mod sleep;

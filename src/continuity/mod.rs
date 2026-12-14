@@ -4,6 +4,7 @@ mod budget;
 mod goals;
 mod inspection;
 mod reading;
+mod review;
 mod scheduler;
 mod sleep;
 pub use reading::WorkInput;
@@ -241,7 +242,7 @@ impl Store {
             let pool = connect(
                 &entry.path().join("life.sqlite"),
                 include_str!("life.sql"),
-                12,
+                13,
             )
             .await?;
             let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM identity")
@@ -427,7 +428,7 @@ impl Store {
         let dir = self.root.join("lives").join(&id);
         std::fs::create_dir_all(&dir)?;
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
-        let pool = connect(&dir.join("life.sqlite"), include_str!("life.sql"), 12).await?;
+        let pool = connect(&dir.join("life.sqlite"), include_str!("life.sql"), 13).await?;
         let creator = Creator {
             id: p.actor_id.clone(),
             display_name: p.display_name.clone(),
@@ -611,10 +612,9 @@ impl Store {
             if life.status != "running" {
                 continue;
             }
-            if let Some((_, _, due)) = Self::open_sleep(&mut tx).await? {
-                if life.active_ms < due {
-                    continue;
-                }
+            if let Some((_, _, due)) = Self::open_sleep(&mut tx).await?
+                && life.active_ms >= due
+            {
                 Self::end_sleep(&mut tx, None, "completed").await?;
                 let updated = state(&mut tx).await?;
                 tx.commit().await?;
@@ -622,7 +622,8 @@ impl Store {
                 tx = pool.begin().await?;
             }
             let life = state(&mut tx).await?;
-            if life.status != "running" || Self::open_sleep(&mut tx).await?.is_some() {
+            let asleep = Self::open_sleep(&mut tx).await?.is_some();
+            if life.status != "running" {
                 continue;
             }
             // Charge the full context reservation before any inference. No refunds:
@@ -640,9 +641,11 @@ impl Store {
             if active != 0 {
                 continue;
             }
-            self.enqueue_due_wake(&mut tx, &life).await?;
-            Self::offer_bedtime(&mut tx, &life, self.now()).await?;
-            let receipt: Option<String> = sqlx::query_scalar("SELECT i.receipt_id FROM inbox AS i LEFT JOIN inbox_attempts AS a USING (receipt_id) WHERE i.job_status = 'pending' AND COALESCE(a.retry_after_active_ms, 0) <= ? ORDER BY i.created_at, i.receipt_id LIMIT 1").bind(life.active_ms).fetch_optional(&mut *tx).await?;
+            if !asleep {
+                self.enqueue_due_wake(&mut tx, &life).await?;
+                Self::offer_bedtime(&mut tx, &life, self.now()).await?;
+            }
+            let receipt: Option<String> = sqlx::query_scalar("SELECT i.receipt_id FROM inbox AS i LEFT JOIN inbox_attempts AS a USING (receipt_id) WHERE i.job_status = 'pending' AND COALESCE(a.retry_after_active_ms, 0) <= ? AND (? = 0 OR EXISTS (SELECT 1 FROM sleep_reviews r JOIN sleep_cycles s USING (cycle_id) WHERE r.receipt_id = i.receipt_id AND r.status = 'pending' AND s.ended_active_ms IS NULL)) ORDER BY i.created_at, i.receipt_id LIMIT 1").bind(life.active_ms).bind(asleep).fetch_optional(&mut *tx).await?;
             if let Some(receipt) = receipt {
                 let reservation_id = Uuid::new_v4().to_string();
                 // Host commits first. A crash may overcharge, but never creates
@@ -689,6 +692,12 @@ impl Store {
         if life.status != "running" || life.epoch != job.epoch {
             return Err(Error::Stale);
         }
+        let last_tick: i64 = sqlx::query_scalar("SELECT last_tick_ms FROM lifecycle")
+            .fetch_one(&mut *tx)
+            .await?;
+        let active_now = life
+            .active_ms
+            .saturating_add(self.now().saturating_sub(last_tick).max(0));
         let body: String = sqlx::query_scalar("SELECT body FROM inbox WHERE receipt_id = ? AND claim_epoch = ? AND job_status = 'processing' AND EXISTS (SELECT 1 FROM inbox_attempts WHERE receipt_id = inbox.receipt_id AND reservation_id = ?)")
             .bind(&job.receipt_id).bind(job.epoch).bind(&job.reservation_id).fetch_optional(&mut *tx).await?.ok_or(Error::Stale)?;
         let visible: String = sqlx::query_scalar("SELECT visible_identity FROM identity")
@@ -707,18 +716,11 @@ impl Store {
             }
             prompt["wake"] = json!({"kind": kind, "cause_id": cause});
         }
-        if let Some(sleep) = Self::latest_sleep(&mut tx, life.active_ms).await? {
+        if let Some(sleep) = Self::latest_sleep(&mut tx, active_now).await? {
             prompt["sleep"] = sleep;
         }
-        prompt["reading"] = Self::reading_context(&mut tx, &job.receipt_id, life.active_ms).await?;
-        prompt["felt_state"] =
-            Self::felt_state(&Self::affect_snapshot(&mut tx, life.active_ms).await?);
-        let last_tick: i64 = sqlx::query_scalar("SELECT last_tick_ms FROM lifecycle")
-            .fetch_one(&mut *tx)
-            .await?;
-        let active_now = life
-            .active_ms
-            .saturating_add(self.now().saturating_sub(last_tick).max(0));
+        prompt["reading"] = Self::reading_context(&mut tx, &job.receipt_id, active_now).await?;
+        prompt["felt_state"] = Self::felt_state(&Self::affect_snapshot(&mut tx, active_now).await?);
         if !Self::goal_trigger_valid(&mut tx, &job.receipt_id, active_now).await? {
             return Err(Error::Stale);
         }
@@ -729,8 +731,23 @@ impl Store {
         {
             prompt["interruption"] = interruption;
         }
+        if let Some((_, _, due)) = Self::open_sleep(&mut tx).await? {
+            if active_now >= due {
+                return Err(Error::Stale);
+            }
+            prompt["sleep_review"] = Self::review_context(&mut tx, &job.receipt_id)
+                .await?
+                .ok_or(Error::Stale)?;
+            // Sleep reviews get only the bounded cutoff items, not an opportunity
+            // to act on ordinary reading, messages, or goals.
+            for key in ["reading", "message", "goals"] {
+                prompt.as_object_mut().expect("object").remove(key);
+            }
+        }
         prompt["daily_routine"] = Self::bedtime_context(&mut tx, self.now()).await?;
-        prompt["goals"] = Value::Array(Self::goal_records(&mut tx, active_now, true).await?);
+        if prompt.get("sleep_review").is_none() {
+            prompt["goals"] = Value::Array(Self::goal_records(&mut tx, active_now, true).await?);
+        }
         let prompt = prompt.to_string();
         tx.commit().await?;
         Ok(crate::inference::Request {
@@ -740,7 +757,7 @@ impl Store {
             profile: crate::inference::Profile {
                 model: "scripted-fixture".into(),
                 revision: "scripted-v1".into(),
-                template_version: "visible-event-v9".into(),
+                template_version: "visible-event-v10".into(),
                 temperature: 0.0,
                 seed: 0,
                 context_tokens: self.config.context_tokens,
@@ -877,6 +894,29 @@ impl Store {
         // Waiting and sleeping have no external effect; only the fixture send has assessed
         // disclosure evidence. Model-authored claims never establish risk evidence.
         tick(&mut tx, self.now()).await?;
+        let review_cycle = if let Some((cycle, _, due)) = Self::open_sleep(&mut tx).await? {
+            if state(&mut tx).await?.active_ms >= due
+                || Self::review_context(&mut tx, &job.receipt_id)
+                    .await?
+                    .is_none()
+            {
+                return Err(Error::Stale);
+            }
+            if !matches!(response.decision.action, Action::Wait {})
+                || response.decision.goal.is_some()
+                || response.decision.appraisal.is_some()
+                || response.decision.interruption.is_some()
+                || response.decision.next_wake_seconds.is_some()
+            {
+                return Err(Error::Invalid);
+            }
+            Some(cycle)
+        } else {
+            if response.decision.review.is_some() {
+                return Err(Error::Invalid);
+            }
+            None
+        };
         let reading_evidence = Self::reading_evidence(&mut tx, &proposal.action).await?;
         let risk = if reading_evidence.is_some()
             || matches!(proposal.action, Action::Wait {} | Action::Sleep { .. })
@@ -919,6 +959,13 @@ impl Store {
             .is_some_and(|a| policy::revalidate(a, &proposal, &context));
         tick(&mut tx, self.now()).await?;
         let active_now = state(&mut tx).await?.active_ms;
+        if review_cycle.is_some()
+            && Self::open_sleep(&mut tx)
+                .await?
+                .is_none_or(|(_, _, due)| active_now >= due)
+        {
+            return Err(Error::Stale);
+        }
         if !Self::goal_trigger_valid(&mut tx, &job.receipt_id, active_now).await? {
             return Err(Error::Stale);
         }
@@ -934,6 +981,13 @@ impl Store {
             event(&mut tx, "message", "participant", &job.receipt_id, json!({"sender_id": life.id, "body": body, "receipt_id": job.receipt_id, "scripted": true})).await?;
         }
         if allowed {
+            if let Some(cycle) = review_cycle {
+                if let Some(review) = &response.decision.review {
+                    Self::apply_review(&mut tx, &job.receipt_id, review).await?;
+                } else {
+                    Self::defer_review(&mut tx, &cycle).await?;
+                }
+            }
             if let Some(appraisal) = &response.decision.interruption {
                 Self::apply_interruption(&mut tx, &job.receipt_id, appraisal).await?;
             }
@@ -960,7 +1014,7 @@ impl Store {
         .bind(serde_json::to_string(&response.usage)?)
         .execute(&mut *tx)
         .await?;
-        sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status) VALUES (?, 'scripted-v1', 'visible-event-v9', 'unavailable') ON CONFLICT(decision_id) DO NOTHING").bind(&job.receipt_id).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status) VALUES (?, 'scripted-v1', 'visible-event-v10', 'unavailable') ON CONFLICT(decision_id) DO NOTHING").bind(&job.receipt_id).execute(&mut *tx).await?;
         sqlx::query("UPDATE inbox SET job_status = 'done' WHERE receipt_id = ?")
             .bind(&job.receipt_id)
             .execute(&mut *tx)

@@ -10,8 +10,7 @@ impl Store {
     ) -> Result<bool> {
         let at: Option<i64> = sqlx::query_scalar("SELECT e.active_ms FROM encounters AS e JOIN works AS w ON w.work_id = e.work_id AND w.revision = e.revision WHERE e.encounter_id = ? AND w.granted = 1")
             .bind(encounter).fetch_optional(&mut **tx).await?;
-        let f = Self::forgetfulness(tx).await?;
-        Ok(at.is_some_and(|at| Self::strength(f, now, at) >= 0.05))
+        Ok(at.is_some() && Self::memory_strength(tx, encounter, now).await?.0 >= 0.05)
     }
 
     async fn goal_status(

@@ -21,6 +21,7 @@ fn response(job: &Job, action: Action) -> Response {
             goal: None,
             appraisal: None,
             interruption: None,
+            review: None,
             action,
             note: String::new(),
             next_wake_seconds: None,

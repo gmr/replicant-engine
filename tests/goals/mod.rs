@@ -35,6 +35,7 @@ fn response(job: &Job, action: Action, goal: Option<GoalChange>, wake: Option<u6
             goal,
             appraisal: None,
             interruption: None,
+            review: None,
             note: String::new(),
             next_wake_seconds: wake,
         },

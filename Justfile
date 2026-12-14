@@ -37,3 +37,4 @@ demo-tui data_dir="data/reading-demo" url="http://127.0.0.1:8081":
 acceptance:
     @cargo run --locked --example reading-continuity
     @cargo run --locked --example sleep-interruption
+    @cargo run --locked --example sleep-review

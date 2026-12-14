@@ -179,4 +179,26 @@ CREATE TABLE IF NOT EXISTS bedtime_opportunities (
     local_date TEXT NOT NULL,
     receipt_id TEXT NOT NULL REFERENCES inbox(receipt_id)
 );
-PRAGMA user_version = 12;
+CREATE TABLE IF NOT EXISTS memory_state (
+    encounter_id TEXT PRIMARY KEY REFERENCES encounters(encounter_id),
+    stage TEXT NOT NULL DEFAULT 'short_term' CHECK (stage IN ('short_term', 'long_term', 'faded')),
+    strength REAL NOT NULL DEFAULT 1 CHECK (strength BETWEEN 0 AND 1),
+    strength_active_ms INTEGER NOT NULL,
+    importance REAL NOT NULL DEFAULT 0.5 CHECK (importance BETWEEN 0 AND 1),
+    deferrals INTEGER NOT NULL DEFAULT 0,
+    last_review_active_ms INTEGER
+);
+INSERT OR IGNORE INTO memory_state (encounter_id, strength_active_ms)
+SELECT encounter_id, active_ms FROM encounters;
+CREATE TABLE IF NOT EXISTS sleep_reviews (
+    cycle_id TEXT PRIMARY KEY REFERENCES sleep_cycles(cycle_id),
+    receipt_id TEXT NOT NULL UNIQUE REFERENCES inbox(receipt_id),
+    input_cutoff INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'completed', 'deferred'))
+);
+CREATE TABLE IF NOT EXISTS sleep_review_items (
+    cycle_id TEXT NOT NULL REFERENCES sleep_reviews(cycle_id),
+    encounter_id TEXT NOT NULL REFERENCES encounters(encounter_id),
+    PRIMARY KEY (cycle_id, encounter_id)
+);
+PRAGMA user_version = 13;

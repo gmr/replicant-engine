@@ -1,0 +1,34 @@
+{
+  "ordinary_memories_after_720_active_hours": 1,
+  "ordinary_memories_after_review": 2,
+  "ratings": [
+    0.8,
+    0.45,
+    0.1
+  ],
+  "restarts": 1,
+  "retained_strength_after_720_hours": 0.25,
+  "review_events": 3,
+  "review_outcomes": [
+    {
+      "importance": 0.8,
+      "reinforced": false,
+      "stage": "long_term",
+      "strength": 0.5
+    },
+    {
+      "importance": 0.45,
+      "reinforced": false,
+      "stage": "short_term",
+      "strength": 0.5
+    },
+    {
+      "importance": 0.1,
+      "reinforced": false,
+      "stage": "faded",
+      "strength": 0.5
+    }
+  ],
+  "review_rule": "sleep-review-v1",
+  "scope": "Disposable store, injected time, scripted ratings; no live model"
+}

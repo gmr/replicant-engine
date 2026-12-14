@@ -1379,7 +1379,8 @@
           "sleep",
           "affect",
           "rest",
-          "daily_routine"
+          "daily_routine",
+          "sleep_review"
         ],
         "properties": {
           "life_id": {
@@ -1589,6 +1590,16 @@
           },
           "daily_routine": {
             "$ref": "#/components/schemas/DailyRoutine"
+          },
+          "sleep_review": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SleepReviewStatus"
+              }
+            ]
           }
         }
       },
@@ -1960,7 +1971,10 @@
             "maximum": 1
           },
           "stage": {
-            "const": "short_term"
+            "enum": [
+              "short_term",
+              "long_term"
+            ]
           },
           "evidence_ids": {
             "type": "array",
@@ -2279,6 +2293,43 @@
               "usual_rest_window",
               "outside_rest_window"
             ]
+          }
+        }
+      },
+      "SleepReviewStatus": {
+        "type": "object",
+        "required": [
+          "cycle_id",
+          "receipt_id",
+          "status",
+          "input_cutoff",
+          "item_count",
+          "rule_version"
+        ],
+        "properties": {
+          "cycle_id": {
+            "type": "string"
+          },
+          "receipt_id": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "completed",
+              "deferred"
+            ]
+          },
+          "input_cutoff": {
+            "type": "integer"
+          },
+          "item_count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8
+          },
+          "rule_version": {
+            "const": "sleep-review-v1"
           }
         }
       }
