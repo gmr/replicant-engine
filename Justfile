@@ -40,3 +40,4 @@ acceptance:
     @cargo run --locked --example sleep-review
     @cargo run --locked --example dream
     @cargo run --locked --example dream-writing
+    @cargo run --locked --example development

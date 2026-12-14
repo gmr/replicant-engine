@@ -65,7 +65,8 @@ The versioned rule is `reading-affect-v1`:
   Add the proposed impulse multiplied by seeded reactivity, then clamp valence to
   [−1, 1] and arousal to [0, 1].
 - Add the curiosity delta to current unmet need and clamp to [0, 1]. Pressure is
-  the fixed seeded curiosity sensitivity multiplied by that need. Curiosity has
+  the current curiosity sensitivity multiplied by that need. Sensitivity starts
+  at the seed value and can change only through separate consolidation. Curiosity has
   no automatic time drift in this slice.
 - Preserve personality, core values and every long-term drive sensitivity.
   A single appraisal cannot change a stable trait.
@@ -92,15 +93,21 @@ weights, baselines, reactivity and raw appraisal audits. Existing prompt budgets
 still apply. The scripted demo does not yet alter its choices in response to
 these labels.
 
-Life schema 8 introduced `affect` and `appraisals`; the current schema is 9,
-including reading goals. Host schema remains 2. Migration
+Life schema 8 introduced `affect` and `appraisals`; the current schema is 16,
+including separate learned trait state. Host schema remains 2. Migration
 initializes baseline state without inventing appraisals or replaying historical
-encounters. The policy revision is `m2-policy-v6`.
+encounters. The current policy revision is `m3-policy-v4`.
 
 Tests cover half-life recovery, paused time, restart, read-only observation,
 replay, clamping, nonfinite/out-of-range proposals, foreign/revoked evidence,
 stale lifecycle results, migration and injected transaction failure. Stable
-personality and curiosity sensitivity are checked unchanged. The full A2
-acceptance requirement still needs qualified repeated evidence and bounded
-long-term evolution. Other drives, sleep pressure, conversation/interruption
-appraisal and live-model behavioral comparisons remain future work.
+personality and curiosity sensitivity are checked unchanged by ordinary appraisals.
+Later slices add qualified consolidation, sleep pressure and interruption context.
+Other current-need dynamics, broader evidence and live-model behavioral comparisons
+remain incomplete.
+
+
+The later [development slice](m3-development.md) adds qualified consolidation of
+stable traits and drive sensitivities. Ordinary reading appraisals still preserve
+those values. The original demonstration above predates learned traits and retains
+its measured results; the current pressure calculation uses learned sensitivity.

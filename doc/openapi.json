@@ -1278,6 +1278,54 @@
         },
         "description": "At most 16 revisions of the named draft, newest first. Unknown draft IDs return an empty list. Same source and scope restrictions as the latest-drafts view."
       }
+    },
+    "/v1/replicants/{id}/self": {
+      "get": {
+        "summary": "Inspect self-image history without waking or reinforcing memory",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "x-roles": [
+          "operator",
+          "observer"
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SelfImageResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "403": {
+            "description": "Scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/work"
+          },
+          "409": {
+            "description": "Idempotency or immutable revision conflict"
+          },
+          "429": {
+            "description": "Collection limit reached"
+          }
+        },
+        "description": "At most 32 self-accounts, newest first. Only scoped observers and operators. Source revocation removes restricted accounts; model recall separately requires current source eligibility."
+      }
     }
   },
   "components": {
@@ -1485,7 +1533,8 @@
           "rest",
           "daily_routine",
           "sleep_review",
-          "dream"
+          "dream",
+          "development"
         ],
         "properties": {
           "life_id": {
@@ -1715,6 +1764,9 @@
                 "$ref": "#/components/schemas/DreamStatus"
               }
             ]
+          },
+          "development": {
+            "$ref": "#/components/schemas/DevelopmentStatus"
           }
         }
       },
@@ -2583,6 +2635,131 @@
           },
           "audience": {
             "const": "private"
+          },
+          "limit": {
+            "const": 32
+          }
+        }
+      },
+      "DevelopmentStatus": {
+        "type": "object",
+        "required": [
+          "rule_version",
+          "traits",
+          "core_values_mutable"
+        ],
+        "properties": {
+          "rule_version": {
+            "const": "development-v1"
+          },
+          "core_values_mutable": {
+            "const": false
+          },
+          "traits": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "object",
+              "required": [
+                "target",
+                "value",
+                "last_changed_active_day"
+              ],
+              "properties": {
+                "target": {
+                  "enum": [
+                    "extraversion",
+                    "intuition",
+                    "thinking",
+                    "judging",
+                    "curiosity",
+                    "connection",
+                    "mastery",
+                    "expression",
+                    "autonomy",
+                    "rest"
+                  ]
+                },
+                "value": {
+                  "type": "number",
+                  "minimum": -1,
+                  "maximum": 1
+                },
+                "last_changed_active_day": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "SelfImage": {
+        "type": "object",
+        "required": [
+          "self_image_id",
+          "body",
+          "confidence",
+          "supporting",
+          "conflicting",
+          "active_ms",
+          "origin",
+          "independent_evidence"
+        ],
+        "properties": {
+          "self_image_id": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "supporting": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "items": {
+              "type": "string"
+            }
+          },
+          "conflicting": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "string"
+            }
+          },
+          "active_ms": {
+            "type": "integer"
+          },
+          "origin": {
+            "const": "self_account"
+          },
+          "independent_evidence": {
+            "const": false
+          }
+        }
+      },
+      "SelfImageResults": {
+        "type": "object",
+        "required": [
+          "items",
+          "limit"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "$ref": "#/components/schemas/SelfImage"
+            }
           },
           "limit": {
             "const": 32

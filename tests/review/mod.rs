@@ -94,6 +94,7 @@ async fn review(store: &Store, job: &Job, ratings: &[(&str, f64)]) -> Response {
     assert!(prompt.get("goals").is_none());
     let mut output = response(job, Action::Wait {});
     output.decision.review = Some(SleepReview {
+        development: None,
         cycle_id: prompt["sleep_review"]["cycle_id"].as_str().unwrap().into(),
         ratings: ratings
             .iter()
@@ -187,6 +188,7 @@ fn review_replay(job: &Job, encounter: &str) -> Response {
     // The completed receipt is idempotent; no second rating can be applied.
     let mut output = response(job, Action::Wait {});
     output.decision.review = Some(SleepReview {
+        development: None,
         cycle_id: "ignored-replay".into(),
         ratings: vec![MemoryRating {
             encounter_id: encounter.into(),

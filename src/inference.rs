@@ -96,8 +96,68 @@ pub struct Dream {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SleepReview {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub development: Option<Development>,
     pub cycle_id: String,
     pub ratings: Vec<MemoryRating>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TraitTarget {
+    Extraversion,
+    Intuition,
+    Thinking,
+    Judging,
+    Curiosity,
+    Connection,
+    Mastery,
+    Expression,
+    Autonomy,
+    Rest,
+}
+impl TraitTarget {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Extraversion => "extraversion",
+            Self::Intuition => "intuition",
+            Self::Thinking => "thinking",
+            Self::Judging => "judging",
+            Self::Curiosity => "curiosity",
+            Self::Connection => "connection",
+            Self::Mastery => "mastery",
+            Self::Expression => "expression",
+            Self::Autonomy => "autonomy",
+            Self::Rest => "rest",
+        }
+    }
+    pub fn is_personality(self) -> bool {
+        matches!(
+            self,
+            Self::Extraversion | Self::Intuition | Self::Thinking | Self::Judging
+        )
+    }
+}
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TraitChange {
+    pub target: TraitTarget,
+    pub delta: f64,
+}
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SelfImage {
+    pub body: String,
+    pub confidence: f64,
+}
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Development {
+    pub supporting: Vec<String>,
+    pub conflicting: Vec<String>,
+    pub changes: Vec<TraitChange>,
+    pub self_image: Option<SelfImage>,
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

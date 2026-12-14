@@ -188,6 +188,7 @@ pub fn router(app: App) -> Router {
         .route("/v1/replicants/{id}/library/{work}", axum::routing::delete(revoke_work))
         .route("/v1/replicants/{id}/memories", get(memories))
         .route("/v1/replicants/{id}/goals", get(goals))
+        .route("/v1/replicants/{id}/self", get(self_image))
         .route("/v1/replicants/{id}/drafts", get(drafts))
         .route("/v1/replicants/{id}/drafts/{draft}", get(draft_revisions))
         .route("/v1/replicants/{id}/search", post(search_memories))
@@ -443,6 +444,17 @@ async fn draft_revisions(
     Ok(Json(
         app.store
             .inspect_drafts(&principal(&app, &headers).await?, &id, Some(&draft))
+            .await?,
+    ))
+}
+async fn self_image(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult {
+    Ok(Json(
+        app.store
+            .inspect_self_image(&principal(&app, &headers).await?, &id)
             .await?,
     ))
 }

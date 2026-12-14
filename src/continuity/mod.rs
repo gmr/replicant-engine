@@ -1,6 +1,7 @@
 //! Durable M1 continuity. Life SQLite transactions are the authorization fence.
 mod affect;
 mod budget;
+mod development;
 mod draft;
 mod dream;
 mod goals;
@@ -244,13 +245,16 @@ impl Store {
             let pool = connect(
                 &entry.path().join("life.sqlite"),
                 include_str!("life.sql"),
-                15,
+                16,
             )
             .await?;
             let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM identity")
                 .fetch_one(&pool)
                 .await?;
             if exists == 1 {
+                let mut tx = pool.begin().await?;
+                Self::initialize_traits(&mut tx).await?;
+                tx.commit().await?;
                 lives.insert(id, pool);
             }
         }
@@ -430,7 +434,7 @@ impl Store {
         let dir = self.root.join("lives").join(&id);
         std::fs::create_dir_all(&dir)?;
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
-        let pool = connect(&dir.join("life.sqlite"), include_str!("life.sql"), 15).await?;
+        let pool = connect(&dir.join("life.sqlite"), include_str!("life.sql"), 16).await?;
         let creator = Creator {
             id: p.actor_id.clone(),
             display_name: p.display_name.clone(),
@@ -454,6 +458,7 @@ impl Store {
             .await?;
         sqlx::query("INSERT INTO lifecycle (life_id, lifecycle_status, epoch, last_tick_ms) VALUES (?, 'running', 0, ?)").bind(&id).bind(self.now()).execute(&mut *tx).await?;
         Self::initialize_affect(&mut tx).await?;
+        Self::initialize_traits(&mut tx).await?;
         sqlx::query("INSERT OR IGNORE INTO rest (life_id, pressure, updated_active_ms) SELECT life_id, 0.0, active_ms FROM lifecycle")
             .execute(&mut *tx).await?;
         event(&mut tx, "created", "observer", &cid, json!({"creator_id": p.actor_id, "policy_id": policy::policy_id(), "creator_trusted": true})).await?;
@@ -726,6 +731,7 @@ impl Store {
         if !Self::goal_trigger_valid(&mut tx, &job.receipt_id, active_now).await? {
             return Err(Error::Stale);
         }
+        prompt["tendencies"] = Self::personality_context(&mut tx).await?;
         let rest = Self::rest_snapshot(&mut tx, active_now).await?;
         prompt["felt_state"]["rest"] = rest["felt"].clone();
         if let Some(interruption) =
@@ -752,6 +758,11 @@ impl Store {
         }
         prompt["daily_routine"] = Self::bedtime_context(&mut tx, self.now()).await?;
         if prompt.get("sleep_review").is_none() && prompt.get("dream_task").is_none() {
+            prompt["self_image"] = Self::self_image_records(&mut tx, Some(active_now))
+                .await?
+                .into_iter()
+                .next()
+                .unwrap_or(Value::Null);
             prompt["drafts"] =
                 Value::Array(Self::draft_records(&mut tx, None, Some(active_now)).await?);
             prompt["goals"] = Value::Array(Self::goal_records(&mut tx, active_now, true).await?);
@@ -765,7 +776,7 @@ impl Store {
             profile: crate::inference::Profile {
                 model: "scripted-fixture".into(),
                 revision: "scripted-v1".into(),
-                template_version: "visible-event-v12".into(),
+                template_version: "visible-event-v13".into(),
                 temperature: 0.0,
                 seed: 0,
                 context_tokens: self.config.context_tokens,
@@ -1045,7 +1056,7 @@ impl Store {
         .bind(serde_json::to_string(&response.usage)?)
         .execute(&mut *tx)
         .await?;
-        sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status) VALUES (?, 'scripted-v1', 'visible-event-v12', 'unavailable') ON CONFLICT(decision_id) DO NOTHING").bind(&job.receipt_id).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status) VALUES (?, 'scripted-v1', 'visible-event-v13', 'unavailable') ON CONFLICT(decision_id) DO NOTHING").bind(&job.receipt_id).execute(&mut *tx).await?;
         sqlx::query("UPDATE inbox SET job_status = 'done' WHERE receipt_id = ?")
             .bind(&job.receipt_id)
             .execute(&mut *tx)

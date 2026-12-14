@@ -111,10 +111,13 @@ impl Store {
             .await?
             .ok_or(Error::Stale)?;
         if context["cycle_id"] != review.cycle_id
-            || review.ratings.is_empty()
+            || (review.ratings.is_empty() && review.development.is_none())
             || review.ratings.len() > 8
         {
             return Err(Error::Invalid);
+        }
+        if let Some(development) = &review.development {
+            Self::apply_development(tx, receipt, development, &context).await?;
         }
         let items = context["items"].as_array().ok_or(Error::Invalid)?;
         let mut seen = std::collections::BTreeSet::new();

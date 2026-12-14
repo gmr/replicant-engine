@@ -116,16 +116,9 @@ impl Store {
         let Some(row) = row else {
             return Ok(None);
         };
-        let seed: String = sqlx::query_scalar("SELECT expanded_seed FROM identity")
-            .fetch_one(&mut **tx)
-            .await?;
-        let seed: Value = serde_json::from_str(&seed)?;
-        let extraversion = seed["personality"]["coordinates"][0]
-            .as_f64()
-            .ok_or(Error::Invalid)?;
-        let judging = seed["personality"]["coordinates"][3]
-            .as_f64()
-            .ok_or(Error::Invalid)?;
+        let extraversion =
+            Self::trait_value(tx, crate::inference::TraitTarget::Extraversion).await?;
+        let judging = Self::trait_value(tx, crate::inference::TraitTarget::Judging).await?;
         let ended: i64 = row.get("ended_active_ms");
         let started: i64 = row.get("started_active_ms");
         let due: i64 = row.get("due_active_ms");

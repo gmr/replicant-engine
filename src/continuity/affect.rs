@@ -19,7 +19,7 @@ impl Store {
             .fetch_one(&mut **tx).await?;
         let seed: Value = serde_json::from_str(row.get("expanded_seed"))?;
         let mood: crate::seed::Mood = serde_json::from_value(seed["mood"].clone())?;
-        let sensitivity = seed["drives"]["curiosity"].as_f64().ok_or(Error::Invalid)?;
+        let sensitivity = Self::trait_value(tx, crate::inference::TraitTarget::Curiosity).await?;
         let updated: i64 = row.get("updated_active_ms");
         let elapsed = active_ms.saturating_sub(updated).max(0) as f64;
         let decay = 2.0_f64.powf(-elapsed / (mood.recovery_half_life_minutes * 60_000.0));

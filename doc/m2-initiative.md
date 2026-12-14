@@ -76,12 +76,12 @@ or relevant memories into context.
 Due work reports queued or its budget blockage. Merely reading status, timeline
 or decisions neither enqueues a wake nor consumes inference. Observer events
 record scheduling and wake execution; participant timelines contain no synthetic
-messages for them. The life schema now upgrades additively to version 9;
+messages for them. The current life schema upgrades additively to version 16;
 existing lives gain no invented pending work.
 
 [Mood and current curiosity](m2-affect.md) now accept one bounded appraisal per
-completed reading encounter. State settles with active time; stable traits remain
-fixed. Observer `status` shows numeric state and model context uses qualitative
+completed reading encounter. State settles with active time; ordinary appraisals
+preserve stable traits. Qualified consolidation can now change them separately. Observer `status` shows numeric state and model context uses qualitative
 feelings.
 
 [Reading goals](m2-goals.md) now persist source-linked intentions, validate later
@@ -164,10 +164,10 @@ closes the interval without scheduling another wake.
 Tests cover interruption and burst deduplication, read-only inspection and denied deliveries,
 pause/restart, late-result fencing, queue races, host-budget exhaustion across
 multiple lives, duration validation, policy restrictions, removal and v4
-migration. There is no dream or review executor yet: the tests reject an old
-job's result/reasoning after the epoch changes, rather than claiming a live dream
-pipeline has been demonstrated. Bedtime pressure, personality-based appraisals,
-review checkpoints and optional dreams remain unimplemented.
+migration. The original interruption scenario tests epoch fencing with a scripted
+job. Later slices add sleep pressure, bedtime opportunities, interruption appraisal,
+[bounded reviews and optional dreams](m3-memory.md). Live-model sleep behavior
+remains unverified.
 
 The [M2 testing guide](m2-testing.md) provides the complete runnable reading flow,
 current source/recall limits and a PRD coverage table.
@@ -199,8 +199,9 @@ Life schema 11 adds a bounded interruption context
 only for the message which actually woke the life. It contains credited rest,
 remaining intended sleep, qualitative current rest and mood, and social/routine
 pull derived from personality coordinates. Numeric traits and type codes remain
-private. This version uses the immutable starting personality; learned personality
-changes and relationship inputs are not implemented yet.
+private. Current personality starts from the seed and can now change through
+[evidence-bound consolidation](m3-development.md). Relationship inputs remain
+unimplemented.
 
 The provider may attach `interruption: {cycle_id, welcome}` to its decision,
 where welcome is finite and within [-1, 1]. The engine verifies that the current

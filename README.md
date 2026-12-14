@@ -76,7 +76,10 @@ as independent evidence. [Private drafts](doc/m5-writing.md) can now be inspired
 by a remembered dream and revised after restart, retaining immutable parents and
 source restrictions. Use `drafts` and `draft <id>` in the TUI. Sharing, richer
 creative goals and dream-derived mood changes remain pending.
-Stable personality and drive sensitivities remain fixed. [Durable reading goals](doc/m2-goals.md)
+[Bounded development](doc/m3-development.md) now updates personality and drive
+sensitivities during consolidation from distinct encounters spanning active days.
+Seeds and core values remain fixed. Self-image is a separate revisable account,
+available through `self` in the TUI. [Durable reading goals](doc/m2-goals.md)
 now preserve intentions across restarts, verify later-read completion and support
 abandonment and expiry; inspect them with `goals` in the TUI.
 
@@ -209,8 +212,8 @@ isolation and operational controls, with broader policy evidence and operational
 tooling still outstanding. M2 has runnable scheduling, sleep interruption and
 reading/memory slices, reading goals, and appraised mood and current curiosity;
 other drives, semantic recall, general planning and model initiative remain. M3
-has runnable sleep reviews, staged recall and optional dreams; self-image and
-graph projection remain. M5 has an initial private-writing slice; research,
+has runnable sleep reviews, staged recall, optional dreams, self-image and bounded
+trait development; graph projection and richer evidence remain. M5 has an initial private-writing slice; research,
 sharing, the remaining social work and M6 evaluation remain outstanding. None of
 M1–M6 is being treated as a completed milestone.
 

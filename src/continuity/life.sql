@@ -243,4 +243,24 @@ CREATE TABLE IF NOT EXISTS draft_sources (
     encounter_id TEXT NOT NULL REFERENCES encounters(encounter_id),
     PRIMARY KEY (revision, encounter_id)
 );
-PRAGMA user_version = 15;
+CREATE TABLE IF NOT EXISTS trait_state (
+    target TEXT PRIMARY KEY,
+    value REAL NOT NULL CHECK (value BETWEEN -1 AND 1),
+    last_changed_day INTEGER
+);
+CREATE TABLE IF NOT EXISTS development_sets (
+    evidence_hash TEXT PRIMARY KEY,
+    decision_id TEXT NOT NULL UNIQUE REFERENCES inbox(receipt_id),
+    supporting TEXT NOT NULL,
+    conflicting TEXT NOT NULL,
+    active_ms INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS self_images (
+    self_image_id TEXT PRIMARY KEY REFERENCES inbox(receipt_id),
+    body TEXT NOT NULL,
+    confidence REAL NOT NULL CHECK (confidence BETWEEN 0 AND 1),
+    supporting TEXT NOT NULL,
+    conflicting TEXT NOT NULL,
+    active_ms INTEGER NOT NULL
+);
+PRAGMA user_version = 16;

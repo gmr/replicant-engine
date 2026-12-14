@@ -1,0 +1,23 @@
+{
+  "core_values_changed": false,
+  "independent_encounters": 3,
+  "interruption_social_pull": "balanced",
+  "numeric_traits_in_prompt": false,
+  "restarts": 1,
+  "rule_version": "development-v1",
+  "scope": "Disposable store, injected time, scripted proposals; no live model",
+  "self_image_origin": "self_account",
+  "span_active_hours": 48,
+  "updates": [
+    {
+      "after": -0.15999999999999998,
+      "before": -0.21,
+      "target": "extraversion"
+    },
+    {
+      "after": 0.75,
+      "before": 0.8,
+      "target": "curiosity"
+    }
+  ]
+}
