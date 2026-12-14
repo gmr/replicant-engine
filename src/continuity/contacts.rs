@@ -49,6 +49,7 @@ impl Store {
         sqlx::query("UPDATE inbox SET job_status = 'pending', claim_epoch = NULL WHERE job_status = 'processing'").execute(&mut **tx).await?;
         if blocked {
             let contact = if owner == life.id { peer } else { owner };
+            sqlx::query("INSERT INTO contact_revisions(peer_id,block_revision) VALUES (?,1) ON CONFLICT(peer_id) DO UPDATE SET block_revision = block_revision + 1").bind(contact).execute(&mut **tx).await?;
             let invitations: Vec<String> = sqlx::query_scalar("SELECT invitation_id FROM invitations WHERE (peer_id = ? OR introducer_id = ?) AND status IN ('pending','accepted')").bind(contact).bind(contact).fetch_all(&mut **tx).await?;
             for invitation in invitations {
                 sqlx::query("UPDATE invitations SET status = 'cancelled' WHERE invitation_id = ?")

@@ -1,8 +1,8 @@
 # Mutual-consent introductions
 
 This slice implements separate invitations and directed acquaintances in each
-life's authoritative SQLite store. It does not yet implement peer messages,
-artifact sharing, relationship appraisals or production model decisions.
+life's authoritative SQLite store. [Peer delivery](m4-peer-messaging.md) now uses these consent receipts. Artifact
+sharing, relationship appraisals and production model decisions remain pending.
 
 An authenticated human creator can introduce two lives they created, with a
 credential scoped to both. Operator status alone does not establish a social
@@ -68,8 +68,7 @@ Current lifecycle state, blocks, consent and compiled policy are checked under
 those locks. No inference or network operation occurs inside these transactions.
 Each recipient owns its copy; the originating offer is acknowledged last.
 A crash after one recipient commits leaves the offer replayable. Stable IDs and
-idempotent writes prevent duplicate invitations and acquaintances. Until peer
-transport is implemented, opaque route IDs serve only as matching consent receipts.
+idempotent writes prevent duplicate invitations and acquaintances. The peer broker validates matching opaque route IDs before every delivery.
 
 The private graph projects invitation and acquaintance intervals. Decline,
 cancellation and restore close the corresponding edges without deleting history.
@@ -85,8 +84,8 @@ active-time expiry, restart and recovery. Deferred SQLite foreign-key failures
 force crashes between recipient commits for both invitation delivery and
 acquaintance establishment; replay completes the missing side exactly once.
 
-Life schema 21 adds the social tables; policy is `m4-policy-v3` and prompt context
-is `visible-event-v17`. Existing stores acquire empty social tables, without
+Life schema 21 introduced these social tables; schema 22 adds peer delivery.
+Current policy is `m4-policy-v4` and prompt context is `visible-event-v18`. Existing stores acquire empty social tables, without
 invented relationships. Human-to-human invitations, arbitrary known human/agent
-participants, trust/affection/attachment changes, explicit proactive consent,
-conversation rate limits and peer transport remain M4 work.
+participants and trust/affection/attachment changes remain M4 work. Proactive
+consent and exchange limits are implemented for peer messaging.

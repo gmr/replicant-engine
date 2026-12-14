@@ -72,6 +72,7 @@ impl App {
             }
             if tokio::time::Instant::now() >= next_projection {
                 let _ = self.store.process_introductions().await;
+                let _ = self.store.process_peer_messages().await;
                 let _ = self.store.project_graphs().await;
                 next_projection = tokio::time::Instant::now() + Duration::from_secs(1);
             }

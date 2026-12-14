@@ -191,4 +191,5 @@ older idle demo keeps its history and does not receive a synthetic wake on upgra
 
 The [M4 introductions slice](m4-introductions.md) adds a disposable three-life
 consent example to `just acceptance`, with [retained results](probes/m4-introductions.json).
-It does not yet deliver peer messages or shared artifacts.
+The [peer-messaging example](m4-peer-messaging.md) adds a restartable six-message
+exchange with private views and durable limits. Shared artifacts remain pending.

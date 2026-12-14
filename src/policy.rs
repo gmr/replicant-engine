@@ -22,7 +22,7 @@ pub const LAWS: [(u8, &str); 3] = [
 ];
 
 // Increment whenever enforcement semantics change. No runtime policy overrides.
-const RULE_VERSION: &str = "m4-policy-v3";
+const RULE_VERSION: &str = "m4-policy-v4";
 
 pub fn policy_id() -> String {
     let mut hash = Sha256::new();
@@ -45,6 +45,8 @@ pub enum ActionKind {
     Alert,
     ContactBoundary,
     ContactMute,
+    ContactProactive,
+    Approach,
     Introduce,
     RespondIntroduction,
 }
@@ -74,6 +76,15 @@ pub enum Action {
     RespondIntroduction {
         invitation_id: String,
         accept: bool,
+    },
+    Approach {
+        recipient: String,
+        body: String,
+        reason: String,
+    },
+    ContactProactive {
+        participant: String,
+        enabled: bool,
     },
     ContactMute {
         participant: String,
@@ -130,6 +141,8 @@ impl Action {
             Self::RespondIntroduction { .. } => ActionKind::RespondIntroduction,
             Self::ContactBoundary { .. } => ActionKind::ContactBoundary,
             Self::ContactMute { .. } => ActionKind::ContactMute,
+            Self::ContactProactive { .. } => ActionKind::ContactProactive,
+            Self::Approach { .. } => ActionKind::Approach,
             Self::Create { .. } => ActionKind::Create,
             Self::Revise { .. } => ActionKind::Revise,
             Self::Read { .. } => ActionKind::Read,
@@ -143,7 +156,9 @@ impl Action {
 
     fn recipient(&self) -> Option<&str> {
         match self {
-            Self::Send { recipient, .. } | Self::Alert { recipient, .. } => Some(recipient),
+            Self::Send { recipient, .. }
+            | Self::Approach { recipient, .. }
+            | Self::Alert { recipient, .. } => Some(recipient),
             _ => None,
         }
     }

@@ -118,7 +118,7 @@ impl Store {
         if life.status != "running" || Self::open_sleep(tx).await?.is_some() {
             return Ok(false);
         }
-        let rows = sqlx::query("SELECT receipt_id, recipient_id, body FROM contact_outbox WHERE status = 'pending' ORDER BY rowid LIMIT 64").fetch_all(&mut **tx).await?;
+        let rows = sqlx::query("SELECT receipt_id, recipient_id, body FROM contact_outbox WHERE status = 'pending' AND receipt_id NOT IN (SELECT receipt_id FROM peer_outbox) ORDER BY rowid LIMIT 64").fetch_all(&mut **tx).await?;
         let mut changed = false;
         for row in rows {
             let receipt: String = row.get("receipt_id");

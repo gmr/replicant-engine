@@ -1763,7 +1763,7 @@
             "description": "Collection limit reached"
           }
         },
-        "description": "Requires both life scopes and the authenticated human creator relationship with both lives. Agent credentials and supplied introducer IDs are denied. Separate invitations require mutual acceptance before acquaintances are established. No peer messaging is enabled by this slice.",
+        "description": "Requires both life scopes and the authenticated human creator relationship with both lives. Agent credentials and supplied introducer IDs are denied. Separate invitations require mutual acceptance before acquaintances are established. Peer delivery additionally requires current routing consent, boundaries and exchange limits; proactive approaches require recipient opt-in.",
         "requestBody": {
           "required": true,
           "content": {
@@ -3636,7 +3636,8 @@
         "type": "object",
         "required": [
           "items",
-          "acquaintances"
+          "acquaintances",
+          "peer_contact"
         ],
         "properties": {
           "items": {
@@ -3652,6 +3653,61 @@
             "items": {
               "$ref": "#/components/schemas/Acquaintance"
             }
+          },
+          "peer_contact": {
+            "$ref": "#/components/schemas/PeerContact"
+          }
+        }
+      },
+      "PeerContact": {
+        "type": "object",
+        "required": [
+          "items",
+          "automatic_message_limit",
+          "approach_interval_active_hours",
+          "cooldown_active_hours"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "display_name",
+                "own_proactive_opt_in",
+                "own_mute",
+                "blocked"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "display_name": {
+                  "type": "string"
+                },
+                "own_proactive_opt_in": {
+                  "type": "boolean"
+                },
+                "own_mute": {
+                  "type": "boolean"
+                },
+                "blocked": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "automatic_message_limit": {
+            "const": 6
+          },
+          "approach_interval_active_hours": {
+            "const": 24
+          },
+          "cooldown_active_hours": {
+            "const": 1
           }
         }
       }

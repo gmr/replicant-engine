@@ -363,7 +363,24 @@ impl Provider for FixtureProvider {
             .get("creator_id")
             .and_then(|v| v.as_str())
             .ok_or(InferenceError::InvalidRequest)?;
-        let decision = if context.get("wake").is_some() && context.get("message").is_none() {
+        let decision = if context["message_sender"]["kind"] == "replicant" {
+            let peer = context["message_sender"]["id"]
+                .as_str()
+                .ok_or(InferenceError::InvalidRequest)?;
+            let mut decision = fixture_decision(peer);
+            decision.action = if context["message_sender"]["automatic_message_number"]
+                .as_u64()
+                .is_some_and(|n| n < 6)
+            {
+                Action::Send {
+                    recipient: peer.into(),
+                    body: crate::continuity::PEER_FIXTURE_MESSAGE.into(),
+                }
+            } else {
+                Action::Wait {}
+            };
+            decision
+        } else if context.get("wake").is_some() && context.get("message").is_none() {
             Decision {
                 goal: None,
                 appraisal: None,

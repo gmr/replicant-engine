@@ -331,4 +331,41 @@ CREATE TABLE IF NOT EXISTS invitations (
     expires_active_ms INTEGER NOT NULL,
     status TEXT NOT NULL CHECK (status IN ('pending', 'accepted', 'declined', 'established', 'cancelled', 'expired'))
 );
-PRAGMA user_version = 21;
+CREATE TABLE IF NOT EXISTS contact_proactive (
+    peer_id TEXT PRIMARY KEY,
+    enabled INTEGER NOT NULL CHECK(enabled IN (0,1))
+);
+CREATE TABLE IF NOT EXISTS contact_revisions (
+    peer_id TEXT PRIMARY KEY,
+    block_revision INTEGER NOT NULL DEFAULT 0,
+    proactive_revision INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS peer_outbox (
+    receipt_id TEXT PRIMARY KEY REFERENCES contact_outbox(receipt_id),
+    route_id TEXT NOT NULL,
+    target_block_revision INTEGER NOT NULL,
+    target_proactive_revision INTEGER NOT NULL,
+    exchange_id TEXT NOT NULL,
+    hop INTEGER NOT NULL CHECK(hop BETWEEN 1 AND 6),
+    approach_reason TEXT
+);
+CREATE TABLE IF NOT EXISTS peer_inbox (
+    receipt_id TEXT PRIMARY KEY REFERENCES inbox(receipt_id),
+    source_life_id TEXT NOT NULL,
+    source_receipt_id TEXT NOT NULL,
+    route_id TEXT NOT NULL,
+    exchange_id TEXT NOT NULL,
+    hop INTEGER NOT NULL CHECK(hop BETWEEN 1 AND 6),
+    source_active_ms INTEGER NOT NULL,
+    source_block_revision INTEGER NOT NULL,
+    UNIQUE(source_life_id, source_receipt_id)
+);
+CREATE TABLE IF NOT EXISTS peer_exchanges (
+    peer_id TEXT PRIMARY KEY,
+    exchange_id TEXT NOT NULL,
+    hop INTEGER NOT NULL,
+    last_message_active_ms INTEGER NOT NULL,
+    last_approach_active_ms INTEGER,
+    reason_hash TEXT
+);
+PRAGMA user_version = 22;

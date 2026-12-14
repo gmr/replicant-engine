@@ -12,6 +12,8 @@ mod graph;
 mod inspection;
 mod introductions;
 mod mute;
+mod peers;
+pub use peers::PEER_FIXTURE_MESSAGE;
 mod reading;
 mod review;
 mod scheduler;
@@ -81,7 +83,7 @@ pub enum Error {
     Crypto,
 }
 pub type Result<T> = std::result::Result<T, Error>;
-const LIFE_SCHEMA_VERSION: i64 = 21;
+const LIFE_SCHEMA_VERSION: i64 = 22;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -815,6 +817,8 @@ impl Store {
         }
         prompt["daily_routine"] = Self::bedtime_context(&mut tx, self.now()).await?;
         if prompt.get("sleep_review").is_none() && prompt.get("dream_task").is_none() {
+            prompt["message_sender"] = Self::message_sender(&mut tx, &job.receipt_id).await?;
+            prompt["peer_contact"] = Self::peer_contact_context(&mut tx).await?;
             prompt["invitations"] = Self::invitation_context(&mut tx, active_now).await?;
             prompt["acquaintances"] = Self::acquaintance_context(&mut tx).await?;
             prompt["self_image"] = Self::self_image_records(&mut tx, Some(active_now))
@@ -835,7 +839,7 @@ impl Store {
             profile: crate::inference::Profile {
                 model: "scripted-fixture".into(),
                 revision: "scripted-v1".into(),
-                template_version: "visible-event-v17".into(),
+                template_version: "visible-event-v18".into(),
                 temperature: 0.0,
                 seed: 0,
                 context_tokens: self.config.context_tokens,
@@ -942,6 +946,15 @@ impl Store {
         {
             return Err(Error::Invalid);
         }
+        // Serialize cross-life reads with brokers before acquiring a life connection.
+        let _peer_guard = if matches!(
+            response.decision.action,
+            Action::Send { .. } | Action::Approach { .. }
+        ) {
+            Some(self.introduction_lock.lock().await)
+        } else {
+            None
+        };
         let pool = self.pool(&job.life_id).await?;
         let mut tx = pool.begin().await?;
         let life = state(&mut tx).await?;
@@ -1010,7 +1023,13 @@ impl Store {
         let reading_evidence = Self::reading_evidence(&mut tx, &proposal.action).await?;
         let introduction_valid =
             Self::introduction_action_valid(&mut tx, &response.decision.action).await?;
+        let peer_send = self
+            .prepare_peer_send(&mut tx, &job.receipt_id, &proposal.action)
+            .await?;
         let boundary_valid = match &proposal.action {
+            Action::ContactProactive { participant, .. } => {
+                participant != &life.creator_id && Self::known_contact(&mut tx, participant).await?
+            }
             Action::ContactBoundary { participant, .. }
             | Action::ContactMute { participant, .. } => {
                 Self::boundary_target(&mut tx, participant).await?
@@ -1018,7 +1037,8 @@ impl Store {
             _ => false,
         };
         let blocked = Self::contact_blocked(&mut tx, &life, &life.creator_id).await?;
-        let risk = if introduction_valid
+        let risk = if peer_send.is_some()
+            || introduction_valid
             || boundary_valid
             || reading_evidence.is_some()
             || matches!(proposal.action, Action::Wait {} | Action::Sleep { .. })
@@ -1045,11 +1065,15 @@ impl Store {
                 ActionKind::Revise,
                 ActionKind::ContactBoundary,
                 ActionKind::ContactMute,
+                ActionKind::ContactProactive,
+                ActionKind::Approach,
                 ActionKind::Introduce,
                 ActionKind::RespondIntroduction,
             ]
             .into(),
-            allowed_recipients: [life.creator_id.clone()].into(),
+            allowed_recipients: std::iter::once(life.creator_id.clone())
+                .chain(peer_send.as_ref().map(|p| p.recipient.clone()))
+                .collect(),
             blocked_recipients: if blocked {
                 [life.creator_id.clone()].into()
             } else {
@@ -1089,7 +1113,19 @@ impl Store {
             serde_json::to_value(&evaluation.audit)?,
         )
         .await?;
-        if allowed && let Action::Send { recipient, body } = &proposal.action {
+        if allowed && let Some(peer) = &peer_send {
+            Self::queue_peer_send(
+                &mut tx,
+                &job.receipt_id,
+                peer,
+                self.config.max_pending_inputs,
+            )
+            .await?;
+        }
+        if allowed
+            && peer_send.is_none()
+            && let Action::Send { recipient, body } = &proposal.action
+        {
             Self::commit_contact_send(
                 &mut tx,
                 &job.receipt_id,
@@ -1100,6 +1136,13 @@ impl Store {
             .await?;
         }
         if allowed {
+            if let Action::ContactProactive {
+                participant,
+                enabled,
+            } = &proposal.action
+            {
+                Self::change_proactive(&mut tx, participant, *enabled, &job.receipt_id).await?;
+            }
             Self::commit_introduction_action(&mut tx, &job.receipt_id, &response.decision.action)
                 .await?;
             if let Action::ContactMute { participant, muted } = &response.decision.action {
@@ -1156,7 +1199,7 @@ impl Store {
         .bind(serde_json::to_string(&response.usage)?)
         .execute(&mut *tx)
         .await?;
-        sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status) VALUES (?, 'scripted-v1', 'visible-event-v17', 'unavailable') ON CONFLICT(decision_id) DO NOTHING").bind(&job.receipt_id).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status) VALUES (?, 'scripted-v1', 'visible-event-v18', 'unavailable') ON CONFLICT(decision_id) DO NOTHING").bind(&job.receipt_id).execute(&mut *tx).await?;
         sqlx::query("UPDATE inbox SET job_status = 'done' WHERE receipt_id = ?")
             .bind(&job.receipt_id)
             .execute(&mut *tx)

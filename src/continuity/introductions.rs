@@ -172,7 +172,7 @@ impl Store {
     }
     // Acquire every participant writer in a canonical order. Single-life operations
     // never wait for another life; broker operations are serialized by their mutex.
-    async fn introduction_transactions(
+    pub(super) async fn introduction_transactions(
         &self,
         ids: &[String],
     ) -> Result<BTreeMap<String, Transaction<'static, Sqlite>>> {
@@ -257,8 +257,9 @@ impl Store {
         let rows = sqlx::query("SELECT invitation_id, peer_id, peer_name, introducer_id, introducer_name, note, expires_active_ms, status FROM invitations ORDER BY rowid DESC LIMIT 32").fetch_all(&mut *tx).await?;
         let items: Vec<Value> = rows.iter().map(|r|json!({"id":r.get::<String,_>("invitation_id"),"peer_id":r.get::<String,_>("peer_id"),"peer_name":r.get::<String,_>("peer_name"),"introducer_id":r.get::<String,_>("introducer_id"),"introducer_name":r.get::<String,_>("introducer_name"),"note":r.get::<String,_>("note"),"expires_active_ms":r.get::<i64,_>("expires_active_ms"),"status":r.get::<String,_>("status")})).collect();
         let acquaintances = Self::acquaintance_context(&mut tx).await?;
+        let peer_contact = Self::peer_contact_context(&mut tx).await?;
         tx.commit().await?;
-        Ok(json!({"items":items,"acquaintances":acquaintances}))
+        Ok(json!({"items":items,"acquaintances":acquaintances,"peer_contact":peer_contact}))
     }
     async fn finish_introduction(
         mut txs: BTreeMap<String, Transaction<'static, Sqlite>>,

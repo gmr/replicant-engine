@@ -21,3 +21,5 @@ mod scheduler;
 mod seed;
 mod sleep;
 mod storage;
+
+mod peers;

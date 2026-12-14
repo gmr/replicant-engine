@@ -1,0 +1,10 @@
+{
+  "lives": 2,
+  "messages_visible_to_creator_participant": 0,
+  "passed": true,
+  "peer_messages": 6,
+  "pending_messages": 0,
+  "restarts": 1,
+  "scope": "Scripted peer routing with disposable storage and fixed assessed text; no live model",
+  "stopped_at_exchange_limit": true
+}
