@@ -304,4 +304,31 @@ SELECT i.* FROM inbox i WHERE NOT EXISTS (
     WHERE b.blocked = 1 AND ((b.owner_id = l.life_id AND b.peer_id = i.sender_id)
     OR (b.peer_id = l.life_id AND b.owner_id = i.sender_id))
 );
-PRAGMA user_version = 20;
+CREATE TABLE IF NOT EXISTS acquaintances (
+    peer_id TEXT PRIMARY KEY,
+    display_name TEXT NOT NULL,
+    route_id TEXT NOT NULL,
+    introduced_by TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('active', 'inactive'))
+);
+CREATE TABLE IF NOT EXISTS introduction_offers (
+    offer_id TEXT PRIMARY KEY,
+    introducer_id TEXT NOT NULL,
+    introducer_kind TEXT NOT NULL CHECK (introducer_kind IN ('human', 'replicant')),
+    left_id TEXT NOT NULL,
+    right_id TEXT NOT NULL,
+    note TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'delivered', 'established', 'declined', 'cancelled', 'expired'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_pending_intro_pair ON introduction_offers(left_id, right_id) WHERE status IN ('pending', 'delivered');
+CREATE TABLE IF NOT EXISTS invitations (
+    invitation_id TEXT PRIMARY KEY,
+    peer_id TEXT NOT NULL,
+    peer_name TEXT NOT NULL,
+    introducer_id TEXT NOT NULL,
+    introducer_name TEXT NOT NULL,
+    note TEXT NOT NULL,
+    expires_active_ms INTEGER NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'accepted', 'declined', 'established', 'cancelled', 'expired'))
+);
+PRAGMA user_version = 21;

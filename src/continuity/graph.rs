@@ -171,6 +171,54 @@ impl Projection {
                     )?;
                 }
             }
+            "introduction_received" => {
+                self.node(
+                    format!("person:{}", text("peer_id")?),
+                    "person",
+                    json!({"display_name":p["peer_name"],"contact_kind":"replicant"}),
+                    event,
+                )?;
+                let invitation = self.node(
+                    format!("invitation:{}", text("invitation_id")?),
+                    "invitation",
+                    json!({"introduction":p,"independent_evidence":false}),
+                    event,
+                )?;
+                self.link(
+                    life,
+                    invitation,
+                    "INVITED",
+                    &format!("invitation:{}", text("invitation_id")?),
+                    event,
+                )?;
+            }
+            "introduction_response" if p["status"] == "declined" => {
+                self.close_group(
+                    &format!("invitation:{}", text("invitation_id")?),
+                    event.sequence,
+                )?;
+            }
+            "introduction_closed" => {
+                self.close_group(
+                    &format!("invitation:{}", text("invitation_id")?),
+                    event.sequence,
+                )?;
+            }
+            "acquaintance_established" => {
+                self.close_group(&format!("invitation:{}", text("route_id")?), event.sequence)?;
+                let peer = self.node(
+                    format!("person:{}", text("peer_id")?),
+                    "person",
+                    json!({"display_name":p["display_name"],"contact_kind":"replicant"}),
+                    event,
+                )?;
+                let group = format!("known:{}", text("peer_id")?);
+                self.close_group(&group, event.sequence)?;
+                self.link(life, peer, "KNOWS", &group, event)?;
+            }
+            "acquaintance_revoked" => {
+                self.close_group(&format!("known:{}", text("peer_id")?), event.sequence)?;
+            }
             "work_granted" => {
                 let work = self.node(
                     format!("work:{}", text("work_id")?),

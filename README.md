@@ -98,7 +98,11 @@ Use `contacts`, `block` and `unblock` for your own participant boundary. A life 
 block its creator; operator status cannot lift that block. Late replies are fenced,
 and blocked messages never interrupt sleep. `mute` and `unmute` control your own
 unread delivery queue; a life can also mute its creator. Muted messages do not wake
-the life, and queued replies are rechecked before delivery. Introductions remain pending.
+the life, and queued replies are rechecked before delivery.
+[Mutual-consent introductions](doc/m4-introductions.md) now support creator introductions
+and introductions between a known replicant's contacts. Use `introduce <other-life-id>
+<note>` and `invitations` in the TUI. Agent credentials cannot introduce lives.
+Peer messaging and shared artifacts are still pending.
 
 The current acceptance slice is **read → opinion → revisit → revised opinion →
 reflection → silence**, available with `just demo` and `just demo-tui`. It survives
@@ -107,7 +111,7 @@ TUI. Its decisions are scripted; live-model behavior has not been validated in
 the daemon. See the [PRD coverage table](doc/m2-testing.md#what-this-covers) for
 implemented behavior and remaining requirements.
 
-Validation: 142 Rust tests, six Python probe tests, ten disposable
+Validation: 149 Rust tests, six Python probe tests, eleven disposable
 `just acceptance` demonstrations, and the earlier daemon/TUI smoke test covering
 crash recovery, search and source revocation. Retained results are linked from
 the [testing guide](doc/m2-testing.md).
@@ -232,8 +236,8 @@ reading/memory slices, reading goals, and appraised mood and current curiosity;
 current needs now cover all six drives. Semantic recall, general planning and
 model initiative remain. M3 has runnable sleep reviews, staged recall, optional dreams, self-image and bounded
 trait development, private graph projection and historical inspection; hybrid
-retrieval and richer evidence remain. M4 has directional blocks, muting and deferred replies;
-introductions, sharing and relationship development remain. M5 has an
+retrieval and richer evidence remain. M4 has directional blocks, muting, deferred creator replies and mutual-consent
+introductions; peer messaging, sharing and relationship development remain. M5 has an
 initial private-writing slice; research,
 sharing and the remaining social work remain outstanding. M6 now has encrypted
 per-life recovery; paired experiments, sustained unattended runs and the operating

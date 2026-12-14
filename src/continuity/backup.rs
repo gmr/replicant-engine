@@ -279,6 +279,40 @@ pub async fn restore_backup(
     sqlx::query("UPDATE works SET granted = 0")
         .execute(&mut *tx)
         .await?;
+    sqlx::query("UPDATE introduction_offers SET status = 'cancelled' WHERE status IN ('pending', 'delivered')").execute(&mut *tx).await?;
+    let invitations: Vec<String> = sqlx::query_scalar("SELECT invitation_id FROM invitations WHERE status IN ('pending', 'accepted', 'established')").fetch_all(&mut *tx).await?;
+    for invitation in invitations {
+        event(
+            &mut tx,
+            "introduction_closed",
+            "observer",
+            "operator_restore",
+            json!({"invitation_id":invitation,"status":"cancelled"}),
+        )
+        .await?;
+    }
+    sqlx::query(
+        "UPDATE invitations SET status = 'cancelled' WHERE status IN ('pending', 'accepted', 'established')",
+    )
+    .execute(&mut *tx)
+    .await?;
+    let peers: Vec<(String, String)> =
+        sqlx::query_as("SELECT peer_id, route_id FROM acquaintances WHERE status = 'active'")
+            .fetch_all(&mut *tx)
+            .await?;
+    for (peer, route) in peers {
+        event(
+            &mut tx,
+            "acquaintance_revoked",
+            "observer",
+            "operator_restore",
+            json!({"peer_id":peer,"route_id":route}),
+        )
+        .await?;
+    }
+    sqlx::query("UPDATE acquaintances SET status = 'inactive'")
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM graph_checkpoint")
         .execute(&mut *tx)
         .await?;

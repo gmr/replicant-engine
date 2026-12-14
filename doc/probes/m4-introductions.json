@@ -1,0 +1,11 @@
+{
+  "directed_acquaintances": 6,
+  "duplicate_establishments": 0,
+  "human_introductions": 2,
+  "lives": 3,
+  "mutual_acceptances": 3,
+  "passed": true,
+  "replicant_introductions": 1,
+  "restarts": 1,
+  "scope": "Scripted human and replicant introductions; no live model or peer messaging"
+}

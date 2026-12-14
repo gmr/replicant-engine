@@ -207,7 +207,8 @@
         "x-roles": [
           "operator",
           "observer",
-          "participant"
+          "participant",
+          "agent"
         ]
       },
       "delete": {
@@ -425,7 +426,8 @@
         "x-roles": [
           "operator",
           "observer",
-          "participant"
+          "participant",
+          "agent"
         ]
       }
     },
@@ -480,7 +482,8 @@
         "x-roles": [
           "operator",
           "observer",
-          "participant"
+          "participant",
+          "agent"
         ]
       },
       "post": {
@@ -544,7 +547,8 @@
         },
         "x-roles": [
           "operator",
-          "participant"
+          "participant",
+          "agent"
         ]
       }
     },
@@ -606,7 +610,8 @@
         "x-roles": [
           "operator",
           "observer",
-          "participant"
+          "participant",
+          "agent"
         ]
       }
     },
@@ -1475,7 +1480,8 @@
         "x-roles": [
           "operator",
           "observer",
-          "participant"
+          "participant",
+          "agent"
         ],
         "responses": {
           "200": {
@@ -1504,7 +1510,7 @@
             "description": "Collection limit reached"
           }
         },
-        "description": "Creator pair only. Participants see only their own directional block and mute; scoped observers/operators see both. No private reason is returned. Read-only inspection."
+        "description": "Participants and agents see only their own creator-pair boundary. Scoped observers/operators see recorded boundaries with known contacts, capped at 64. No private reason is returned; inspection is read-only."
       }
     },
     "/v1/replicants/{id}/contact-boundary": {
@@ -1531,7 +1537,8 @@
         ],
         "x-roles": [
           "operator",
-          "participant"
+          "participant",
+          "agent"
         ],
         "responses": {
           "200": {
@@ -1609,7 +1616,8 @@
         ],
         "x-roles": [
           "operator",
-          "participant"
+          "participant",
+          "agent"
         ],
         "responses": {
           "200": {
@@ -1655,6 +1663,133 @@
                 "properties": {
                   "muted": {
                     "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/replicants/{id}/invitations": {
+      "get": {
+        "summary": "Inspect private invitations and active acquaintances without waking a life",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "x-roles": [
+          "operator",
+          "observer"
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invitations"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "403": {
+            "description": "Scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/work"
+          },
+          "409": {
+            "description": "Idempotency or immutable revision conflict"
+          },
+          "429": {
+            "description": "Collection limit reached"
+          }
+        },
+        "description": "Operator/observer only. Returns the latest 32 invitations and up to 32 active acquaintances. No model decision or domain event is created."
+      }
+    },
+    "/v1/introductions": {
+      "post": {
+        "summary": "Offer an authenticated human introduction",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [
+          "operator",
+          "participant"
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntroductionReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "403": {
+            "description": "Scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/work"
+          },
+          "409": {
+            "description": "Idempotency or immutable revision conflict"
+          },
+          "429": {
+            "description": "Collection limit reached"
+          }
+        },
+        "description": "Requires both life scopes and the authenticated human creator relationship with both lives. Agent credentials and supplied introducer IDs are denied. Separate invitations require mutual acceptance before acquaintances are established. No peer messaging is enabled by this slice.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "left",
+                  "right",
+                  "note"
+                ],
+                "properties": {
+                  "left": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "right": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "note": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "description": "Non-whitespace text; maximum 1024 UTF-8 bytes."
                   }
                 }
               }
@@ -3302,18 +3437,26 @@
         "type": "object",
         "required": [
           "items",
-          "scope"
+          "scope",
+          "limit",
+          "truncated"
         ],
         "properties": {
           "items": {
             "type": "array",
-            "maxItems": 2,
+            "maxItems": 64,
             "items": {
               "$ref": "#/components/schemas/ContactState"
             }
           },
           "scope": {
-            "const": "established_creator_only"
+            "const": "known_contacts"
+          },
+          "limit": {
+            "const": 64
+          },
+          "truncated": {
+            "type": "boolean"
           }
         }
       },
@@ -3400,6 +3543,115 @@
           "outgoing_pending": {
             "type": "integer",
             "minimum": 0
+          }
+        }
+      },
+      "IntroductionReceipt": {
+        "type": "object",
+        "required": [
+          "offer_id",
+          "source_life_id",
+          "status"
+        ],
+        "properties": {
+          "offer_id": {
+            "type": "string"
+          },
+          "source_life_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "const": "pending"
+          }
+        }
+      },
+      "Invitation": {
+        "type": "object",
+        "required": [
+          "id",
+          "peer_id",
+          "peer_name",
+          "introducer_id",
+          "introducer_name",
+          "note",
+          "expires_active_ms",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "peer_id": {
+            "type": "string"
+          },
+          "peer_name": {
+            "type": "string"
+          },
+          "introducer_id": {
+            "type": "string"
+          },
+          "introducer_name": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "expires_active_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "accepted",
+              "declined",
+              "established",
+              "cancelled",
+              "expired"
+            ]
+          }
+        }
+      },
+      "Acquaintance": {
+        "type": "object",
+        "required": [
+          "id",
+          "display_name",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "kind": {
+            "const": "replicant"
+          }
+        }
+      },
+      "Invitations": {
+        "type": "object",
+        "required": [
+          "items",
+          "acquaintances"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "$ref": "#/components/schemas/Invitation"
+            }
+          },
+          "acquaintances": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "$ref": "#/components/schemas/Acquaintance"
+            }
           }
         }
       }

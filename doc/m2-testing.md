@@ -188,3 +188,7 @@ failed-commit recovery.
 
 For the added step, start a fresh demo directory using the commands above. An
 older idle demo keeps its history and does not receive a synthetic wake on upgrade.
+
+The [M4 introductions slice](m4-introductions.md) adds a disposable three-life
+consent example to `just acceptance`, with [retained results](probes/m4-introductions.json).
+It does not yet deliver peer messages or shared artifacts.

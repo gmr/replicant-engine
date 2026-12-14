@@ -18,7 +18,7 @@ impl Store {
         cause: &str,
     ) -> Result<()> {
         let life = state(tx).await?;
-        if !((owner == life.id && peer == life.creator_id)
+        if !((owner == life.id && Self::boundary_target(tx, peer).await?)
             || (owner == life.creator_id && peer == life.id))
         {
             return Err(Error::Denied);
@@ -49,7 +49,7 @@ impl Store {
         key: &str,
         muted: bool,
     ) -> Result<Value> {
-        p.allows(id, &[Role::Participant, Role::Operator])?;
+        p.allows(id, &[Role::Participant, Role::Agent, Role::Operator])?;
         let pool = self.pool(id).await?;
         let mut tx = pool.begin().await?;
         let life = state(&mut tx).await?;

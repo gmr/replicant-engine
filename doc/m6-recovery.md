@@ -94,3 +94,7 @@ reasoning access, original removal, cancelled pending input, grant revocation,
 preserved reservations and graph recovery. Actual power-loss testing, large-store
 benchmarks, historical schema archives and sustained live-model recovery are
 still unverified.
+
+Restoring also cancels pending introductions and invitations and deactivates peer
+acquaintances. Historical events remain inspectable, but peer access requires
+fresh consent; an archived route never reactivates contact.

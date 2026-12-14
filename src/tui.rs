@@ -71,7 +71,7 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
     loop {
         terminal.draw(|frame| {
             let regions = Layout::vertical([Constraint::Length(6), Constraint::Min(2), Constraint::Length(3)]).split(frame.area());
-            frame.render_widget(Paragraph::new(format!("replicant-engine · {identity}\nSelected: {}\nlist | select <id> | say <text> | timeline | status | decisions | library | goals | self | graph | contacts | block | unblock | mute | unmute | drafts | memories | search <text> | help | quit · PgUp/PgDn", sanitize(&selected))).wrap(Wrap { trim: true }).block(Block::bordered()), regions[0]);
+            frame.render_widget(Paragraph::new(format!("replicant-engine · {identity}\nSelected: {}\nlist | select <id> | say <text> | timeline | status | decisions | library | goals | self | graph | contacts | invitations | introduce <other-id> <note> | block | unblock | mute | unmute | drafts | memories | search <text> | help | quit · PgUp/PgDn", sanitize(&selected))).wrap(Wrap { trim: true }).block(Block::bordered()), regions[0]);
             frame.render_widget(Paragraph::new(sanitize(&output)).wrap(Wrap { trim: false }).scroll((scroll, 0)).block(Block::bordered().title("Authorized API response")), regions[1]);
             frame.render_widget(Paragraph::new(sanitize(&input)).block(Block::bordered().title("Command")), regions[2]);
         })?;
@@ -110,7 +110,7 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
                         continue;
                     }
                     if cmd == "help" {
-                        output = "list | host | create <seed.toml> | select <id>\nsay <text> | timeline | decisions | more | status\nlibrary | import <work.json> | revoke <work-id>\ngoals | self | graph | contacts | block | unblock | mute | unmute | drafts | draft <id> | memories | search <words> (bounded lexical recall)\ngraph [node-id] | graph-at <sequence> | rebuild-graph\npause | resume | remove | pending | retry <id> | quit\nReads never wake a life. PgUp/PgDn scroll. Provider shown above.".into();
+                        output = "list | host | create <seed.toml> | select <id>\nsay <text> | timeline | decisions | more | status\nlibrary | import <work.json> | revoke <work-id>\ngoals | self | graph | contacts | invitations | introduce <other-id> <note> | block | unblock | mute | unmute | drafts | draft <id> | memories | search <words> (bounded lexical recall)\ngraph [node-id] | graph-at <sequence> | rebuild-graph\npause | resume | remove | pending | retry <id> | quit\nReads never wake a life. PgUp/PgDn scroll. Provider shown above.".into();
                         continue;
                     }
                     if cmd == "pending" {
@@ -138,6 +138,19 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
                                 format!("/v1/threads/{selected}/messages"),
                                 Some(json!({"body":arg})),
                             )),
+                            "invitations" => Ok((
+                                Method::GET,
+                                format!("/v1/replicants/{selected}/invitations"),
+                                None,
+                            )),
+                            "introduce" => match arg.split_once(' ') {
+                                Some((other, note)) if !note.trim().is_empty() => Ok((
+                                    Method::POST,
+                                    "/v1/introductions".into(),
+                                    Some(json!({"left":selected,"right":other,"note":note})),
+                                )),
+                                _ => Err("Use introduce <other-life-id> <note>.".into()),
+                            },
                             "contacts" => Ok((
                                 Method::GET,
                                 format!("/v1/replicants/{selected}/contacts"),

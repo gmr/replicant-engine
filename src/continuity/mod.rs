@@ -10,6 +10,7 @@ mod drives;
 mod goals;
 mod graph;
 mod inspection;
+mod introductions;
 mod mute;
 mod reading;
 mod review;
@@ -80,13 +81,14 @@ pub enum Error {
     Crypto,
 }
 pub type Result<T> = std::result::Result<T, Error>;
-const LIFE_SCHEMA_VERSION: i64 = 20;
+const LIFE_SCHEMA_VERSION: i64 = 21;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
     Operator,
     Participant,
+    Agent,
     Observer,
     Reasoning,
 }
@@ -100,7 +102,8 @@ pub struct Principal {
 impl Principal {
     fn allows(&self, id: &str, roles: &[Role]) -> Result<()> {
         if roles.contains(&self.role)
-            && (self.life_scope == id || (self.role == Role::Operator && self.life_scope == "*"))
+            && (self.life_scope.split(',').any(|scope| scope == id)
+                || (self.role == Role::Operator && self.life_scope == "*"))
         {
             Ok(())
         } else {
@@ -159,6 +162,7 @@ pub struct Store {
     _lock: std::fs::File,
     claim_cursor: AtomicUsize,
     graph_lock: tokio::sync::Mutex<()>,
+    introduction_lock: tokio::sync::Mutex<()>,
 }
 // Release explicitly when the final owner drops. A concurrently spawned child
 // can briefly inherit the open description before exec closes its descriptors;
@@ -287,6 +291,7 @@ impl Store {
             _lock: lock,
             claim_cursor: AtomicUsize::new(0),
             graph_lock: tokio::sync::Mutex::new(()),
+            introduction_lock: tokio::sync::Mutex::new(()),
         });
         store.recover().await?;
         Ok(store)
@@ -352,7 +357,11 @@ impl Store {
         if p.actor_id.is_empty()
             || p.display_name.is_empty()
             || (p.life_scope == "*" && p.role != Role::Operator)
-            || (p.life_scope != "*" && Uuid::parse_str(&p.life_scope).is_err())
+            || (p.life_scope != "*"
+                && (p.life_scope.split(',').count() > 32
+                    || p.life_scope
+                        .split(',')
+                        .any(|id| Uuid::parse_str(id).is_err())))
         {
             return Err(Error::Invalid);
         }
@@ -398,12 +407,20 @@ impl Store {
         Ok(life)
     }
     pub async fn get(&self, p: &Principal, id: &str) -> Result<Life> {
-        p.allows(id, &[Role::Operator, Role::Observer, Role::Participant])?;
+        p.allows(
+            id,
+            &[
+                Role::Operator,
+                Role::Observer,
+                Role::Participant,
+                Role::Agent,
+            ],
+        )?;
         let life = Self::snapshot(&self.pool(id).await?).await?;
         if life.status == "removed" {
             return Err(Error::NotFound);
         }
-        if p.role == Role::Participant && p.actor_id != life.creator_id {
+        if matches!(p.role, Role::Participant | Role::Agent) && p.actor_id != life.creator_id {
             return Err(Error::Denied);
         }
         Ok(life)
@@ -415,7 +432,7 @@ impl Store {
         let pools = self.lives.read().await.clone();
         let mut result = vec![];
         for (id, pool) in pools {
-            if p.life_scope == "*" || p.life_scope == id {
+            if p.allows(&id, &[Role::Operator]).is_ok() {
                 let life = Self::snapshot(&pool).await?;
                 if life.status != "removed" {
                     result.push(life);
@@ -574,7 +591,7 @@ impl Store {
         Ok(life)
     }
     pub async fn deliver(&self, p: &Principal, id: &str, key: &str, body: &str) -> Result<Value> {
-        p.allows(id, &[Role::Operator, Role::Participant])?;
+        p.allows(id, &[Role::Operator, Role::Participant, Role::Agent])?;
         if body.trim().is_empty() || body.len() > 16384 {
             return Err(Error::Invalid);
         }
@@ -798,6 +815,8 @@ impl Store {
         }
         prompt["daily_routine"] = Self::bedtime_context(&mut tx, self.now()).await?;
         if prompt.get("sleep_review").is_none() && prompt.get("dream_task").is_none() {
+            prompt["invitations"] = Self::invitation_context(&mut tx, active_now).await?;
+            prompt["acquaintances"] = Self::acquaintance_context(&mut tx).await?;
             prompt["self_image"] = Self::self_image_records(&mut tx, Some(active_now))
                 .await?
                 .into_iter()
@@ -816,7 +835,7 @@ impl Store {
             profile: crate::inference::Profile {
                 model: "scripted-fixture".into(),
                 revision: "scripted-v1".into(),
-                template_version: "visible-event-v16".into(),
+                template_version: "visible-event-v17".into(),
                 temperature: 0.0,
                 seed: 0,
                 context_tokens: self.config.context_tokens,
@@ -989,9 +1008,18 @@ impl Store {
             None
         };
         let reading_evidence = Self::reading_evidence(&mut tx, &proposal.action).await?;
-        let boundary_valid = matches!(&proposal.action, Action::ContactBoundary { participant, .. } | Action::ContactMute { participant, .. } if participant == &life.creator_id);
+        let introduction_valid =
+            Self::introduction_action_valid(&mut tx, &response.decision.action).await?;
+        let boundary_valid = match &proposal.action {
+            Action::ContactBoundary { participant, .. }
+            | Action::ContactMute { participant, .. } => {
+                Self::boundary_target(&mut tx, participant).await?
+            }
+            _ => false,
+        };
         let blocked = Self::contact_blocked(&mut tx, &life, &life.creator_id).await?;
-        let risk = if boundary_valid
+        let risk = if introduction_valid
+            || boundary_valid
             || reading_evidence.is_some()
             || matches!(proposal.action, Action::Wait {} | Action::Sleep { .. })
             || proposal.action == crate::inference::fixture_decision(&life.creator_id).action
@@ -1017,6 +1045,8 @@ impl Store {
                 ActionKind::Revise,
                 ActionKind::ContactBoundary,
                 ActionKind::ContactMute,
+                ActionKind::Introduce,
+                ActionKind::RespondIntroduction,
             ]
             .into(),
             allowed_recipients: [life.creator_id.clone()].into(),
@@ -1070,6 +1100,8 @@ impl Store {
             .await?;
         }
         if allowed {
+            Self::commit_introduction_action(&mut tx, &job.receipt_id, &response.decision.action)
+                .await?;
             if let Action::ContactMute { participant, muted } = &response.decision.action {
                 Self::change_mute(&mut tx, &life.id, participant, *muted, &job.receipt_id).await?;
             }
@@ -1124,7 +1156,7 @@ impl Store {
         .bind(serde_json::to_string(&response.usage)?)
         .execute(&mut *tx)
         .await?;
-        sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status) VALUES (?, 'scripted-v1', 'visible-event-v16', 'unavailable') ON CONFLICT(decision_id) DO NOTHING").bind(&job.receipt_id).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status) VALUES (?, 'scripted-v1', 'visible-event-v17', 'unavailable') ON CONFLICT(decision_id) DO NOTHING").bind(&job.receipt_id).execute(&mut *tx).await?;
         sqlx::query("UPDATE inbox SET job_status = 'done' WHERE receipt_id = ?")
             .bind(&job.receipt_id)
             .execute(&mut *tx)
@@ -1137,18 +1169,26 @@ impl Store {
         Ok(())
     }
     pub async fn events(&self, p: &Principal, id: &str, after: i64) -> Result<Vec<Event>> {
-        p.allows(id, &[Role::Operator, Role::Observer, Role::Participant])?;
+        p.allows(
+            id,
+            &[
+                Role::Operator,
+                Role::Observer,
+                Role::Participant,
+                Role::Agent,
+            ],
+        )?;
         let pool = self.pool(id).await?;
         let mut tx = pool.begin().await?;
         let life = state(&mut tx).await?;
         if life.status == "removed" {
             return Err(Error::NotFound);
         }
-        if p.role == Role::Participant && p.actor_id != life.creator_id {
+        if matches!(p.role, Role::Participant | Role::Agent) && p.actor_id != life.creator_id {
             return Err(Error::Denied);
         }
         let rows = sqlx::query("SELECT * FROM events WHERE event_seq > ? AND (? OR audience = 'participant') ORDER BY event_seq LIMIT 100")
-            .bind(after).bind(p.role != Role::Participant).fetch_all(&mut *tx).await?;
+            .bind(after).bind(!matches!(p.role, Role::Participant | Role::Agent)).fetch_all(&mut *tx).await?;
         tx.commit().await?;
         rows.into_iter()
             .map(|r| {

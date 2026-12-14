@@ -71,6 +71,7 @@ impl App {
                 break;
             }
             if tokio::time::Instant::now() >= next_projection {
+                let _ = self.store.process_introductions().await;
                 let _ = self.store.project_graphs().await;
                 next_projection = tokio::time::Instant::now() + Duration::from_secs(1);
             }
@@ -195,6 +196,8 @@ pub fn router(app: App) -> Router {
         .route("/v1/replicants/{id}/goals", get(goals))
         .route("/v1/replicants/{id}/self", get(self_image))
         .route("/v1/replicants/{id}/contacts", get(contacts))
+        .route("/v1/introductions", post(introduce))
+        .route("/v1/replicants/{id}/invitations", get(invitations))
         .route("/v1/replicants/{id}/contact-mute", post(contact_mute))
         .route("/v1/replicants/{id}/contact-boundary", post(contact_boundary))
         .route("/v1/replicants/{id}/graph", get(graph))
@@ -607,4 +610,40 @@ async fn contact_mute(
         app.cancel(&id, life.epoch).await;
     }
     value(result)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IntroductionRequest {
+    left: String,
+    right: String,
+    note: String,
+}
+async fn introduce(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(body): Json<IntroductionRequest>,
+) -> ApiResult {
+    value(
+        app.store
+            .introduce(
+                &principal(&app, &headers).await?,
+                &body.left,
+                &body.right,
+                key(&headers)?,
+                &body.note,
+            )
+            .await?,
+    )
+}
+async fn invitations(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult {
+    value(
+        app.store
+            .inspect_invitations(&principal(&app, &headers).await?, &id)
+            .await?,
+    )
 }

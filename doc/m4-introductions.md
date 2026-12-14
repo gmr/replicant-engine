@@ -1,0 +1,92 @@
+# Mutual-consent introductions
+
+This slice implements separate invitations and directed acquaintances in each
+life's authoritative SQLite store. It does not yet implement peer messages,
+artifact sharing, relationship appraisals or production model decisions.
+
+An authenticated human creator can introduce two lives they created, with a
+credential scoped to both. Operator status alone does not establish a social
+relationship. A known replicant can propose an introduction between two of its
+own acquaintances. The broker checks matching consent routes on both sides of
+those existing relationships. Guessed IDs and mutual friends confer no access.
+Agent credentials have scoped participant access to an existing creator thread;
+they cannot introduce lives. Registering additional human or agent contacts is
+still pending.
+
+## Try it
+
+```sh
+cargo run --locked --example introductions
+# Or run all disposable acceptance demonstrations:
+just acceptance
+```
+
+The scripted example creates A, B and C. Their creator introduces A to B and B
+to C; B then introduces A to C. Both recipients independently accept each
+invitation. The example restarts before the final establishment and verifies six
+directed acquaintance records without duplicate events. Results are retained in
+[the introduction report](probes/m4-introductions.json). This is engine validation,
+not evidence of spontaneous model behavior.
+
+With a selected life in the TUI, `introduce <other-life-id> <note>` queues a human
+introduction. `invitations` inspects the selected life's invitation history and
+active acquaintances. The normal scripted daemon does not automatically accept
+invitations; the acceptance example supplies explicit model decisions.
+
+The API exposes:
+
+- `POST /v1/introductions`: `{ "left": "<life-id>", "right": "<life-id>", "note": "..." }`,
+  with an `Idempotency-Key` and human operator/participant bearer credential.
+- `GET /v1/replicants/{id}/invitations`: scoped operator/observer inspection.
+  Ordinary human and agent participant credentials cannot read this private history.
+
+A credential's life scope can contain up to 32 comma-separated life UUIDs. Only
+operators can use `*`. Client-supplied introducer identities are rejected. Notes
+must contain non-whitespace text and fit within 1,024 UTF-8 bytes. Model proposals
+use a fixed introduction sentence rather than unrestricted private prose.
+
+## Consent and delivery
+
+`Introduce { left, right }` proposes an introduction. Each recipient receives
+only the peer's display name and ID, introducer, invitation ID and approved note.
+The context labels this as attributed, non-independent information. It contains
+no private opinions, contact history or global directory. A recipient can use
+`RespondIntroduction { invitation_id, accept }`, wait, or set its own boundary.
+Neither acceptance nor acquaintance establishment obligates a message.
+
+A late block, removal, invalid relationship or refusal prevents establishment.
+A paused participant defers dispatch. Invitation expiry uses recipients' active
+time, so paused wall time does not count. An unanswered invitation closes after
+its recipient has had seven active days. Sleeping recipients are not awakened by
+introductions. A muted introducer's invitation remains stored but does not enter
+model context until unmuted. Pending offers are deduplicated by pair; each origin
+has at most 32 pending offers and each recipient at most 32 pending invitations
+and 32 active acquaintances. Prompt context includes at most 16 invitations.
+
+All participants' SQLite writer transactions are acquired in canonical order.
+Current lifecycle state, blocks, consent and compiled policy are checked under
+those locks. No inference or network operation occurs inside these transactions.
+Each recipient owns its copy; the originating offer is acknowledged last.
+A crash after one recipient commits leaves the offer replayable. Stable IDs and
+idempotent writes prevent duplicate invitations and acquaintances. Until peer
+transport is implemented, opaque route IDs serve only as matching consent receipts.
+
+The private graph projects invitation and acquaintance intervals. Decline,
+cancellation and restore close the corresponding edges without deleting history.
+Encrypted restore deactivates acquaintances and cancels outstanding offers and
+invitations: a backup is not renewed consent from another life.
+
+## Validation and limits
+
+Tests cover mutual acceptance, one-sided acceptance, a replicant introducing two
+known contacts, refusal, late blocks, guessed IDs, agent introducers, unrelated
+operators, missing scopes, forged request fields, private inspection, sleep,
+active-time expiry, restart and recovery. Deferred SQLite foreign-key failures
+force crashes between recipient commits for both invitation delivery and
+acquaintance establishment; replay completes the missing side exactly once.
+
+Life schema 21 adds the social tables; policy is `m4-policy-v3` and prompt context
+is `visible-event-v17`. Existing stores acquire empty social tables, without
+invented relationships. Human-to-human invitations, arbitrary known human/agent
+participants, trust/affection/attachment changes, explicit proactive consent,
+conversation rate limits and peer transport remain M4 work.

@@ -959,3 +959,133 @@ async fn contact_mute_http_is_owned_idempotent_and_separate_from_block() {
     assert_eq!(state["items"][0]["blocked"], false);
     store.close().await;
 }
+
+#[tokio::test]
+async fn introductions_require_human_identity_both_scopes_and_keep_recipient_history_private() {
+    let (_dir, store, token, _app, router, a) = fixture().await;
+    let b = store
+        .create(&owner(), "second", SEED, "UTC")
+        .await
+        .unwrap()
+        .id;
+    let body = json!({"left":a,"right":b,"note":"You both enjoy reading."});
+    let human = Principal {
+        role: Role::Participant,
+        life_scope: format!("{a},{b}"),
+        ..owner()
+    };
+    let human_token = store.issue_credential(&human).await.unwrap();
+    let agent_token = store
+        .issue_credential(&Principal {
+            role: Role::Agent,
+            ..human.clone()
+        })
+        .await
+        .unwrap();
+    let single_token = store
+        .issue_credential(&Principal {
+            life_scope: a.clone(),
+            ..human.clone()
+        })
+        .await
+        .unwrap();
+    for denied in [&agent_token, &single_token] {
+        assert_eq!(
+            call(
+                &router,
+                "POST",
+                "/v1/introductions",
+                denied,
+                "intro",
+                body.clone()
+            )
+            .await
+            .0,
+            StatusCode::FORBIDDEN
+        );
+    }
+    let mut forged = body.clone();
+    forged["introducer_id"] = json!("creator");
+    assert_eq!(
+        call(
+            &router,
+            "POST",
+            "/v1/introductions",
+            &human_token,
+            "forged",
+            forged
+        )
+        .await
+        .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let (status, receipt) = call(
+        &router,
+        "POST",
+        "/v1/introductions",
+        &human_token,
+        "intro",
+        body.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        call(
+            &router,
+            "POST",
+            "/v1/introductions",
+            &human_token,
+            "intro",
+            body
+        )
+        .await
+        .1,
+        receipt
+    );
+    store.process_introductions().await.unwrap();
+    let before = store.get(&owner(), &a).await.unwrap().sequence;
+    let path = format!("/v1/replicants/{a}/invitations");
+    for denied in [&agent_token, &human_token] {
+        assert_eq!(
+            call(&router, "GET", &path, denied, "", Value::Null).await.0,
+            StatusCode::FORBIDDEN
+        );
+        let events = store
+            .events(&store.authenticate(denied).await.unwrap(), &a, 0)
+            .await
+            .unwrap();
+        assert!(!events.iter().any(|e| e.kind.starts_with("introduction_")));
+    }
+    let (status, view) = call(&router, "GET", &path, &token, "", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(view["items"][0]["peer_id"], b);
+    assert_eq!(store.get(&owner(), &a).await.unwrap().sequence, before);
+    // Agent role has only the explicitly scoped creator thread, never observer access.
+    assert_eq!(
+        call(
+            &router,
+            "POST",
+            &format!("/v1/threads/{a}/messages"),
+            &agent_token,
+            "message",
+            json!({"body":"Hello"})
+        )
+        .await
+        .0,
+        StatusCode::ACCEPTED
+    );
+    assert_eq!(
+        call(
+            &router,
+            "GET",
+            &format!("/v1/replicants/{a}/status"),
+            &agent_token,
+            "",
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    store.close().await;
+}

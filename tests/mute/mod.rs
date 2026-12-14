@@ -351,7 +351,9 @@ async fn restore_preserves_mute_but_never_revives_deferred_delivery() {
     restore_backup(&archive, &key, &source.join("reasoning.key"), &target)
         .await
         .unwrap();
-    let r = Store::open(&target).await.unwrap();
+    let r = Store::with_clock(&target, Arc::new(TestClock::default()))
+        .await
+        .unwrap();
     assert_eq!(
         r.inspect_contacts(&owner(), &id).await.unwrap()["items"][0]["muted"],
         true
