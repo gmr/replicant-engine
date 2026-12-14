@@ -1,0 +1,112 @@
+//! Directional boundaries. Only the owner can change its own block.
+use super::*;
+impl Store {
+    pub(super) async fn contact_blocked(
+        tx: &mut Transaction<'_, Sqlite>,
+        life: &Life,
+        peer: &str,
+    ) -> Result<bool> {
+        let blocked: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM contact_boundaries WHERE blocked = 1 AND ((owner_id = ? AND peer_id = ?) OR (owner_id = ? AND peer_id = ?))")
+            .bind(&life.id).bind(peer).bind(peer).bind(&life.id).fetch_one(&mut **tx).await?;
+        Ok(blocked != 0)
+    }
+    pub(super) async fn contact_context(
+        tx: &mut Transaction<'_, Sqlite>,
+        life: &Life,
+    ) -> Result<Value> {
+        let own: i64 = sqlx::query_scalar("SELECT COALESCE((SELECT blocked FROM contact_boundaries WHERE owner_id = ? AND peer_id = ?), 0)")
+            .bind(&life.id).bind(&life.creator_id).fetch_one(&mut **tx).await?;
+        Ok(
+            json!({"creator_id": life.creator_id, "own_block": own != 0, "contact_available": !Self::contact_blocked(tx, life, &life.creator_id).await?, "scope": "established_creator_only"}),
+        )
+    }
+    pub(super) async fn change_boundary(
+        tx: &mut Transaction<'_, Sqlite>,
+        owner: &str,
+        peer: &str,
+        blocked: bool,
+        cause: &str,
+    ) -> Result<()> {
+        let life = state(tx).await?;
+        if !((owner == life.id && peer == life.creator_id)
+            || (owner == life.creator_id && peer == life.id))
+        {
+            return Err(Error::Denied);
+        }
+        let old: i64 = sqlx::query_scalar("SELECT COALESCE((SELECT blocked FROM contact_boundaries WHERE owner_id = ? AND peer_id = ?), 0)")
+            .bind(owner).bind(peer).fetch_one(&mut **tx).await?;
+        if (old != 0) == blocked {
+            return Ok(());
+        }
+        sqlx::query("INSERT INTO contact_boundaries (owner_id, peer_id, blocked) VALUES (?, ?, ?) ON CONFLICT(owner_id, peer_id) DO UPDATE SET blocked = excluded.blocked")
+            .bind(owner).bind(peer).bind(blocked).execute(&mut **tx).await?;
+        // Invalidate all old provider snapshots. Unrelated internal work can retry;
+        // blocked input is cancelled, never resurrected by an unblock.
+        sqlx::query("UPDATE lifecycle SET epoch = epoch + 1")
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("UPDATE inbox SET job_status = 'pending', claim_epoch = NULL WHERE job_status = 'processing'").execute(&mut **tx).await?;
+        if blocked {
+            sqlx::query("UPDATE inbox SET job_status = 'cancelled', claim_epoch = NULL WHERE sender_id = ? AND job_status = 'pending'")
+                .bind(&life.creator_id).execute(&mut **tx).await?;
+        }
+        event(
+            tx,
+            "contact_boundary_changed",
+            "observer",
+            cause,
+            json!({"owner_id": owner, "peer_id": peer, "blocked": blocked}),
+        )
+        .await?;
+        Ok(())
+    }
+    /// Participant controls its own side. Operator status grants no social override.
+    pub async fn set_contact_boundary(
+        &self,
+        p: &Principal,
+        id: &str,
+        key: &str,
+        blocked: bool,
+    ) -> Result<Value> {
+        p.allows(id, &[Role::Participant, Role::Operator])?;
+        let pool = self.pool(id).await?;
+        let mut tx = pool.begin().await?;
+        let life = state(&mut tx).await?;
+        if life.status == "removed" {
+            return Err(Error::NotFound);
+        }
+        if p.actor_id != life.creator_id {
+            return Err(Error::Denied);
+        }
+        let cid = command_id(p, key)?;
+        let hash = digest(&format!("contact-boundary:{blocked}"));
+        if let Some(value) = replay(&mut tx, &cid, &hash).await? {
+            return Ok(value);
+        }
+        tick(&mut tx, self.now()).await?;
+        Self::change_boundary(&mut tx, &p.actor_id, id, blocked, &cid).await?;
+        let value = json!({"owner_id": p.actor_id, "peer_id": id, "blocked": blocked});
+        save_command(&mut tx, &cid, &hash, &value).await?;
+        let life = state(&mut tx).await?;
+        tx.commit().await?;
+        self.project(&life).await?;
+        Ok(value)
+    }
+    pub async fn inspect_contacts(&self, p: &Principal, id: &str) -> Result<Value> {
+        p.allows(id, &[Role::Operator, Role::Observer, Role::Participant])?;
+        let pool = self.pool(id).await?;
+        let mut tx = pool.begin().await?;
+        let life = state(&mut tx).await?;
+        if life.status == "removed" {
+            return Err(Error::NotFound);
+        }
+        if p.role == Role::Participant && p.actor_id != life.creator_id {
+            return Err(Error::Denied);
+        }
+        let rows = sqlx::query("SELECT owner_id, peer_id, blocked FROM contact_boundaries WHERE (? = 0 OR owner_id = ?) ORDER BY owner_id, peer_id")
+            .bind(p.role == Role::Participant).bind(&p.actor_id).fetch_all(&mut *tx).await?;
+        let items: Vec<Value> = rows.iter().map(|r| json!({"owner_id":r.get::<String,_>("owner_id"), "peer_id":r.get::<String,_>("peer_id"), "blocked":r.get::<bool,_>("blocked")})).collect();
+        tx.commit().await?;
+        Ok(json!({"items": items, "scope": "established_creator_only"}))
+    }
+}

@@ -2,6 +2,7 @@ mod affect;
 mod backup;
 mod clock;
 mod config;
+mod contacts;
 mod continuity;
 mod development;
 mod draft;

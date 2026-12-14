@@ -25,7 +25,7 @@ her opinion, reflects privately and chooses silence. This is an explicit scripte
 acceptance scenario using a separate store, not a live-model demonstration. See the
 [testing walkthrough and PRD coverage](doc/m2-testing.md) for expected results,
 pause/restart experiments, and remaining work. `just acceptance` runs disposable
-offline reading, sleep-interruption, memory-review, dream, writing, development, current-need and encrypted recovery scenarios.
+offline reading, sleep-interruption, memory-review, dream, writing, development, current-need, encrypted recovery and contact-boundary scenarios.
 
 ## Status
 
@@ -93,6 +93,10 @@ without repeating decisions; model recall still uses SQL, without embeddings.
 paused store, preserving history and budget charges while rejecting old credentials
 and requiring fresh source grants. Use `just backup-key`, `just backup` and
 `just restore` after pausing the life and stopping the daemon.
+[Directional contact blocks](doc/m4-boundaries.md) now apply to the creator too.
+Use `contacts`, `block` and `unblock` for your own participant boundary. A life can
+block its creator; operator status cannot lift that block. Late replies are fenced,
+and blocked messages never interrupt sleep. Muting and introductions remain pending.
 
 The current acceptance slice is **read → opinion → revisit → revised opinion →
 reflection → silence**, available with `just demo` and `just demo-tui`. It survives
@@ -101,7 +105,7 @@ TUI. Its decisions are scripted; live-model behavior has not been validated in
 the daemon. See the [PRD coverage table](doc/m2-testing.md#what-this-covers) for
 implemented behavior and remaining requirements.
 
-Validation: 128 Rust tests, six Python probe tests, eight disposable
+Validation: 134 Rust tests, six Python probe tests, nine disposable
 `just acceptance` demonstrations, and the earlier daemon/TUI smoke test covering
 crash recovery, search and source revocation. Retained results are linked from
 the [testing guide](doc/m2-testing.md).
@@ -226,7 +230,9 @@ reading/memory slices, reading goals, and appraised mood and current curiosity;
 current needs now cover all six drives. Semantic recall, general planning and
 model initiative remain. M3 has runnable sleep reviews, staged recall, optional dreams, self-image and bounded
 trait development, private graph projection and historical inspection; hybrid
-retrieval and richer evidence remain. M5 has an initial private-writing slice; research,
+retrieval and richer evidence remain. M4 has an initial directional-block slice;
+muting, introductions, sharing and relationship development remain. M5 has an
+initial private-writing slice; research,
 sharing and the remaining social work remain outstanding. M6 now has encrypted
 per-life recovery; paired experiments, sustained unattended runs and the operating
 benchmark remain outstanding. None of

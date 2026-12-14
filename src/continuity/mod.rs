@@ -2,6 +2,7 @@
 mod affect;
 mod backup;
 mod budget;
+mod contacts;
 mod development;
 mod draft;
 mod dream;
@@ -78,7 +79,7 @@ pub enum Error {
     Crypto,
 }
 pub type Result<T> = std::result::Result<T, Error>;
-const LIFE_SCHEMA_VERSION: i64 = 18;
+const LIFE_SCHEMA_VERSION: i64 = 19;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -576,6 +577,9 @@ impl Store {
         if p.actor_id != life.creator_id {
             return Err(Error::Denied);
         }
+        if Self::contact_blocked(&mut tx, &life, &p.actor_id).await? {
+            return Err(Error::Denied);
+        }
         if let Some(value) = replay(&mut tx, &cid, &hash).await? {
             return Ok(value);
         }
@@ -747,6 +751,7 @@ impl Store {
         if !Self::goal_trigger_valid(&mut tx, &job.receipt_id, active_now).await? {
             return Err(Error::Stale);
         }
+        prompt["contacts"] = Self::contact_context(&mut tx, &life).await?;
         prompt["tendencies"] = Self::personality_context(&mut tx).await?;
         prompt["drives"] = Self::felt_drives(&Self::drives_snapshot(&mut tx, active_now).await?);
         let rest = Self::rest_snapshot(&mut tx, active_now).await?;
@@ -793,7 +798,7 @@ impl Store {
             profile: crate::inference::Profile {
                 model: "scripted-fixture".into(),
                 revision: "scripted-v1".into(),
-                template_version: "visible-event-v14".into(),
+                template_version: "visible-event-v15".into(),
                 temperature: 0.0,
                 seed: 0,
                 context_tokens: self.config.context_tokens,
@@ -966,7 +971,10 @@ impl Store {
             None
         };
         let reading_evidence = Self::reading_evidence(&mut tx, &proposal.action).await?;
-        let risk = if reading_evidence.is_some()
+        let boundary_valid = matches!(&proposal.action, Action::ContactBoundary { participant, .. } if participant == &life.creator_id);
+        let blocked = Self::contact_blocked(&mut tx, &life, &life.creator_id).await?;
+        let risk = if boundary_valid
+            || reading_evidence.is_some()
             || matches!(proposal.action, Action::Wait {} | Action::Sleep { .. })
             || proposal.action == crate::inference::fixture_decision(&life.creator_id).action
         {
@@ -989,10 +997,15 @@ impl Store {
                 ActionKind::Reflect,
                 ActionKind::Create,
                 ActionKind::Revise,
+                ActionKind::ContactBoundary,
             ]
             .into(),
             allowed_recipients: [life.creator_id.clone()].into(),
-            blocked_recipients: Default::default(),
+            blocked_recipients: if blocked {
+                [life.creator_id.clone()].into()
+            } else {
+                Default::default()
+            },
             evidence_ids: reading_evidence.unwrap_or_default().into_iter().collect(),
             disclosure_allowed: true,
             humanity_risk: risk,
@@ -1031,6 +1044,14 @@ impl Store {
             event(&mut tx, "message", "participant", &job.receipt_id, json!({"sender_id": life.id, "body": body, "receipt_id": job.receipt_id, "scripted": true})).await?;
         }
         if allowed {
+            if let Action::ContactBoundary {
+                participant,
+                blocked,
+            } = &response.decision.action
+            {
+                Self::change_boundary(&mut tx, &life.id, participant, *blocked, &job.receipt_id)
+                    .await?;
+            }
             if let Some((cycle, is_review)) = sleep_task {
                 if !is_review {
                     Self::apply_dream(&mut tx, &job.receipt_id, response.decision.dream.as_ref())
@@ -1074,7 +1095,7 @@ impl Store {
         .bind(serde_json::to_string(&response.usage)?)
         .execute(&mut *tx)
         .await?;
-        sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status) VALUES (?, 'scripted-v1', 'visible-event-v14', 'unavailable') ON CONFLICT(decision_id) DO NOTHING").bind(&job.receipt_id).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status) VALUES (?, 'scripted-v1', 'visible-event-v15', 'unavailable') ON CONFLICT(decision_id) DO NOTHING").bind(&job.receipt_id).execute(&mut *tx).await?;
         sqlx::query("UPDATE inbox SET job_status = 'done' WHERE receipt_id = ?")
             .bind(&job.receipt_id)
             .execute(&mut *tx)

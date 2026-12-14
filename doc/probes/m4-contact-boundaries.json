@@ -1,0 +1,12 @@
+{
+  "allowed_message_wakes": 1,
+  "block_preserved": true,
+  "blocked_message_woke_life": false,
+  "credited_rest_ms": 7200000,
+  "current_block_edges": 1,
+  "late_reply_rejected": true,
+  "message_events": 1,
+  "passed": true,
+  "restarts": 1,
+  "scope": "Disposable creator-boundary demonstration with scripted sleep and reply; no live model"
+}

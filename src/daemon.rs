@@ -194,6 +194,8 @@ pub fn router(app: App) -> Router {
         .route("/v1/replicants/{id}/memories", get(memories))
         .route("/v1/replicants/{id}/goals", get(goals))
         .route("/v1/replicants/{id}/self", get(self_image))
+        .route("/v1/replicants/{id}/contacts", get(contacts))
+        .route("/v1/replicants/{id}/contact-boundary", post(contact_boundary))
         .route("/v1/replicants/{id}/graph", get(graph))
         .route("/v1/operator/replicants/{id}/graph/rebuild", post(rebuild_graph))
         .route("/v1/replicants/{id}/drafts", get(drafts))
@@ -553,4 +555,33 @@ async fn search_memories(
             .inspect_memories(&principal(&app, &headers).await?, &id, Some(&body.query))
             .await?,
     )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ContactBoundaryRequest {
+    blocked: bool,
+}
+async fn contacts(State(app): State<App>, Path(id): Path<String>, headers: HeaderMap) -> ApiResult {
+    value(
+        app.store
+            .inspect_contacts(&principal(&app, &headers).await?, &id)
+            .await?,
+    )
+}
+async fn contact_boundary(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<ContactBoundaryRequest>,
+) -> ApiResult {
+    let p = principal(&app, &headers).await?;
+    let result = app
+        .store
+        .set_contact_boundary(&p, &id, key(&headers)?, body.blocked)
+        .await?;
+    if let Ok(life) = app.store.get(&p, &id).await {
+        app.cancel(&id, life.epoch).await;
+    }
+    value(result)
 }

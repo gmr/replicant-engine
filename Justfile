@@ -43,6 +43,7 @@ acceptance:
     @cargo run --locked --example development
     @cargo run --locked --example drives
     @cargo run --locked --example backup-restore
+    @cargo run --locked --example contact-boundaries
 
 # Create a separate encryption key for per-life backups; never overwrites.
 backup-key key_file:

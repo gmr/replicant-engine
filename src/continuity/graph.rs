@@ -144,6 +144,28 @@ impl Projection {
                 )?;
                 self.link(life, person, "CREATED_BY", "", event)?;
             }
+            "contact_boundary_changed" => {
+                let owner = text("owner_id")?;
+                let peer = text("peer_id")?;
+                let group = format!("block:{owner}:{peer}");
+                self.close_group(&group, event.sequence)?;
+                if p["blocked"].as_bool().ok_or(Error::Projection)? {
+                    let key = |id: &str| {
+                        if id == self.owner {
+                            format!("life:{id}")
+                        } else {
+                            format!("person:{id}")
+                        }
+                    };
+                    self.link(
+                        self.referenced(&key(owner))?,
+                        self.referenced(&key(peer))?,
+                        "BLOCKS",
+                        &group,
+                        event,
+                    )?;
+                }
+            }
             "work_granted" => {
                 let work = self.node(
                     format!("work:{}", text("work_id")?),

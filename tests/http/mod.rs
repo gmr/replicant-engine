@@ -809,3 +809,89 @@ async fn graph_http_reads_are_scoped_and_rebuild_requires_operator() {
     assert_eq!(store.get(&owner(), &id).await.unwrap().sequence, before);
     store.close().await;
 }
+
+#[tokio::test]
+async fn contact_boundary_http_uses_authenticated_owner_and_rejects_forged_owner_fields() {
+    let (_dir, store, _token, _app, router, id) = fixture().await;
+    let participant = store
+        .issue_credential(&Principal {
+            role: Role::Participant,
+            life_scope: id.clone(),
+            ..owner()
+        })
+        .await
+        .unwrap();
+    let observer = store
+        .issue_credential(&Principal {
+            role: Role::Observer,
+            life_scope: id.clone(),
+            ..owner()
+        })
+        .await
+        .unwrap();
+    let path = format!("/v1/replicants/{id}/contact-boundary");
+    assert_eq!(
+        call(
+            &router,
+            "POST",
+            &path,
+            &observer,
+            "block",
+            json!({"blocked":true})
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call(
+            &router,
+            "POST",
+            &path,
+            &participant,
+            "forged",
+            json!({"blocked":false,"owner_id":id})
+        )
+        .await
+        .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        call(
+            &router,
+            "POST",
+            &path,
+            &participant,
+            "block",
+            json!({"blocked":true})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        call(
+            &router,
+            "POST",
+            &format!("/v1/threads/{id}/messages"),
+            &participant,
+            "blocked-message",
+            json!({"body":"Hello"})
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, state) = call(
+        &router,
+        "GET",
+        &format!("/v1/replicants/{id}/contacts"),
+        &participant,
+        "",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(state["items"][0]["owner_id"], "creator");
+    store.close().await;
+}

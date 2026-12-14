@@ -15,7 +15,7 @@ opinions, the earlier view, zero projection lag and an identical rebuild.
 Life schema 17 adds a checkpoint. `graph-v1` projects life, creator, granted work,
 encounter, opinion, reflection, remembered dream, goal/outcome, draft revision,
 memory review and development records. Typed edges preserve source events and
-ownership. Current opinions, source access and active goals have validity
+ownership. Directional contact blocks, current opinions, source access and active goals have validity
 intervals in journal sequence space. Previous opinions remain inspectable;
 revising an opinion does not rewrite its history. Draft nodes expose revision
 metadata and provenance, not a second copy of draft bodies. Dreams retain only

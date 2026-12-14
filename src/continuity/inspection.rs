@@ -78,6 +78,7 @@ impl Store {
                 "result": serde_json::from_str::<Value>(row.get("payload"))?}))
             })
             .transpose()?;
+        let contacts = Self::contact_context(&mut tx, &life).await?;
         let graph = Self::graph_progress(&mut tx, life.sequence).await?;
         let development = Self::development_status(&mut tx).await?;
         let dream = Self::dream_status(&mut tx).await?;
@@ -90,7 +91,7 @@ impl Store {
         Ok(
             json!({"life_id": id, "name": life.name, "lifecycle_status": life.status,
             "epoch": life.epoch, "sequence": life.sequence, "active_ms": active_ms,
-            "next_wake_active_ms": next_wake, "sleep": sleep, "sleep_review": sleep_review, "dream": dream, "development": development, "graph": graph, "drives": drives, "affect": affect, "rest": rest, "daily_routine": daily_routine,
+            "next_wake_active_ms": next_wake, "sleep": sleep, "sleep_review": sleep_review, "dream": dream, "development": development, "graph": graph, "contacts": contacts, "drives": drives, "affect": affect, "rest": rest, "daily_routine": daily_routine,
             "work_state": work_state, "queue": {"pending": pending, "processing": processing, "delayed": delayed, "next_retry_active_ms": next_retry},
             "budget": {"unit": "fixture_byte_tokens", "limit": self.config.life_tokens_per_active_hour,
                 "reserved": reserved, "remaining": remaining, "reservation_per_attempt": self.config.reservation(),

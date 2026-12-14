@@ -275,4 +275,10 @@ CREATE TABLE IF NOT EXISTS current_needs (
     unmet_need REAL NOT NULL CHECK (unmet_need BETWEEN 0 AND 1),
     updated_active_ms INTEGER NOT NULL
 );
-PRAGMA user_version = 18;
+CREATE TABLE IF NOT EXISTS contact_boundaries (
+    owner_id TEXT NOT NULL,
+    peer_id TEXT NOT NULL,
+    blocked INTEGER NOT NULL CHECK (blocked IN (0, 1)),
+    PRIMARY KEY (owner_id, peer_id)
+);
+PRAGMA user_version = 19;

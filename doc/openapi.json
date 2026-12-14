@@ -1457,6 +1457,133 @@
         },
         "description": "Operator only. Rebuilds in bounded batches through the sequence captured at request start. No inference, domain events or external effects. Safe to repeat; no idempotency key required."
       }
+    },
+    "/v1/replicants/{id}/contacts": {
+      "get": {
+        "summary": "Inspect established contact boundaries without waking a life",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "x-roles": [
+          "operator",
+          "observer",
+          "participant"
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactBoundaries"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "403": {
+            "description": "Scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/work"
+          },
+          "409": {
+            "description": "Idempotency or immutable revision conflict"
+          },
+          "429": {
+            "description": "Collection limit reached"
+          }
+        },
+        "description": "Creator pair only in this slice. Participants see only their own directional boundary; scoped observers/operators see both. No private reason is returned. Read-only inspection."
+      }
+    },
+    "/v1/replicants/{id}/contact-boundary": {
+      "post": {
+        "summary": "Set the authenticated participant own block",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [
+          "operator",
+          "participant"
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactBoundary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "403": {
+            "description": "Scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/work"
+          },
+          "409": {
+            "description": "Idempotency or immutable revision conflict"
+          },
+          "429": {
+            "description": "Collection limit reached"
+          },
+          "422": {
+            "description": "Invalid boundary body or unknown fields"
+          }
+        },
+        "description": "Creator participant only, including an operator acting as that participant. Cannot lift the life own block. Changed boundaries fence in-flight work; blocks cancel pending messages. Unblock never resurrects cancelled inputs. Available while paused. Idempotency key required.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "blocked"
+                ],
+                "properties": {
+                  "blocked": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1667,7 +1794,8 @@
           "dream",
           "development",
           "graph",
-          "drives"
+          "drives",
+          "contacts"
         ],
         "properties": {
           "life_id": {
@@ -1906,6 +2034,9 @@
           },
           "drives": {
             "$ref": "#/components/schemas/DrivesStatus"
+          },
+          "contacts": {
+            "$ref": "#/components/schemas/ContactStatus"
           }
         }
       },
@@ -3063,6 +3194,67 @@
                 "$ref": "#/components/schemas/DriveState"
               }
             }
+          }
+        }
+      },
+      "ContactBoundary": {
+        "type": "object",
+        "required": [
+          "owner_id",
+          "peer_id",
+          "blocked"
+        ],
+        "properties": {
+          "owner_id": {
+            "type": "string"
+          },
+          "peer_id": {
+            "type": "string"
+          },
+          "blocked": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ContactBoundaries": {
+        "type": "object",
+        "required": [
+          "items",
+          "scope"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 2,
+            "items": {
+              "$ref": "#/components/schemas/ContactBoundary"
+            }
+          },
+          "scope": {
+            "const": "established_creator_only"
+          }
+        }
+      },
+      "ContactStatus": {
+        "type": "object",
+        "required": [
+          "creator_id",
+          "own_block",
+          "contact_available",
+          "scope"
+        ],
+        "properties": {
+          "creator_id": {
+            "type": "string"
+          },
+          "own_block": {
+            "type": "boolean"
+          },
+          "contact_available": {
+            "type": "boolean"
+          },
+          "scope": {
+            "const": "established_creator_only"
           }
         }
       }
