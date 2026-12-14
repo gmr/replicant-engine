@@ -160,6 +160,29 @@ impl App {
                         self.store.inference_request(&job).await
                     };
                     if let Ok(mut request) = request {
+                        if serde_json::from_str::<Value>(&request.prompt)
+                            .is_ok_and(|prompt| prompt.get("creator_chat").is_some())
+                            && let Ok(Some(plan)) = self.store.plan_chat_compaction(&job).await
+                            && let Ok(summary) =
+                                generate_decision(&provider, plan.request.clone(), &cancel).await
+                            && !cancel.is_cancelled()
+                        {
+                            if settle_usage {
+                                let _ = self
+                                    .store
+                                    .settle_local_usage(&job, &plan.reservation_id, summary.usage)
+                                    .await;
+                            }
+                            if matches!(
+                                self.store
+                                    .publish_chat_compaction(&job, &plan, summary)
+                                    .await,
+                                Ok(true)
+                            ) && let Ok(compacted) = self.store.inference_request(&job).await
+                            {
+                                request = compacted;
+                            }
+                        }
                         if self
                             .store
                             .attach_public_research(&job, &mut request, &research, &cancel)

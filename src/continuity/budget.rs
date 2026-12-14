@@ -54,6 +54,30 @@ impl Store {
         tx.commit().await?;
         Ok(true)
     }
+    pub(super) async fn reserve_followup(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        job: &Job,
+        active_hour: i64,
+    ) -> Result<String> {
+        let reserved: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(SUM(reserved_tokens), 0) FROM work_reservations WHERE active_hour = ?",
+        )
+        .bind(active_hour)
+        .fetch_one(&mut **tx)
+        .await?;
+        let reservation_id = Uuid::new_v4().to_string();
+        if reserved + self.config.reservation() > self.config.life_tokens_per_active_hour
+            || !self.reserve_host_tokens(&reservation_id).await?
+        {
+            return Err(Error::Overloaded);
+        }
+        sqlx::query("INSERT INTO work_reservations (reservation_id, receipt_id, epoch, active_hour, reserved_tokens) VALUES (?, ?, ?, ?, ?)")
+            .bind(&reservation_id).bind(&job.receipt_id).bind(job.epoch).bind(active_hour)
+            .bind(self.config.reservation()).execute(&mut **tx).await?;
+        Ok(reservation_id)
+    }
+
     /// Only the built-in local worker supplies checked tokenizer usage. Failed,
     /// interrupted, and unverified calls keep their full reservation.
     pub(crate) async fn settle_local_usage(

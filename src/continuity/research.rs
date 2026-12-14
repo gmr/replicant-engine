@@ -459,17 +459,9 @@ impl Store {
             {
                 return Err(Error::Denied);
             }
-            let reserved: i64 = sqlx::query_scalar("SELECT COALESCE(SUM(reserved_tokens), 0) FROM work_reservations WHERE active_hour = ?")
-                .bind(active_hour).fetch_one(&mut *life_tx).await?;
-            let followup_id = Uuid::new_v4().to_string();
-            if reserved + self.config.reservation() > self.config.life_tokens_per_active_hour
-                || !self.reserve_host_tokens(&followup_id).await?
-            {
-                return Err(Error::Overloaded);
-            }
-            sqlx::query("INSERT INTO work_reservations (reservation_id, receipt_id, epoch, active_hour, reserved_tokens) VALUES (?, ?, ?, ?, ?)")
-                .bind(&followup_id).bind(&job.receipt_id).bind(life.epoch).bind(active_hour)
-                .bind(self.config.reservation()).execute(&mut *life_tx).await?;
+            let followup_id = self
+                .reserve_followup(&mut life_tx, job, active_hour)
+                .await?;
             event(&mut life_tx, "research_authorized", "observer", &job.receipt_id,
                 json!({"policy":evaluated.audit,"proposal_usage":usage,"continuation_reserved":self.config.reservation()})).await?;
             continuation = Some(followup_id);

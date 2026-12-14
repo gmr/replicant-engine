@@ -426,4 +426,9 @@ CREATE TABLE IF NOT EXISTS recall_contexts (
     epoch INTEGER NOT NULL,
     provenance TEXT NOT NULL
 );
-PRAGMA user_version = 27;
+CREATE TABLE IF NOT EXISTS creator_chat_summary (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    through_seq INTEGER NOT NULL CHECK (through_seq > 0),
+    body TEXT NOT NULL
+);
+PRAGMA user_version = 28;
