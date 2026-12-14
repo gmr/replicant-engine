@@ -219,7 +219,7 @@ impl Store {
         response: &crate::inference::Response,
         clients: &ResearchClients,
         cancel: &tokio_util::sync::CancellationToken,
-    ) -> std::result::Result<(), crate::inference::InferenceError> {
+    ) -> std::result::Result<String, crate::inference::InferenceError> {
         use crate::inference::InferenceError;
         let decision = &response.decision;
         let Action::Research { grant, input } = &decision.action else {
@@ -270,7 +270,7 @@ impl Store {
             _ => None,
         }
         .ok_or(InferenceError::Unavailable)?;
-        let quota = self
+        let (quota, followup) = self
             .reserve_research(job, Some((&decision.action, response.usage)))
             .await
             .map_err(|error| match error {
@@ -283,7 +283,7 @@ impl Store {
             .await
             .map_err(|_| InferenceError::Unavailable)?;
         Self::add_research_result(request, prompt, outcome);
-        Ok(())
+        followup.ok_or(InferenceError::Unavailable)
     }
 
     pub(crate) fn research_clients(&self) -> ResearchClients {
@@ -325,7 +325,7 @@ impl Store {
         let outcome = match research {
             Err(status) => json!({"status":status}),
             Ok(tool) => {
-                let quota = self.reserve_research(job, None).await?;
+                let (quota, _) = self.reserve_research(job, None).await?;
                 self.research_outcome(job, tool, quota, cancel).await?
             }
         };
@@ -385,7 +385,7 @@ impl Store {
         &self,
         job: &Job,
         autonomous: Option<(&Action, crate::inference::Usage)>,
-    ) -> Result<Option<&'static str>> {
+    ) -> Result<(Option<&'static str>, Option<String>)> {
         let pool = self.pool(&job.life_id).await?;
         let mut life_tx = pool.begin().await?;
         let life = state(&mut life_tx).await?;
@@ -419,6 +419,7 @@ impl Store {
             / 3_600_000;
         // Reserve the continuation before spending any network quota. If the
         // allowance runs out, the original decision cannot dispatch the tool.
+        let mut continuation = None;
         if let Some((action, usage)) = autonomous {
             let Action::Research { grant, input } = action else {
                 return Err(Error::Invalid);
@@ -471,6 +472,7 @@ impl Store {
                 .bind(self.config.reservation()).execute(&mut *life_tx).await?;
             event(&mut life_tx, "research_authorized", "observer", &job.receipt_id,
                 json!({"policy":evaluated.audit,"proposal_usage":usage,"continuation_reserved":self.config.reservation()})).await?;
+            continuation = Some(followup_id);
         }
         let mut host = self.host.begin().await?;
         let last_day: Option<i64> = sqlx::query_scalar("SELECT MAX(wall_day) FROM brave_calls")
@@ -487,7 +489,10 @@ impl Store {
         .bind(wall_day).bind(CALLS_PER_STORE_DAY).execute(&mut *host).await?;
         host.commit().await?;
         life_tx.commit().await?;
-        Ok((inserted.rows_affected() != 1).then_some("already_requested_or_budget_exhausted"))
+        Ok((
+            (inserted.rows_affected() != 1).then_some("already_requested_or_budget_exhausted"),
+            continuation,
+        ))
     }
 }
 
@@ -535,9 +540,12 @@ mod tests {
                 .await
                 .unwrap();
             let job = store.claim().await.unwrap().unwrap();
-            assert_eq!(store.reserve_research(&job, None).await.unwrap(), expected);
             assert_eq!(
-                store.reserve_research(&job, None).await.unwrap(),
+                store.reserve_research(&job, None).await.unwrap().0,
+                expected
+            );
+            assert_eq!(
+                store.reserve_research(&job, None).await.unwrap().0,
                 Some("already_requested_or_budget_exhausted")
             );
             store.finish_scripted(&job).await.unwrap();
@@ -562,7 +570,7 @@ mod tests {
             .unwrap();
         let job = store.claim().await.unwrap().unwrap();
         assert_eq!(
-            store.reserve_research(&job, None).await.unwrap(),
+            store.reserve_research(&job, None).await.unwrap().0,
             Some("already_requested_or_budget_exhausted")
         );
         store.finish_scripted(&job).await.unwrap();
@@ -678,6 +686,10 @@ mod tests {
             input: Some("Europa ocean".into()),
         };
         store
+            .settle_local_usage(&job, &job.reservation_id, response.usage)
+            .await
+            .unwrap();
+        let followup_id = store
             .run_granted_research(&job, &mut request, &response, &clients, &cancel)
             .await
             .unwrap();
@@ -694,6 +706,14 @@ mod tests {
                 .await,
             Err(crate::inference::InferenceError::InvalidDecision)
         ));
+        store
+            .settle_local_usage(&job, &followup_id, response.usage)
+            .await
+            .unwrap();
+        assert_eq!(
+            store.inspect_host_budget(&owner).await.unwrap()["reserved"],
+            32768 + 240
+        );
         response.decision.action = Action::Wait {};
         store.finish_response(&job, response).await.unwrap();
         let pool = store.pool(&id).await.unwrap();
@@ -704,6 +724,14 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(reservations, 2);
+        let charged: i64 = sqlx::query_scalar(
+            "SELECT SUM(reserved_tokens) FROM work_reservations WHERE receipt_id = ?",
+        )
+        .bind(&job.receipt_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(charged, 240);
         let events = serde_json::to_string(&store.events(&owner, &id, 0).await.unwrap()).unwrap();
         assert!(events.contains("research_authorized"));
         assert!(!events.contains("TRANSIENT_EXCERPT"));

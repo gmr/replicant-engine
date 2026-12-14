@@ -41,7 +41,7 @@ shared inference allowance. `pending` lists mutations whose outcome is unknown;
 `retry <id>` resends the original request safely within the current TUI session.
 
 By default, the daemon runs a fixed reply provider through the bounded inference interface.
-Durable host and per-life token reservations, bounded retries, recorded decisions
+Durable host and per-life token reservations, verified local usage accounting, bounded retries, recorded decisions
 and failure events keep
 continuity testable independently of model support. The [M1 guide](doc/m1-continuity.md)
 has the run commands, protocol, guarantees and remaining work. The

@@ -313,6 +313,8 @@ async fn configured_daemon_uses_worker_identity_budget_units_and_durable_decisio
     .unwrap();
     let status = s.inspect_status(&owner, &id).await.unwrap();
     assert_eq!(status["budget"]["unit"], "checkpoint_tokens");
+    assert_eq!(status["budget"]["reserved"], 16);
+    assert_eq!(s.inspect_host_budget(&owner).await.unwrap()["reserved"], 16);
     let pool = sqlx::SqlitePool::connect(&format!(
         "sqlite://{}",
         root.join("lives").join(&id).join("life.sqlite").display()

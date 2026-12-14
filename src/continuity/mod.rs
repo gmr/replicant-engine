@@ -748,8 +748,8 @@ impl Store {
                 tx.commit().await?;
                 tx = pool.begin().await?;
             }
-            // Charge the full context reservation before any inference. No refunds:
-            // a crash cannot prove how much work the provider performed.
+            // Reserve the full context before inference. Only checked local-worker
+            // usage can settle a successful call below the reserved amount.
             let reserved: i64 = sqlx::query_scalar(
                 "SELECT COALESCE(SUM(reserved_tokens), 0) FROM work_reservations WHERE active_hour = ?",
             ).bind(life.active_ms / 3_600_000).fetch_one(&mut *tx).await?;

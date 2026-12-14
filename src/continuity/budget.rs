@@ -54,4 +54,75 @@ impl Store {
         tx.commit().await?;
         Ok(true)
     }
+    /// Only the built-in local worker supplies checked tokenizer usage. Failed,
+    /// interrupted, and unverified calls keep their full reservation.
+    pub(crate) async fn settle_local_usage(
+        &self,
+        job: &Job,
+        reservation_id: &str,
+        usage: crate::inference::Usage,
+    ) -> Result<()> {
+        let Some(actual) = usage
+            .input_tokens
+            .checked_add(usage.output_tokens)
+            .and_then(|total| i64::try_from(total).ok())
+        else {
+            return Err(Error::Invalid);
+        };
+        let limit = self.config.reservation();
+        if usage.input_tokens == 0 || usage.output_tokens == 0 || actual > limit {
+            return Err(Error::Invalid);
+        }
+        if actual == limit {
+            return Ok(());
+        }
+
+        let pool = self.pool(&job.life_id).await?;
+        let mut tx = pool.begin().await?;
+        let changed = sqlx::query(
+            "UPDATE work_reservations SET reserved_tokens = ?
+             WHERE reservation_id = ? AND receipt_id = ? AND epoch = ? AND reserved_tokens = ?
+               AND EXISTS (SELECT 1 FROM lifecycle WHERE lifecycle_status = 'running' AND epoch = ?)
+               AND EXISTS (SELECT 1 FROM inbox JOIN inbox_attempts USING (receipt_id)
+                           WHERE receipt_id = ? AND job_status = 'processing' AND claim_epoch = ?
+                             AND reservation_id = ?)",
+        )
+        .bind(actual)
+        .bind(reservation_id)
+        .bind(&job.receipt_id)
+        .bind(job.epoch)
+        .bind(limit)
+        .bind(job.epoch)
+        .bind(&job.receipt_id)
+        .bind(job.epoch)
+        .bind(&job.reservation_id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if changed == 0 {
+            return Ok(());
+        }
+        // Commit verified usage to the host first. A crash before the life
+        // commit conservatively leaves the life charged the original amount.
+        let host = sqlx::query(
+            "UPDATE token_reservations SET reserved_tokens = ?
+             WHERE reservation_id = ? AND reserved_tokens IN (?, ?)",
+        )
+        .bind(actual)
+        .bind(reservation_id)
+        .bind(limit)
+        .bind(actual)
+        .execute(&self.host)
+        .await?
+        .rows_affected();
+        if host != 1 {
+            return Err(Error::Invalid);
+        }
+        event(
+            &mut tx, "work_usage_settled", "observer", &job.receipt_id,
+            json!({"reservation_id": reservation_id, "reserved_tokens":limit, "charged_tokens":actual}),
+        ).await?;
+        tx.commit().await?;
+        Ok(())
+    }
 }

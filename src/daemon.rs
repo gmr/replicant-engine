@@ -103,7 +103,7 @@ impl App {
                         "replicant-engine: local model warmup failed ({error}); inference will retry on demand"
                     ),
                 }
-                self.worker_with_provider(&provider).await;
+                self.worker_loop(&provider, true).await;
                 provider.shutdown().await;
             }
         } else {
@@ -112,6 +112,10 @@ impl App {
         }
     }
     pub async fn worker_with_provider(self, provider: impl crate::inference::Provider) {
+        self.worker_loop(provider, false).await;
+    }
+
+    async fn worker_loop(self, provider: impl crate::inference::Provider, settle_usage: bool) {
         let _shutdown_guard = self.shutdown.clone().drop_guard();
         let index_task = self.embedding.clone().map(|encoder| {
             let store = self.store.clone();
@@ -167,6 +171,15 @@ impl App {
                             continue;
                         }
                         let result = generate_decision(&provider, request.clone(), &cancel).await;
+                        if settle_usage
+                            && !cancel.is_cancelled()
+                            && let Ok(response) = &result
+                        {
+                            let _ = self
+                                .store
+                                .settle_local_usage(&job, &job.reservation_id, response.usage)
+                                .await;
+                        }
                         let result = match result {
                             Ok(response)
                                 if matches!(
@@ -185,7 +198,24 @@ impl App {
                                     )
                                     .await
                                 {
-                                    Ok(()) => generate_decision(&provider, request, &cancel).await,
+                                    Ok(reservation) => {
+                                        let result =
+                                            generate_decision(&provider, request, &cancel).await;
+                                        if settle_usage
+                                            && !cancel.is_cancelled()
+                                            && let Ok(response) = &result
+                                        {
+                                            let _ = self
+                                                .store
+                                                .settle_local_usage(
+                                                    &job,
+                                                    &reservation,
+                                                    response.usage,
+                                                )
+                                                .await;
+                                        }
+                                        result
+                                    }
                                     Err(error) => Err(error),
                                 }
                             }

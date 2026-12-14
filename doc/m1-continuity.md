@@ -200,7 +200,8 @@ Provider failures append a content-free `inference_failed` event. Timeouts and
 temporary provider unavailability get bounded retries with durable backoff; other
 errors complete the input without a reply. Schema-repair prompting remains future
 work. Decisions and reported usage are stored privately alongside the
-atomic reply transaction; reported usage does not reduce the reservation.
+atomic reply transaction. Only validated usage from the built-in local worker
+can reduce a completed inference reservation.
 Existing life stores upgrade transactionally to schema version 9, adding budget,
 decision, attempt-tracking, scheduled-wake, sleep-cycle, work, encounter, opinion,
 reflection, affect, appraisal and goal tables. Host stores upgrade transactionally
@@ -300,8 +301,8 @@ UTF-8 bytes for the fixture. A context too small for the visible identity, laws
 and incoming message produces a bounded inference failure; a timeout shorter than
 the fixture delay likewise fails the attempt.
 
-Existing reservations keep their original token amounts after a limit or context
-change. Lowering a limit below usage blocks new claims until a future window;
+Existing charges survive a limit or context change. Successful local-worker calls
+settle to measured usage. Failed or unverified calls keep the full reservation. Lowering a limit below usage blocks new claims until a future window;
 raising it allows work within the new ceiling. Reducing the queue limit preserves
 accepted inputs but blocks new deliveries while the queue is full. Pausing and
 removal remain available. `status` reports effective context, output, timeout and
