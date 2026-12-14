@@ -192,6 +192,14 @@ async fn unattended_read_revisit_revise_and_silence_survive_restart_without_dupl
             .unwrap()["action_kind"],
         "wait"
     );
+    store.rebuild_graph(&owner(), &id).await.unwrap();
+    assert_eq!(
+        store
+            .inspect_graph(&owner(), &id, None, None)
+            .await
+            .unwrap()["lag_events"],
+        0
+    );
     store.close().await;
 }
 

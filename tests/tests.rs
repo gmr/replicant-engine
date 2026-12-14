@@ -6,6 +6,7 @@ mod development;
 mod draft;
 mod dream;
 mod goals;
+mod graph;
 mod http;
 mod inference;
 mod policy;

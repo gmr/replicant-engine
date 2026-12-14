@@ -5,6 +5,7 @@ mod development;
 mod draft;
 mod dream;
 mod goals;
+mod graph;
 mod inspection;
 mod reading;
 mod review;
@@ -68,6 +69,8 @@ pub enum Error {
     Io(#[from] std::io::Error),
     #[error("invalid stored record")]
     Json(#[from] serde_json::Error),
+    #[error("graph projection unavailable")]
+    Projection,
     #[error("private capture unavailable")]
     Crypto,
 }
@@ -149,6 +152,7 @@ pub struct Store {
     clock: Arc<dyn Clock + Send + Sync>,
     _lock: std::fs::File,
     claim_cursor: AtomicUsize,
+    graph_lock: tokio::sync::Mutex<()>,
 }
 fn digest(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
@@ -245,7 +249,7 @@ impl Store {
             let pool = connect(
                 &entry.path().join("life.sqlite"),
                 include_str!("life.sql"),
-                16,
+                17,
             )
             .await?;
             let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM identity")
@@ -267,6 +271,7 @@ impl Store {
             clock,
             _lock: lock,
             claim_cursor: AtomicUsize::new(0),
+            graph_lock: tokio::sync::Mutex::new(()),
         });
         store.recover().await?;
         Ok(store)
@@ -434,7 +439,7 @@ impl Store {
         let dir = self.root.join("lives").join(&id);
         std::fs::create_dir_all(&dir)?;
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
-        let pool = connect(&dir.join("life.sqlite"), include_str!("life.sql"), 16).await?;
+        let pool = connect(&dir.join("life.sqlite"), include_str!("life.sql"), 17).await?;
         let creator = Creator {
             id: p.actor_id.clone(),
             display_name: p.display_name.clone(),

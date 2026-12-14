@@ -773,6 +773,7 @@ dependencies = [
  "indexmap",
  "parking_lot 0.13.0",
  "serde",
+ "serde_json",
  "thiserror",
 ]
 

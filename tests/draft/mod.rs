@@ -178,6 +178,14 @@ async fn private_revisions_survive_restart_preserve_parents_and_reject_stale_bas
             .count(),
         2
     );
+    store.rebuild_graph(&owner(), &id).await.unwrap();
+    assert_eq!(
+        store
+            .inspect_graph(&owner(), &id, None, None)
+            .await
+            .unwrap()["lag_events"],
+        0
+    );
     store.close().await;
 }
 

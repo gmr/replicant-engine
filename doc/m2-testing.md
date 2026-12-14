@@ -53,6 +53,7 @@ After selecting Mara, use:
 | `search shared care` | One matching opinion. Search is bounded lexical recall, explicitly marked non-semantic. |
 | `decisions` | Audited read/opinion/read/opinion/reflect/wait actions. Raw provider notes and private reasoning are excluded. |
 | `goals` | One rereading goal, initially active and later completed with the second encounter. |
+| `graph` / `graph-at <sequence>` | Private graph and historical opinion/source links; see the [graph guide](m3-graph.md). |
 | `status` | Eventually `idle`, no next wake, durable token reservations and current `affect` state. |
 | `help` | Available commands, including import, revoke, lifecycle controls and safe request retries. |
 
@@ -157,11 +158,13 @@ PRD's short-term decay equation with a 12-active-hour half-life at forgetfulness
 cannot outlive its source encounter's eligibility. The authorized journal remains
 inspectable but is never used as a hidden recall source. A deliberate reread
 creates a distinct encounter; ordinary search and inspection do not reinforce
-anything. No long-term promotion or memory deletion is implied.
+anything. [Sleep reviews](m3-memory.md) add explicit long-term promotion and fading; ordinary
+inspection does not trigger either.
 
 Search AND-matches case-insensitive words against title and assessment, returns
 at most ten results, and reports `semantic_available: false`. It does not claim
-paraphrase retrieval, HNSW quality, or a Grafeo projection. These limitations are
+paraphrase retrieval or HNSW quality. A separate [Grafeo projection](m3-graph.md)
+now supports observer history, but is not the recall backend. Search limitations are
 visible in both API results and this walkthrough.
 
 ## Authored reflections

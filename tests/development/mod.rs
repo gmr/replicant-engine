@@ -237,6 +237,14 @@ async fn distinct_experiences_consolidate_bounded_traits_without_rewriting_seed_
         -0.21
     );
     pool.close().await;
+    store.rebuild_graph(&owner(), &id).await.unwrap();
+    assert_eq!(
+        store
+            .inspect_graph(&owner(), &id, None, None)
+            .await
+            .unwrap()["lag_events"],
+        0
+    );
     store.close().await;
 }
 

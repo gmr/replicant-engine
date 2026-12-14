@@ -218,6 +218,14 @@ async fn dream_recall_is_imagined_only_after_waking_and_cannot_establish_a_goal(
             .count(),
         1
     );
+    store.rebuild_graph(&owner(), &id).await.unwrap();
+    assert_eq!(
+        store
+            .inspect_graph(&owner(), &id, None, None)
+            .await
+            .unwrap()["lag_events"],
+        0
+    );
     store.close().await;
 }
 

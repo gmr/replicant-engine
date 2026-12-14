@@ -82,6 +82,43 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(decisions.last().expect("last")["action_kind"], "wait");
     assert_eq!(status["work_state"], "idle");
     assert!(store.claim().await?.is_none());
+    store.rebuild_graph(&owner, &life.id).await?;
+    let graph = store.inspect_graph(&owner, &life.id, None, None).await?;
+    assert_eq!(graph["lag_events"], 0);
+    assert_eq!(
+        graph["nodes"]
+            .as_array()
+            .expect("nodes")
+            .iter()
+            .filter(|n| n["kind"] == "opinion")
+            .count(),
+        2
+    );
+    let first_opinion = events
+        .iter()
+        .find(|e| e.kind == "opinion_recorded")
+        .ok_or("missing opinion")?;
+    let historical = store
+        .inspect_graph(&owner, &life.id, None, Some(first_opinion.sequence))
+        .await?;
+    assert_eq!(
+        historical["nodes"]
+            .as_array()
+            .expect("nodes")
+            .iter()
+            .filter(|n| n["kind"] == "opinion")
+            .count(),
+        1
+    );
+    store.rebuild_graph(&owner, &life.id).await?;
+    assert_eq!(
+        store.inspect_graph(&owner, &life.id, None, None).await?,
+        graph
+    );
+    assert_eq!(
+        store.get(&owner, &life.id).await?.sequence,
+        graph["source_sequence"]
+    );
     println!(
         "{}",
         serde_json::to_string_pretty(&serde_json::json!({
@@ -91,6 +128,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "final_work_state": status["work_state"], "reserved_tokens": status["budget"]["reserved"],
             "appraisals": appraisals, "final_affect": status["affect"],
             "goals": goals["items"],
+            "graph": {"nodes": graph["nodes"].as_array().expect("nodes").len(), "edges": graph["edges"].as_array().expect("edges").len(), "lag_events": graph["lag_events"], "historical_opinions": 1, "current_and_previous_opinions": 2, "rebuild_identical": true, "observation_added_events": 0},
             "semantic_recall": false, "passed": true
         }))?
     );

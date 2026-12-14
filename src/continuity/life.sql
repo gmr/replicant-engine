@@ -263,4 +263,11 @@ CREATE TABLE IF NOT EXISTS self_images (
     conflicting TEXT NOT NULL,
     active_ms INTEGER NOT NULL
 );
-PRAGMA user_version = 16;
+CREATE TABLE IF NOT EXISTS graph_checkpoint (
+    life_id TEXT PRIMARY KEY REFERENCES identity(life_id),
+    event_seq INTEGER NOT NULL,
+    event_id TEXT NOT NULL,
+    rule_version TEXT NOT NULL,
+    last_error TEXT
+);
+PRAGMA user_version = 17;

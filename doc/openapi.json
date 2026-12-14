@@ -1326,6 +1326,137 @@
         },
         "description": "At most 32 self-accounts, newest first. Only scoped observers and operators. Source revocation removes restricted accounts; model recall separately requires current source eligibility."
       }
+    },
+    "/v1/replicants/{id}/graph": {
+      "get": {
+        "summary": "Inspect the private graph at a journal sequence without creating events",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "node",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "description": "Logical node ID for one-hop expansion; omit for a bounded overview."
+          },
+          {
+            "name": "at",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Journal sequence at or below the projected sequence. Omit for current projection."
+          }
+        ],
+        "x-roles": [
+          "operator",
+          "observer"
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "403": {
+            "description": "Scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/work"
+          },
+          "409": {
+            "description": "Requested sequence is outside the projected history"
+          },
+          "429": {
+            "description": "Collection limit reached"
+          },
+          "500": {
+            "description": "Projection unavailable, corrupt or belongs to a different life"
+          }
+        },
+        "description": "Read-only scoped observer/operator view of the derived Grafeo snapshot. At most 100 nodes and 200 edges; truncated indicates limits. Missing snapshots return available=false. History is an observer audit view, not model recall. Native queries are fixed and parameterized. Corrupt or foreign snapshots fail closed."
+      }
+    },
+    "/v1/operator/replicants/{id}/graph/rebuild": {
+      "post": {
+        "summary": "Rebuild derived graph from the authoritative journal",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "x-roles": [
+          "operator"
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "projected_sequence",
+                    "rule_version"
+                  ],
+                  "properties": {
+                    "projected_sequence": {
+                      "type": "integer"
+                    },
+                    "rule_version": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "403": {
+            "description": "Scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/work"
+          },
+          "409": {
+            "description": "Requested sequence is outside the projected history"
+          },
+          "429": {
+            "description": "Collection limit reached"
+          },
+          "500": {
+            "description": "Projection unavailable, corrupt or belongs to a different life"
+          }
+        },
+        "description": "Operator only. Rebuilds in bounded batches through the sequence captured at request start. No inference, domain events or external effects. Safe to repeat; no idempotency key required."
+      }
     }
   },
   "components": {
@@ -1534,7 +1665,8 @@
           "daily_routine",
           "sleep_review",
           "dream",
-          "development"
+          "development",
+          "graph"
         ],
         "properties": {
           "life_id": {
@@ -1767,6 +1899,9 @@
           },
           "development": {
             "$ref": "#/components/schemas/DevelopmentStatus"
+          },
+          "graph": {
+            "$ref": "#/components/schemas/GraphProgress"
           }
         }
       },
@@ -2763,6 +2898,95 @@
           },
           "limit": {
             "const": 32
+          }
+        }
+      },
+      "GraphResults": {
+        "type": "object",
+        "required": [
+          "nodes",
+          "edges",
+          "projected_sequence",
+          "source_sequence",
+          "lag_events",
+          "available",
+          "semantic_available",
+          "rule_version"
+        ],
+        "properties": {
+          "nodes": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "description": "Logical ID, kind, owner, source event, valid_from sequence, active time and domain data."
+            }
+          },
+          "edges": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "type": "object",
+              "description": "Logical endpoints, kind, owner, source event, valid_from inclusive and valid_to exclusive journal sequences; null end is open."
+            }
+          },
+          "projected_sequence": {
+            "type": "integer"
+          },
+          "source_sequence": {
+            "type": "integer"
+          },
+          "lag_events": {
+            "type": "integer"
+          },
+          "as_of_sequence": {
+            "type": "integer"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "semantic_available": {
+            "const": false
+          },
+          "rule_version": {
+            "const": "graph-v1"
+          }
+        }
+      },
+      "GraphProgress": {
+        "type": "object",
+        "required": [
+          "projected_sequence",
+          "source_sequence",
+          "lag_events",
+          "last_error",
+          "rule_version",
+          "recall_backend"
+        ],
+        "properties": {
+          "projected_sequence": {
+            "type": "integer"
+          },
+          "source_sequence": {
+            "type": "integer"
+          },
+          "lag_events": {
+            "type": "integer"
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rule_version": {
+            "const": "graph-v1"
+          },
+          "recall_backend": {
+            "const": "authoritative_sql"
           }
         }
       }

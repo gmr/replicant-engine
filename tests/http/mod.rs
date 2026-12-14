@@ -759,3 +759,53 @@ async fn draft_views_are_scoped_read_only_and_hide_provider_notes() {
     assert_eq!(store.get(&owner(), &id).await.unwrap().sequence, before);
     store.close().await;
 }
+
+#[tokio::test]
+async fn graph_http_reads_are_scoped_and_rebuild_requires_operator() {
+    let (_dir, store, token, _app, router, id) = fixture().await;
+    let observer = store
+        .issue_credential(&Principal {
+            role: Role::Observer,
+            life_scope: id.clone(),
+            ..owner()
+        })
+        .await
+        .unwrap();
+    let participant = store
+        .issue_credential(&Principal {
+            role: Role::Participant,
+            life_scope: id.clone(),
+            ..owner()
+        })
+        .await
+        .unwrap();
+    let path = format!("/v1/replicants/{id}/graph");
+    let rebuild = format!("/v1/operator/replicants/{id}/graph/rebuild");
+    let before = store.get(&owner(), &id).await.unwrap().sequence;
+    let (status, absent) = call(&router, "GET", &path, &observer, "", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(absent["available"], false);
+    assert_eq!(
+        call(&router, "POST", &rebuild, &observer, "", Value::Null)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call(&router, "POST", &rebuild, &token, "", Value::Null)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let (status, graph) = call(&router, "GET", &path, &observer, "", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(graph["lag_events"], 0);
+    assert_eq!(
+        call(&router, "GET", &path, &participant, "", Value::Null)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(store.get(&owner(), &id).await.unwrap().sequence, before);
+    store.close().await;
+}

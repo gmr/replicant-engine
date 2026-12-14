@@ -71,7 +71,7 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
     loop {
         terminal.draw(|frame| {
             let regions = Layout::vertical([Constraint::Length(6), Constraint::Min(2), Constraint::Length(3)]).split(frame.area());
-            frame.render_widget(Paragraph::new(format!("replicant-engine · {identity}\nSelected: {}\nlist | select <id> | say <text> | timeline | status | decisions | library | goals | self | drafts | memories | search <text> | help | quit · PgUp/PgDn", sanitize(&selected))).wrap(Wrap { trim: true }).block(Block::bordered()), regions[0]);
+            frame.render_widget(Paragraph::new(format!("replicant-engine · {identity}\nSelected: {}\nlist | select <id> | say <text> | timeline | status | decisions | library | goals | self | graph | drafts | memories | search <text> | help | quit · PgUp/PgDn", sanitize(&selected))).wrap(Wrap { trim: true }).block(Block::bordered()), regions[0]);
             frame.render_widget(Paragraph::new(sanitize(&output)).wrap(Wrap { trim: false }).scroll((scroll, 0)).block(Block::bordered().title("Authorized API response")), regions[1]);
             frame.render_widget(Paragraph::new(sanitize(&input)).block(Block::bordered().title("Command")), regions[2]);
         })?;
@@ -110,7 +110,7 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
                         continue;
                     }
                     if cmd == "help" {
-                        output = "list | host | create <seed.toml> | select <id>\nsay <text> | timeline | decisions | more | status\nlibrary | import <work.json> | revoke <work-id>\ngoals | self | drafts | draft <id> | memories | search <words> (bounded lexical recall)\npause | resume | remove | pending | retry <id> | quit\nReads never wake a life. PgUp/PgDn scroll. Provider shown above.".into();
+                        output = "list | host | create <seed.toml> | select <id>\nsay <text> | timeline | decisions | more | status\nlibrary | import <work.json> | revoke <work-id>\ngoals | self | graph | drafts | draft <id> | memories | search <words> (bounded lexical recall)\ngraph [node-id] | graph-at <sequence> | rebuild-graph\npause | resume | remove | pending | retry <id> | quit\nReads never wake a life. PgUp/PgDn scroll. Provider shown above.".into();
                         continue;
                     }
                     if cmd == "pending" {
@@ -137,6 +137,31 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
                                 Method::POST,
                                 format!("/v1/threads/{selected}/messages"),
                                 Some(json!({"body":arg})),
+                            )),
+                            "graph" | "graph-at" => {
+                                let mut url =
+                                    reqwest::Url::parse("http://localhost/").expect("static URL");
+                                url.set_path(&format!("/v1/replicants/{selected}/graph"));
+                                if !arg.is_empty() {
+                                    url.query_pairs_mut().append_pair(
+                                        if cmd == "graph-at" { "at" } else { "node" },
+                                        arg,
+                                    );
+                                }
+                                Ok((
+                                    Method::GET,
+                                    format!(
+                                        "{}{}",
+                                        url.path(),
+                                        url.query().map(|q| format!("?{q}")).unwrap_or_default()
+                                    ),
+                                    None,
+                                ))
+                            }
+                            "rebuild-graph" => Ok((
+                                Method::POST,
+                                format!("/v1/operator/replicants/{selected}/graph/rebuild"),
+                                None,
                             )),
                             "draft" => Ok((
                                 reqwest::Method::GET,

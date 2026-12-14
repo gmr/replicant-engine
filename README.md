@@ -25,7 +25,7 @@ her opinion, reflects privately and chooses silence. This is an explicit scripte
 acceptance scenario using a separate store, not a live-model demonstration. See the
 [testing walkthrough and PRD coverage](doc/m2-testing.md) for expected results,
 pause/restart experiments, and remaining work. `just acceptance` runs disposable
-offline reading, sleep-interruption, memory-review and dream scenarios.
+offline reading, sleep-interruption, memory-review, dream, writing and development scenarios.
 
 ## Status
 
@@ -82,6 +82,10 @@ Seeds and core values remain fixed. Self-image is a separate revisable account,
 available through `self` in the TUI. [Durable reading goals](doc/m2-goals.md)
 now preserve intentions across restarts, verify later-read completion and support
 abandonment and expiry; inspect them with `goals` in the TUI.
+A [private Grafeo projection](doc/m3-graph.md) now preserves source links and
+historical opinions. Use `graph`, `graph <node-id>` and `graph-at <sequence>` to
+inspect it, or `rebuild-graph` as an operator. Snapshots rebuild from the journal
+without repeating decisions; model recall still uses SQL, without embeddings.
 
 The current acceptance slice is **read → opinion → revisit → revised opinion →
 reflection → silence**, available with `just demo` and `just demo-tui`. It survives
@@ -90,8 +94,8 @@ TUI. Its decisions are scripted; live-model behavior has not been validated in
 the daemon. See the [PRD coverage table](doc/m2-testing.md#what-this-covers) for
 implemented behavior and remaining requirements.
 
-Validation for this slice: 84 Rust tests, six Python probe tests, both disposable
-`just acceptance` demonstrations, and a real daemon/TUI smoke test covering
+Validation: 118 Rust tests, six Python probe tests, six disposable
+`just acceptance` demonstrations, and the earlier daemon/TUI smoke test covering
 crash recovery, search and source revocation. Retained results are linked from
 the [testing guide](doc/m2-testing.md).
 
@@ -164,8 +168,9 @@ epoch, rejecting stale work and failing closed when that check is unavailable.
 The PRD specifies `gavinmroy/Qwen4-35B-A3B-Uncensored-MLX-8bit` as the initial
 checkpoint. M0 must verify its exact revision and layout, text generation,
 structured decisions, reasoning separation, image input, cancellation, latency
-and memory use. The current probe fails during processor/tokenizer loading;
-these capabilities are not yet validated by this project.
+and memory use. The patched Swift runtime has passed the retained M0 compatibility probes;
+a production daemon adapter and sustained live-model evaluation remain pending.
+See the M0 report for measured capabilities and limitations.
 Model substitution must be explicit.
 
 ### Policy and isolation requirements
@@ -213,7 +218,8 @@ tooling still outstanding. M2 has runnable scheduling, sleep interruption and
 reading/memory slices, reading goals, and appraised mood and current curiosity;
 other drives, semantic recall, general planning and model initiative remain. M3
 has runnable sleep reviews, staged recall, optional dreams, self-image and bounded
-trait development; graph projection and richer evidence remain. M5 has an initial private-writing slice; research,
+trait development, private graph projection and historical inspection; hybrid
+retrieval and richer evidence remain. M5 has an initial private-writing slice; research,
 sharing, the remaining social work and M6 evaluation remain outstanding. None of
 M1–M6 is being treated as a completed milestone.
 

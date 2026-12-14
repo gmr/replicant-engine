@@ -65,9 +65,14 @@ impl App {
         }
     }
     pub async fn worker_with_provider(self, provider: impl crate::inference::Provider) {
+        let mut next_projection = tokio::time::Instant::now();
         loop {
             if self.shutdown.is_cancelled() {
                 break;
+            }
+            if tokio::time::Instant::now() >= next_projection {
+                let _ = self.store.project_graphs().await;
+                next_projection = tokio::time::Instant::now() + Duration::from_secs(1);
             }
             match self.store.claim().await {
                 Ok(Some(job)) => {
@@ -189,6 +194,8 @@ pub fn router(app: App) -> Router {
         .route("/v1/replicants/{id}/memories", get(memories))
         .route("/v1/replicants/{id}/goals", get(goals))
         .route("/v1/replicants/{id}/self", get(self_image))
+        .route("/v1/replicants/{id}/graph", get(graph))
+        .route("/v1/operator/replicants/{id}/graph/rebuild", post(rebuild_graph))
         .route("/v1/replicants/{id}/drafts", get(drafts))
         .route("/v1/replicants/{id}/drafts/{draft}", get(draft_revisions))
         .route("/v1/replicants/{id}/search", post(search_memories))
@@ -444,6 +451,40 @@ async fn draft_revisions(
     Ok(Json(
         app.store
             .inspect_drafts(&principal(&app, &headers).await?, &id, Some(&draft))
+            .await?,
+    ))
+}
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GraphQuery {
+    node: Option<String>,
+    at: Option<i64>,
+}
+async fn graph(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    Query(query): Query<GraphQuery>,
+    headers: HeaderMap,
+) -> ApiResult {
+    Ok(Json(
+        app.store
+            .inspect_graph(
+                &principal(&app, &headers).await?,
+                &id,
+                query.node.as_deref(),
+                query.at,
+            )
+            .await?,
+    ))
+}
+async fn rebuild_graph(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult {
+    Ok(Json(
+        app.store
+            .rebuild_graph(&principal(&app, &headers).await?, &id)
             .await?,
     ))
 }

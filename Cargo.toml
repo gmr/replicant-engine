@@ -20,7 +20,7 @@ ratatui = "0.29"
 crossterm = "0.28"
 
 chrono-tz = "0.10"
-grafeo = { version = "=0.6.3", default-features = false, features = ["gql", "vector-index", "grafeo-file"] }
+grafeo = { version = "=0.6.3", default-features = false, features = ["gql", "vector-index", "grafeo-file", "wal"] }
 iana-time-zone = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

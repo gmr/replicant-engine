@@ -26,29 +26,38 @@
   "goals": [
     {
       "closed_active_ms": 10000,
-      "completion_encounter_id": "e9c845b6-f7f0-4d37-885d-d280ff556fb8",
+      "completion_encounter_id": "b82a32b7-9072-4a09-99db-3d041bee5bd4",
       "created_active_ms": 0,
       "expires_active_ms": 3600000,
-      "goal_id": "07b63753-23cf-437b-a784-2b8e20b4c26b",
+      "goal_id": "333a1713-36a8-46dd-acef-dec628a4114a",
       "intention": "Reread the ending and reconsider my first impression.",
       "kind": "reread",
       "persisted_status": "completed",
       "reason": "later read verified",
       "revision": "8e4c9c8f8ac81fbbbaf10c03b5d07ca8002ff62c9376f86af7b36fd2a5d51cc1",
-      "source_encounter_id": "cfc6e0f7-a56b-432f-a046-2f5f40bbca0d",
+      "source_encounter_id": "3443ec53-0fb7-42f2-bba5-8bc2a9c1dd80",
       "status": "completed",
       "work_id": "the-last-lantern"
     }
   ],
+  "graph": {
+    "current_and_previous_opinions": 2,
+    "edges": 16,
+    "historical_opinions": 1,
+    "lag_events": 0,
+    "nodes": 10,
+    "observation_added_events": 0,
+    "rebuild_identical": true
+  },
   "memories": [
     {
       "active_ms": 15000,
       "assessment": "I changed my interpretation when I paid attention to the matches. My first impression was incomplete; I want to leave room for another reading. This is a reflection on my two encounters, not new evidence about the story.",
       "evidence_ids": [
-        "e9c845b6-f7f0-4d37-885d-d280ff556fb8",
-        "cfc6e0f7-a56b-432f-a046-2f5f40bbca0d"
+        "b82a32b7-9072-4a09-99db-3d041bee5bd4",
+        "3443ec53-0fb7-42f2-bba5-8bc2a9c1dd80"
       ],
-      "memory_id": "837fec18-c58d-4250-9892-1c4b9287843e",
+      "memory_id": "2831a1dc-b8cd-4bee-a15c-c5b6527d5193",
       "origin": "reflection",
       "stage": "short_term",
       "strength": 0.9996791500108889,
@@ -57,8 +66,8 @@
     {
       "active_ms": 10000,
       "assessment": "On rereading, the box of matches changes my view: Iona passes responsibility to someone else. I now read the final lantern as shared care, not merely solitary habit. The unknown keeper makes the ending stronger for me.",
-      "encounter_id": "e9c845b6-f7f0-4d37-885d-d280ff556fb8",
-      "memory_id": "2c47c107-c65b-4cbb-945d-1913cef3609d",
+      "encounter_id": "b82a32b7-9072-4a09-99db-3d041bee5bd4",
+      "memory_id": "51a6af96-4766-4e59-bd0b-cd38319032ce",
       "origin": "opinion",
       "revision": "8e4c9c8f8ac81fbbbaf10c03b5d07ca8002ff62c9376f86af7b36fd2a5d51cc1",
       "stage": "short_term",
@@ -69,8 +78,8 @@
     {
       "active_ms": 0,
       "assessment": "My first impression is that Iona's lantern represents a solitary habit. I like the spare ending, but I am uncertain whether her departure resolves anything.",
-      "encounter_id": "cfc6e0f7-a56b-432f-a046-2f5f40bbca0d",
-      "memory_id": "07b63753-23cf-437b-a784-2b8e20b4c26b",
+      "encounter_id": "3443ec53-0fb7-42f2-bba5-8bc2a9c1dd80",
+      "memory_id": "333a1713-36a8-46dd-acef-dec628a4114a",
       "origin": "opinion",
       "revision": "8e4c9c8f8ac81fbbbaf10c03b5d07ca8002ff62c9376f86af7b36fd2a5d51cc1",
       "stage": "short_term",
