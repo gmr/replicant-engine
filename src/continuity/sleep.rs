@@ -37,7 +37,7 @@ impl Store {
         if last.is_some_and(|last| last >= date) {
             return Ok(());
         }
-        let pending: Option<String> = sqlx::query_scalar("SELECT receipt_id FROM inbox WHERE job_status = 'pending' ORDER BY created_at, receipt_id LIMIT 1")
+        let pending: Option<String> = sqlx::query_scalar("SELECT receipt_id FROM unmuted_inbox WHERE job_status = 'pending' ORDER BY created_at, receipt_id LIMIT 1")
             .fetch_optional(&mut **tx).await?;
         let merged = pending.is_some();
         let receipt = pending.unwrap_or_else(|| Uuid::new_v4().to_string());
@@ -224,7 +224,7 @@ impl Store {
         // A message accepted during inference must not be stranded by a later
         // sleep commit. The provider can choose again on that pending input.
         let messages: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM inbox WHERE job_status = 'pending' AND body != ''",
+            "SELECT COUNT(*) FROM unmuted_inbox WHERE job_status = 'pending' AND body != ''",
         )
         .fetch_one(&mut **tx)
         .await?;

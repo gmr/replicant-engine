@@ -27,16 +27,16 @@ impl Store {
         .fetch_one(&mut *tx)
         .await?;
         let pending: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM inbox WHERE job_status = 'pending'")
+            sqlx::query_scalar("SELECT COUNT(*) FROM unmuted_inbox WHERE job_status = 'pending'")
                 .fetch_one(&mut *tx)
                 .await?;
         let processing: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM inbox WHERE job_status = 'processing'")
                 .fetch_one(&mut *tx)
                 .await?;
-        let delayed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM inbox JOIN inbox_attempts USING (receipt_id) WHERE job_status = 'pending' AND retry_after_active_ms > ?")
+        let delayed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM unmuted_inbox JOIN inbox_attempts USING (receipt_id) WHERE job_status = 'pending' AND retry_after_active_ms > ?")
             .bind(active_ms).fetch_one(&mut *tx).await?;
-        let next_retry: Option<i64> = sqlx::query_scalar("SELECT MIN(retry_after_active_ms) FROM inbox JOIN inbox_attempts USING (receipt_id) WHERE job_status = 'pending' AND retry_after_active_ms > ?")
+        let next_retry: Option<i64> = sqlx::query_scalar("SELECT MIN(retry_after_active_ms) FROM unmuted_inbox JOIN inbox_attempts USING (receipt_id) WHERE job_status = 'pending' AND retry_after_active_ms > ?")
             .bind(active_ms).fetch_one(&mut *tx).await?;
         let next_wake: Option<i64> =
             sqlx::query_scalar("SELECT due_active_ms FROM scheduled_wakes")
@@ -78,6 +78,7 @@ impl Store {
                 "result": serde_json::from_str::<Value>(row.get("payload"))?}))
             })
             .transpose()?;
+        let contact_waiting = Self::contact_waiting(&mut tx).await?;
         let contacts = Self::contact_context(&mut tx, &life).await?;
         let graph = Self::graph_progress(&mut tx, life.sequence).await?;
         let development = Self::development_status(&mut tx).await?;
@@ -91,7 +92,7 @@ impl Store {
         Ok(
             json!({"life_id": id, "name": life.name, "lifecycle_status": life.status,
             "epoch": life.epoch, "sequence": life.sequence, "active_ms": active_ms,
-            "next_wake_active_ms": next_wake, "sleep": sleep, "sleep_review": sleep_review, "dream": dream, "development": development, "graph": graph, "contacts": contacts, "drives": drives, "affect": affect, "rest": rest, "daily_routine": daily_routine,
+            "next_wake_active_ms": next_wake, "sleep": sleep, "sleep_review": sleep_review, "dream": dream, "development": development, "graph": graph, "contacts": contacts, "contact_waiting": contact_waiting, "drives": drives, "affect": affect, "rest": rest, "daily_routine": daily_routine,
             "work_state": work_state, "queue": {"pending": pending, "processing": processing, "delayed": delayed, "next_retry_active_ms": next_retry},
             "budget": {"unit": "fixture_byte_tokens", "limit": self.config.life_tokens_per_active_hour,
                 "reserved": reserved, "remaining": remaining, "reservation_per_attempt": self.config.reservation(),

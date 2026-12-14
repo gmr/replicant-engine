@@ -1504,7 +1504,7 @@
             "description": "Collection limit reached"
           }
         },
-        "description": "Creator pair only in this slice. Participants see only their own directional boundary; scoped observers/operators see both. No private reason is returned. Read-only inspection."
+        "description": "Creator pair only. Participants see only their own directional block and mute; scoped observers/operators see both. No private reason is returned. Read-only inspection."
       }
     },
     "/v1/replicants/{id}/contact-boundary": {
@@ -1576,6 +1576,84 @@
                 ],
                 "properties": {
                   "blocked": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/replicants/{id}/contact-mute": {
+      "post": {
+        "summary": "Set the authenticated participant own mute",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [
+          "operator",
+          "participant"
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactMute"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "403": {
+            "description": "Scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/work"
+          },
+          "409": {
+            "description": "Idempotency or immutable revision conflict"
+          },
+          "429": {
+            "description": "Collection limit reached"
+          },
+          "422": {
+            "description": "Invalid boundary body or unknown fields"
+          }
+        },
+        "description": "Creator participant only. Muting defers outgoing replies in a bounded private outbox and fences in-flight work. Unmute allows delivery after fresh policy validation while running and awake. It cannot lift a block or change the life own mute. Idempotency key required.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "muted"
+                ],
+                "properties": {
+                  "muted": {
                     "type": "boolean"
                   }
                 }
@@ -1795,7 +1873,8 @@
           "development",
           "graph",
           "drives",
-          "contacts"
+          "contacts",
+          "contact_waiting"
         ],
         "properties": {
           "life_id": {
@@ -2037,6 +2116,9 @@
           },
           "contacts": {
             "$ref": "#/components/schemas/ContactStatus"
+          },
+          "contact_waiting": {
+            "$ref": "#/components/schemas/ContactWaiting"
           }
         }
       },
@@ -3227,7 +3309,7 @@
             "type": "array",
             "maxItems": 2,
             "items": {
-              "$ref": "#/components/schemas/ContactBoundary"
+              "$ref": "#/components/schemas/ContactState"
             }
           },
           "scope": {
@@ -3241,7 +3323,8 @@
           "creator_id",
           "own_block",
           "contact_available",
-          "scope"
+          "scope",
+          "own_mute"
         ],
         "properties": {
           "creator_id": {
@@ -3255,6 +3338,68 @@
           },
           "scope": {
             "const": "established_creator_only"
+          },
+          "own_mute": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ContactMute": {
+        "type": "object",
+        "required": [
+          "owner_id",
+          "peer_id",
+          "muted"
+        ],
+        "properties": {
+          "owner_id": {
+            "type": "string"
+          },
+          "peer_id": {
+            "type": "string"
+          },
+          "muted": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ContactState": {
+        "type": "object",
+        "required": [
+          "owner_id",
+          "peer_id",
+          "blocked",
+          "muted"
+        ],
+        "properties": {
+          "owner_id": {
+            "type": "string"
+          },
+          "peer_id": {
+            "type": "string"
+          },
+          "blocked": {
+            "type": "boolean"
+          },
+          "muted": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ContactWaiting": {
+        "type": "object",
+        "required": [
+          "muted_inputs",
+          "outgoing_pending"
+        ],
+        "properties": {
+          "muted_inputs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "outgoing_pending": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       }

@@ -50,7 +50,7 @@ paused. No backup is automatically discovered or restored at startup.
 
 In the new TUI, select the restored ID and inspect its state. Regrant the sources
 you approve using fresh command IDs, then explicitly `resume` when ready. Pending
-inputs, scheduled wakes, reviews and dreams from the archive are cancelled or
+inputs, deferred contact deliveries, scheduled wakes, reviews and dreams from the archive are cancelled or
 deferred; restore does not repeat those operations. A new message can supply the
 next opportunity. The original completed journal, drafts, memories, goals,
 identity, traits, active time and per-life budget reservations remain retained.

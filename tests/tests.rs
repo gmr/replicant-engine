@@ -12,6 +12,7 @@ mod goals;
 mod graph;
 mod http;
 mod inference;
+mod mute;
 mod policy;
 mod reading;
 mod review;

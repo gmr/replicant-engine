@@ -242,6 +242,9 @@ pub async fn restore_backup(
     // Restoring is not renewed delivery consent. Retain history, cancel unfinished
     // dispatch and require explicit operator source regrants and a later resume.
     sqlx::query("UPDATE inbox SET job_status = 'cancelled', claim_epoch = NULL WHERE job_status IN ('pending', 'processing')").execute(&mut *tx).await?;
+    sqlx::query("UPDATE contact_outbox SET status = 'cancelled' WHERE status = 'pending'")
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM scheduled_wakes")
         .execute(&mut *tx)
         .await?;

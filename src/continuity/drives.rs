@@ -92,7 +92,7 @@ impl Store {
                 deltas.insert("expression", -0.10);
             }
             Action::Send { recipient, .. } => {
-                let exchange: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM inbox WHERE receipt_id = ? AND sender_id = ? AND sender_id != ? AND body != ''")
+                let exchange: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM inbox WHERE receipt_id = ? AND sender_id = ? AND sender_id != ? AND body != '' AND EXISTS (SELECT 1 FROM events WHERE cause_id = inbox.receipt_id AND event_kind = 'message' AND json_extract(payload, '$.sender_id') = (SELECT life_id FROM identity))")
                     .bind(receipt).bind(recipient).bind(&life.id).fetch_one(&mut **tx).await?;
                 if exchange == 1 {
                     deltas.insert("connection", -0.20);

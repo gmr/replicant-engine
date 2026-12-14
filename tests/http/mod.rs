@@ -895,3 +895,67 @@ async fn contact_boundary_http_uses_authenticated_owner_and_rejects_forged_owner
     assert_eq!(state["items"][0]["owner_id"], "creator");
     store.close().await;
 }
+
+#[tokio::test]
+async fn contact_mute_http_is_owned_idempotent_and_separate_from_block() {
+    let (_dir, store, token, _app, router, id) = fixture().await;
+    let observer = store
+        .issue_credential(&Principal {
+            role: Role::Observer,
+            life_scope: id.clone(),
+            ..owner()
+        })
+        .await
+        .unwrap();
+    let path = format!("/v1/replicants/{id}/contact-mute");
+    assert_eq!(
+        call(
+            &router,
+            "POST",
+            &path,
+            &observer,
+            "mute",
+            json!({"muted":true})
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    let first = call(
+        &router,
+        "POST",
+        &path,
+        &token,
+        "mute",
+        json!({"muted":true}),
+    )
+    .await;
+    assert_eq!(first.0, StatusCode::OK);
+    let sequence = store.get(&owner(), &id).await.unwrap().sequence;
+    assert_eq!(
+        call(
+            &router,
+            "POST",
+            &path,
+            &token,
+            "mute",
+            json!({"muted":true})
+        )
+        .await,
+        first
+    );
+    assert_eq!(store.get(&owner(), &id).await.unwrap().sequence, sequence);
+    let state = call(
+        &router,
+        "GET",
+        &format!("/v1/replicants/{id}/contacts"),
+        &token,
+        "",
+        Value::Null,
+    )
+    .await
+    .1;
+    assert_eq!(state["items"][0]["muted"], true);
+    assert_eq!(state["items"][0]["blocked"], false);
+    store.close().await;
+}

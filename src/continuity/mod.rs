@@ -10,6 +10,7 @@ mod drives;
 mod goals;
 mod graph;
 mod inspection;
+mod mute;
 mod reading;
 mod review;
 mod scheduler;
@@ -79,7 +80,7 @@ pub enum Error {
     Crypto,
 }
 pub type Result<T> = std::result::Result<T, Error>;
-const LIFE_SCHEMA_VERSION: i64 = 19;
+const LIFE_SCHEMA_VERSION: i64 = 20;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -158,6 +159,14 @@ pub struct Store {
     _lock: std::fs::File,
     claim_cursor: AtomicUsize,
     graph_lock: tokio::sync::Mutex<()>,
+}
+// Release explicitly when the final owner drops. A concurrently spawned child
+// can briefly inherit the open description before exec closes its descriptors;
+// relying only on close can otherwise delay a legitimate immediate reopen.
+impl Drop for Store {
+    fn drop(&mut self) {
+        let _ = FileExt::unlock(&self._lock);
+    }
 }
 fn digest(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
@@ -542,6 +551,9 @@ impl Store {
             .await?;
         sqlx::query("UPDATE inbox SET job_status = ?, claim_epoch = NULL WHERE job_status IN ('pending', 'processing')").bind(if target == "removed" {"cancelled"} else {"pending"}).execute(&mut *tx).await?;
         if target == "removed" {
+            sqlx::query("UPDATE contact_outbox SET status = 'cancelled' WHERE status = 'pending'")
+                .execute(&mut *tx)
+                .await?;
             Self::end_sleep(&mut tx, None, "removed").await?;
             sqlx::query("DELETE FROM scheduled_wakes")
                 .execute(&mut *tx)
@@ -605,8 +617,10 @@ impl Store {
             json!({"sender_id": p.actor_id, "body": body, "receipt_id": receipt}),
         )
         .await?;
-        Self::end_sleep(&mut tx, Some(&receipt), "message").await?;
-        Self::merge_first_wake(&mut tx, &receipt).await?;
+        if !Self::contact_muted(&mut tx, &life.id, &p.actor_id).await? {
+            Self::end_sleep(&mut tx, Some(&receipt), "message").await?;
+            Self::merge_first_wake(&mut tx, &receipt).await?;
+        }
         let value = json!({"receipt_id": receipt});
         save_command(&mut tx, &cid, &hash, &value).await?;
         let updated = state(&mut tx).await?;
@@ -631,6 +645,10 @@ impl Store {
                 continue;
             }
             tick(&mut tx, self.now()).await?;
+            if Self::flush_contact_outbox(&mut tx).await? {
+                tx.commit().await?;
+                tx = pool.begin().await?;
+            }
             if Self::expire_goals(&mut tx).await? {
                 tx.commit().await?;
                 tx = pool.begin().await?;
@@ -672,7 +690,7 @@ impl Store {
                 self.enqueue_due_wake(&mut tx, &life).await?;
                 Self::offer_bedtime(&mut tx, &life, self.now()).await?;
             }
-            let receipt: Option<String> = sqlx::query_scalar("SELECT i.receipt_id FROM inbox AS i LEFT JOIN inbox_attempts AS a USING (receipt_id) WHERE i.job_status = 'pending' AND COALESCE(a.retry_after_active_ms, 0) <= ? AND (? = 0 OR EXISTS (SELECT 1 FROM sleep_reviews r JOIN sleep_cycles s USING (cycle_id) WHERE r.receipt_id = i.receipt_id AND r.status = 'pending' AND s.ended_active_ms IS NULL) OR EXISTS (SELECT 1 FROM dream_jobs d JOIN sleep_cycles s USING (cycle_id) WHERE d.receipt_id = i.receipt_id AND d.status = 'pending' AND s.ended_active_ms IS NULL AND NOT EXISTS (SELECT 1 FROM sleep_reviews r WHERE r.cycle_id = d.cycle_id AND r.status = 'pending'))) ORDER BY i.created_at, i.receipt_id LIMIT 1").bind(life.active_ms).bind(asleep).fetch_optional(&mut *tx).await?;
+            let receipt: Option<String> = sqlx::query_scalar("SELECT i.receipt_id FROM unmuted_inbox AS i LEFT JOIN inbox_attempts AS a USING (receipt_id) WHERE i.job_status = 'pending' AND COALESCE(a.retry_after_active_ms, 0) <= ? AND (? = 0 OR EXISTS (SELECT 1 FROM sleep_reviews r JOIN sleep_cycles s USING (cycle_id) WHERE r.receipt_id = i.receipt_id AND r.status = 'pending' AND s.ended_active_ms IS NULL) OR EXISTS (SELECT 1 FROM dream_jobs d JOIN sleep_cycles s USING (cycle_id) WHERE d.receipt_id = i.receipt_id AND d.status = 'pending' AND s.ended_active_ms IS NULL AND NOT EXISTS (SELECT 1 FROM sleep_reviews r WHERE r.cycle_id = d.cycle_id AND r.status = 'pending'))) ORDER BY i.created_at, i.receipt_id LIMIT 1").bind(life.active_ms).bind(asleep).fetch_optional(&mut *tx).await?;
             if let Some(receipt) = receipt {
                 let reservation_id = Uuid::new_v4().to_string();
                 // Host commits first. A crash may overcharge, but never creates
@@ -798,7 +816,7 @@ impl Store {
             profile: crate::inference::Profile {
                 model: "scripted-fixture".into(),
                 revision: "scripted-v1".into(),
-                template_version: "visible-event-v15".into(),
+                template_version: "visible-event-v16".into(),
                 temperature: 0.0,
                 seed: 0,
                 context_tokens: self.config.context_tokens,
@@ -971,7 +989,7 @@ impl Store {
             None
         };
         let reading_evidence = Self::reading_evidence(&mut tx, &proposal.action).await?;
-        let boundary_valid = matches!(&proposal.action, Action::ContactBoundary { participant, .. } if participant == &life.creator_id);
+        let boundary_valid = matches!(&proposal.action, Action::ContactBoundary { participant, .. } | Action::ContactMute { participant, .. } if participant == &life.creator_id);
         let blocked = Self::contact_blocked(&mut tx, &life, &life.creator_id).await?;
         let risk = if boundary_valid
             || reading_evidence.is_some()
@@ -998,6 +1016,7 @@ impl Store {
                 ActionKind::Create,
                 ActionKind::Revise,
                 ActionKind::ContactBoundary,
+                ActionKind::ContactMute,
             ]
             .into(),
             allowed_recipients: [life.creator_id.clone()].into(),
@@ -1040,10 +1059,20 @@ impl Store {
             serde_json::to_value(&evaluation.audit)?,
         )
         .await?;
-        if allowed && let Action::Send { body, .. } = proposal.action {
-            event(&mut tx, "message", "participant", &job.receipt_id, json!({"sender_id": life.id, "body": body, "receipt_id": job.receipt_id, "scripted": true})).await?;
+        if allowed && let Action::Send { recipient, body } = &proposal.action {
+            Self::commit_contact_send(
+                &mut tx,
+                &job.receipt_id,
+                recipient,
+                body,
+                self.config.max_pending_inputs,
+            )
+            .await?;
         }
         if allowed {
+            if let Action::ContactMute { participant, muted } = &response.decision.action {
+                Self::change_mute(&mut tx, &life.id, participant, *muted, &job.receipt_id).await?;
+            }
             if let Action::ContactBoundary {
                 participant,
                 blocked,
@@ -1095,7 +1124,7 @@ impl Store {
         .bind(serde_json::to_string(&response.usage)?)
         .execute(&mut *tx)
         .await?;
-        sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status) VALUES (?, 'scripted-v1', 'visible-event-v15', 'unavailable') ON CONFLICT(decision_id) DO NOTHING").bind(&job.receipt_id).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status) VALUES (?, 'scripted-v1', 'visible-event-v16', 'unavailable') ON CONFLICT(decision_id) DO NOTHING").bind(&job.receipt_id).execute(&mut *tx).await?;
         sqlx::query("UPDATE inbox SET job_status = 'done' WHERE receipt_id = ?")
             .bind(&job.receipt_id)
             .execute(&mut *tx)

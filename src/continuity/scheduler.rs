@@ -137,7 +137,7 @@ impl Store {
             return Ok(());
         };
         let count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM inbox WHERE job_status IN ('pending', 'processing')",
+            "SELECT COUNT(*) FROM unmuted_inbox WHERE job_status IN ('pending', 'processing')",
         )
         .fetch_one(&mut **tx)
         .await?;

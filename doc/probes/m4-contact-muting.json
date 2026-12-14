@@ -1,0 +1,11 @@
+{
+  "connection_need_after_delivery": 0.3,
+  "connection_need_before_delivery": 0.5,
+  "delivered_replies": 1,
+  "duplicate_deliveries": 0,
+  "new_inference_for_delivery": false,
+  "passed": true,
+  "queued_replies": 1,
+  "restarts": 1,
+  "scope": "Scripted muted-reply demonstration with disposable storage; no live model"
+}

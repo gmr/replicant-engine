@@ -144,12 +144,17 @@ impl Projection {
                 )?;
                 self.link(life, person, "CREATED_BY", "", event)?;
             }
-            "contact_boundary_changed" => {
+            "contact_boundary_changed" | "contact_mute_changed" => {
                 let owner = text("owner_id")?;
                 let peer = text("peer_id")?;
-                let group = format!("block:{owner}:{peer}");
+                let is_mute = event.kind == "contact_mute_changed";
+                let relation = if is_mute { "MUTES" } else { "BLOCKS" };
+                let group = format!("{}:{owner}:{peer}", if is_mute { "mute" } else { "block" });
                 self.close_group(&group, event.sequence)?;
-                if p["blocked"].as_bool().ok_or(Error::Projection)? {
+                if p[if is_mute { "muted" } else { "blocked" }]
+                    .as_bool()
+                    .ok_or(Error::Projection)?
+                {
                     let key = |id: &str| {
                         if id == self.owner {
                             format!("life:{id}")
@@ -160,7 +165,7 @@ impl Projection {
                     self.link(
                         self.referenced(&key(owner))?,
                         self.referenced(&key(peer))?,
-                        "BLOCKS",
+                        relation,
                         &group,
                         event,
                     )?;

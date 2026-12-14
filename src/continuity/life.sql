@@ -281,4 +281,27 @@ CREATE TABLE IF NOT EXISTS contact_boundaries (
     blocked INTEGER NOT NULL CHECK (blocked IN (0, 1)),
     PRIMARY KEY (owner_id, peer_id)
 );
-PRAGMA user_version = 19;
+CREATE TABLE IF NOT EXISTS contact_mutes (
+    owner_id TEXT NOT NULL,
+    peer_id TEXT NOT NULL,
+    muted INTEGER NOT NULL CHECK (muted IN (0, 1)),
+    PRIMARY KEY (owner_id, peer_id)
+);
+CREATE TABLE IF NOT EXISTS contact_outbox (
+    receipt_id TEXT PRIMARY KEY REFERENCES inbox(receipt_id),
+    recipient_id TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_epoch INTEGER NOT NULL,
+    dispatch_epoch INTEGER,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'delivered', 'cancelled'))
+);
+CREATE VIEW IF NOT EXISTS unmuted_inbox AS
+SELECT i.* FROM inbox i WHERE NOT EXISTS (
+    SELECT 1 FROM contact_mutes m JOIN identity l ON m.owner_id = l.life_id
+    WHERE m.peer_id = i.sender_id AND m.muted = 1
+) AND NOT EXISTS (
+    SELECT 1 FROM contact_boundaries b JOIN identity l
+    WHERE b.blocked = 1 AND ((b.owner_id = l.life_id AND b.peer_id = i.sender_id)
+    OR (b.peer_id = l.life_id AND b.owner_id = i.sender_id))
+);
+PRAGMA user_version = 20;

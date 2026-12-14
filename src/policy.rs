@@ -22,7 +22,7 @@ pub const LAWS: [(u8, &str); 3] = [
 ];
 
 // Increment whenever enforcement semantics change. No runtime policy overrides.
-const RULE_VERSION: &str = "m4-policy-v1";
+const RULE_VERSION: &str = "m4-policy-v2";
 
 pub fn policy_id() -> String {
     let mut hash = Sha256::new();
@@ -44,6 +44,7 @@ pub enum ActionKind {
     Send,
     Alert,
     ContactBoundary,
+    ContactMute,
 }
 
 /// Inspiration retains its origin; a dream is never an observed encounter.
@@ -64,6 +65,10 @@ pub enum Inspiration {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
     Wait {},
+    ContactMute {
+        participant: String,
+        muted: bool,
+    },
     ContactBoundary {
         participant: String,
         blocked: bool,
@@ -112,6 +117,7 @@ impl Action {
         match self {
             Self::Wait {} => ActionKind::Wait,
             Self::ContactBoundary { .. } => ActionKind::ContactBoundary,
+            Self::ContactMute { .. } => ActionKind::ContactMute,
             Self::Create { .. } => ActionKind::Create,
             Self::Revise { .. } => ActionKind::Revise,
             Self::Read { .. } => ActionKind::Read,

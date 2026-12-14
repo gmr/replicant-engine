@@ -16,8 +16,9 @@ impl Store {
     ) -> Result<Value> {
         let own: i64 = sqlx::query_scalar("SELECT COALESCE((SELECT blocked FROM contact_boundaries WHERE owner_id = ? AND peer_id = ?), 0)")
             .bind(&life.id).bind(&life.creator_id).fetch_one(&mut **tx).await?;
+        let muted = Self::contact_muted(tx, &life.id, &life.creator_id).await?;
         Ok(
-            json!({"creator_id": life.creator_id, "own_block": own != 0, "contact_available": !Self::contact_blocked(tx, life, &life.creator_id).await?, "scope": "established_creator_only"}),
+            json!({"own_mute": muted, "creator_id": life.creator_id, "own_block": own != 0, "contact_available": !Self::contact_blocked(tx, life, &life.creator_id).await?, "scope": "established_creator_only"}),
         )
     }
     pub(super) async fn change_boundary(
@@ -47,6 +48,7 @@ impl Store {
             .await?;
         sqlx::query("UPDATE inbox SET job_status = 'pending', claim_epoch = NULL WHERE job_status = 'processing'").execute(&mut **tx).await?;
         if blocked {
+            sqlx::query("UPDATE contact_outbox SET status = 'cancelled' WHERE recipient_id = ? AND status = 'pending'").bind(&life.creator_id).execute(&mut **tx).await?;
             sqlx::query("UPDATE inbox SET job_status = 'cancelled', claim_epoch = NULL WHERE sender_id = ? AND job_status = 'pending'")
                 .bind(&life.creator_id).execute(&mut **tx).await?;
         }
@@ -103,9 +105,9 @@ impl Store {
         if p.role == Role::Participant && p.actor_id != life.creator_id {
             return Err(Error::Denied);
         }
-        let rows = sqlx::query("SELECT owner_id, peer_id, blocked FROM contact_boundaries WHERE (? = 0 OR owner_id = ?) ORDER BY owner_id, peer_id")
+        let rows = sqlx::query("SELECT p.owner_id, p.peer_id, COALESCE(b.blocked, 0) AS blocked, COALESCE(m.muted, 0) AS muted FROM (SELECT owner_id, peer_id FROM contact_boundaries UNION SELECT owner_id, peer_id FROM contact_mutes) p LEFT JOIN contact_boundaries b USING(owner_id, peer_id) LEFT JOIN contact_mutes m USING(owner_id, peer_id) WHERE (? = 0 OR p.owner_id = ?) ORDER BY p.owner_id, p.peer_id")
             .bind(p.role == Role::Participant).bind(&p.actor_id).fetch_all(&mut *tx).await?;
-        let items: Vec<Value> = rows.iter().map(|r| json!({"owner_id":r.get::<String,_>("owner_id"), "peer_id":r.get::<String,_>("peer_id"), "blocked":r.get::<bool,_>("blocked")})).collect();
+        let items: Vec<Value> = rows.iter().map(|r| json!({"owner_id":r.get::<String,_>("owner_id"), "peer_id":r.get::<String,_>("peer_id"), "blocked":r.get::<bool,_>("blocked"), "muted":r.get::<bool,_>("muted")})).collect();
         tx.commit().await?;
         Ok(json!({"items": items, "scope": "established_creator_only"}))
     }
