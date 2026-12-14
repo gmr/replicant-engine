@@ -42,6 +42,8 @@ impl Store {
             sqlx::query_scalar("SELECT due_active_ms FROM scheduled_wakes")
                 .fetch_optional(&mut *tx)
                 .await?;
+        let sleep = Self::latest_sleep(&mut tx, active_ms).await?;
+        let asleep = sleep.as_ref().is_some_and(|s| s["state"] == "asleep");
         let wake_due = next_wake.is_some_and(|due| due <= active_ms);
         let remaining = (self.config.life_tokens_per_active_hour - reserved).max(0);
         let host_budget = self.host_budget_snapshot().await?;
@@ -49,6 +51,8 @@ impl Store {
             host_budget["remaining"].as_i64().ok_or(Error::Invalid)? < self.config.reservation();
         let work_state = if life.status == "paused" {
             "paused"
+        } else if asleep {
+            "asleep"
         } else if processing > 0 {
             "processing"
         } else if (pending > 0 || wake_due) && remaining < self.config.reservation() {
@@ -78,7 +82,7 @@ impl Store {
         Ok(
             json!({"life_id": id, "name": life.name, "lifecycle_status": life.status,
             "epoch": life.epoch, "sequence": life.sequence, "active_ms": active_ms,
-            "next_wake_active_ms": next_wake,
+            "next_wake_active_ms": next_wake, "sleep": sleep,
             "work_state": work_state, "queue": {"pending": pending, "processing": processing, "delayed": delayed, "next_retry_active_ms": next_retry},
             "budget": {"unit": "fixture_byte_tokens", "limit": self.config.life_tokens_per_active_hour,
                 "reserved": reserved, "remaining": remaining, "reservation_per_attempt": self.config.reservation(),

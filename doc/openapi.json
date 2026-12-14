@@ -1035,7 +1035,8 @@
           "budget",
           "latest_outcome",
           "inference_limits",
-          "next_wake_active_ms"
+          "next_wake_active_ms",
+          "sleep"
         ],
         "properties": {
           "life_id": {
@@ -1070,7 +1071,8 @@
               "paused",
               "budget_exhausted",
               "host_budget_exhausted",
-              "retry_backoff"
+              "retry_backoff",
+              "asleep"
             ]
           },
           "queue": {
@@ -1225,6 +1227,16 @@
             ],
             "minimum": 0,
             "description": "Next coalesced follow-up in active-life milliseconds. Null means none scheduled; reads do not enqueue it."
+          },
+          "sleep": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SleepStatus"
+              }
+            ]
           }
         }
       },
@@ -1357,6 +1369,68 @@
           "next_window_unix_ms": {
             "type": "integer",
             "minimum": 0
+          }
+        }
+      },
+      "SleepStatus": {
+        "type": "object",
+        "description": "Latest durable sleep interval. Read-only progress uses active time; null sleep means no cycle has occurred.",
+        "required": [
+          "cycle_id",
+          "state",
+          "started_active_ms",
+          "due_active_ms",
+          "ended_active_ms",
+          "rest_ms",
+          "remaining_ms",
+          "wake_reason"
+        ],
+        "properties": {
+          "cycle_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "awake",
+              "asleep"
+            ]
+          },
+          "started_active_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "due_active_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ended_active_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "rest_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "remaining_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "wake_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "message",
+              "completed",
+              "removed",
+              null
+            ]
           }
         }
       }

@@ -1,0 +1,12 @@
+{
+  "credited_rest_ms": 7200000,
+  "decisions": 2,
+  "final_sleep_state": "awake",
+  "intended_sleep_ms": 28800000,
+  "interruption_events": 1,
+  "message_events": 2,
+  "receipt_stable_after_restart": true,
+  "scope": "Disposable store, injected clock, scripted sleep and fixed reply; no live model or user data",
+  "sleep_end_events": 1,
+  "wake_reason": "message"
+}

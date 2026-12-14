@@ -1,0 +1,381 @@
+use replicant_engine::{
+    clock::TestClock,
+    continuity::{Error, Job, Principal, Role, Store},
+    inference::{Decision, Response, Usage},
+    policy::Action,
+};
+use std::{sync::Arc, time::Duration};
+fn owner() -> Principal {
+    Principal {
+        actor_id: "creator".into(),
+        display_name: "Creator".into(),
+        role: Role::Operator,
+        life_scope: "*".into(),
+    }
+}
+fn response(job: &Job, action: Action) -> Response {
+    Response {
+        life_id: job.life_id.clone(),
+        epoch: job.epoch as u64,
+        decision: Decision {
+            action,
+            note: String::new(),
+            next_wake_seconds: None,
+        },
+        usage: Usage {
+            input_tokens: 1,
+            output_tokens: 1,
+        },
+    }
+}
+async fn create(store: &Store, key: &str) -> String {
+    store
+        .create(
+            &owner(),
+            key,
+            include_str!("../../examples/mara.toml"),
+            "UTC",
+        )
+        .await
+        .unwrap()
+        .id
+}
+async fn sleep(store: &Store, seconds: u64) -> Job {
+    let job = store.claim().await.unwrap().unwrap();
+    store
+        .finish_response(
+            &job,
+            response(
+                &job,
+                Action::Sleep {
+                    duration_seconds: seconds,
+                },
+            ),
+        )
+        .await
+        .unwrap();
+    job
+}
+
+#[tokio::test]
+async fn conversation_interrupts_once_after_two_hours_and_preserves_burst_across_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = TestClock::default();
+    let store = Store::with_clock(dir.path(), Arc::new(clock.clone()))
+        .await
+        .unwrap();
+    let id = create(&store, "a").await;
+    let old = sleep(&store, 8 * 3600).await;
+    clock.advance(Duration::from_secs(2 * 3600));
+    assert!(store.claim().await.unwrap().is_none());
+    let before = store.get(&owner(), &id).await.unwrap().sequence;
+    let status = store.inspect_status(&owner(), &id).await.unwrap();
+    assert_eq!(status["work_state"], "asleep");
+    assert_eq!(status["sleep"]["rest_ms"], 7200000);
+    assert_eq!(before, store.get(&owner(), &id).await.unwrap().sequence);
+    let denied = Principal {
+        actor_id: "stranger".into(),
+        ..owner()
+    };
+    assert!(matches!(
+        store.deliver(&denied, &id, "bad", "hello").await,
+        Err(Error::Denied)
+    ));
+    assert_eq!(before, store.get(&owner(), &id).await.unwrap().sequence);
+    let receipt = store
+        .deliver(&owner(), &id, "message", "Are you up?")
+        .await
+        .unwrap();
+    assert_eq!(
+        receipt,
+        store
+            .deliver(&owner(), &id, "message", "Are you up?")
+            .await
+            .unwrap()
+    );
+    store
+        .deliver(&owner(), &id, "second", "I finished that book.")
+        .await
+        .unwrap();
+    let status = store.inspect_status(&owner(), &id).await.unwrap();
+    assert_eq!(status["sleep"]["state"], "awake");
+    assert_eq!(status["sleep"]["wake_reason"], "message");
+    assert_eq!(status["sleep"]["rest_ms"], 7200000);
+    assert!(matches!(
+        store
+            .finish_response(&old, response(&old, Action::Wait {}))
+            .await,
+        Err(Error::Stale)
+    ));
+    assert!(matches!(
+        store
+            .capture_reasoning(&old, "fixture", "fixture", "late dream")
+            .await,
+        Err(Error::Stale)
+    ));
+    store.close().await;
+    drop(store);
+    let store = Store::with_clock(dir.path(), Arc::new(clock))
+        .await
+        .unwrap();
+    assert_eq!(
+        receipt,
+        store
+            .deliver(&owner(), &id, "message", "Are you up?")
+            .await
+            .unwrap()
+    );
+    for _ in 0..2 {
+        let job = store.claim().await.unwrap().unwrap();
+        if job.receipt_id == receipt["receipt_id"].as_str().unwrap() {
+            let prompt: serde_json::Value =
+                serde_json::from_str(&store.inference_request(&job).await.unwrap().prompt).unwrap();
+            assert_eq!(prompt["wake"]["kind"], "interrupted_sleep");
+            assert_eq!(prompt["message"], "Are you up?");
+            assert_eq!(prompt["sleep"]["rest_ms"], 7200000);
+        }
+        store
+            .finish_response(&job, response(&job, Action::Wait {}))
+            .await
+            .unwrap();
+    }
+    assert!(store.claim().await.unwrap().is_none());
+    let events = store.events(&owner(), &id, 0).await.unwrap();
+    assert_eq!(events.iter().filter(|e| e.kind == "sleep_ended").count(), 1);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e.kind == "wake" && e.payload["kind"] == "interrupted_sleep")
+            .count(),
+        1
+    );
+    assert_eq!(events.iter().filter(|e| e.kind == "message").count(), 2);
+    store.close().await;
+}
+
+#[tokio::test]
+async fn pause_freezes_sleep_and_due_wake_commits_even_when_inference_budget_is_exhausted() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("engine.toml"),
+        "host_tokens_per_wall_hour = 32768\n",
+    )
+    .unwrap();
+    let clock = TestClock::default();
+    let store = Store::with_clock(dir.path(), Arc::new(clock.clone()))
+        .await
+        .unwrap();
+    let id = create(&store, "a").await;
+    sleep(&store, 10).await;
+    clock.advance(Duration::from_secs(3));
+    store
+        .transition(&owner(), &id, "pause", "paused")
+        .await
+        .unwrap();
+    clock.advance(Duration::from_secs(100));
+    assert!(matches!(
+        store.deliver(&owner(), &id, "paused", "hello").await,
+        Err(Error::Stale)
+    ));
+    assert!(store.claim().await.unwrap().is_none());
+    store.close().await;
+    drop(store);
+    let store = Store::with_clock(dir.path(), Arc::new(clock.clone()))
+        .await
+        .unwrap();
+    assert_eq!(
+        store.inspect_status(&owner(), &id).await.unwrap()["sleep"]["remaining_ms"],
+        7000
+    );
+    store
+        .transition(&owner(), &id, "resume", "running")
+        .await
+        .unwrap();
+    clock.advance(Duration::from_secs(6));
+    assert!(store.claim().await.unwrap().is_none());
+    clock.advance(Duration::from_secs(1));
+    assert!(store.claim().await.unwrap().is_none());
+    let status = store.inspect_status(&owner(), &id).await.unwrap();
+    assert_eq!(status["sleep"]["state"], "awake");
+    assert_eq!(status["sleep"]["rest_ms"], 10000);
+    assert_eq!(status["sleep"]["wake_reason"], "completed");
+    assert_eq!(status["work_state"], "host_budget_exhausted");
+    clock.advance(Duration::from_secs(3600));
+    let job = store.claim().await.unwrap().unwrap();
+    let prompt: serde_json::Value =
+        serde_json::from_str(&store.inference_request(&job).await.unwrap().prompt).unwrap();
+    assert_eq!(prompt["wake"]["kind"], "sleep_completed");
+    store
+        .finish_response(&job, response(&job, Action::Wait {}))
+        .await
+        .unwrap();
+    assert!(store.claim().await.unwrap().is_none());
+    store.close().await;
+}
+
+#[tokio::test]
+async fn sleep_rejects_invalid_duration_conflicting_followup_and_pending_human_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).await.unwrap();
+    let id = create(&store, "a").await;
+    let job = store.claim().await.unwrap().unwrap();
+    for duration_seconds in [0, 86400, u64::MAX] {
+        assert!(matches!(
+            store
+                .finish_response(&job, response(&job, Action::Sleep { duration_seconds }))
+                .await,
+            Err(Error::Invalid)
+        ));
+    }
+    let mut conflicting = response(
+        &job,
+        Action::Sleep {
+            duration_seconds: 10,
+        },
+    );
+    conflicting.decision.next_wake_seconds = Some(5);
+    assert!(matches!(
+        store.finish_response(&job, conflicting).await,
+        Err(Error::Invalid)
+    ));
+    store
+        .deliver(&owner(), &id, "new", "arrived during inference")
+        .await
+        .unwrap();
+    assert!(matches!(
+        store
+            .finish_response(
+                &job,
+                response(
+                    &job,
+                    Action::Sleep {
+                        duration_seconds: 10
+                    }
+                )
+            )
+            .await,
+        Err(Error::Conflict)
+    ));
+    assert!(store.inspect_status(&owner(), &id).await.unwrap()["sleep"].is_null());
+    store
+        .finish_response(&job, response(&job, Action::Wait {}))
+        .await
+        .unwrap();
+    let job = store.claim().await.unwrap().unwrap();
+    store
+        .finish_response(
+            &job,
+            response(
+                &job,
+                Action::Sleep {
+                    duration_seconds: 10,
+                },
+            ),
+        )
+        .await
+        .unwrap();
+    store
+        .transition(&owner(), &id, "remove", "removed")
+        .await
+        .unwrap();
+    store.close().await;
+    drop(store);
+    let store = Store::open(dir.path()).await.unwrap();
+    assert!(store.claim().await.unwrap().is_none());
+    store.close().await;
+}
+
+#[tokio::test]
+async fn missed_sleep_deadline_credits_intended_rest_once_without_inventing_cycles() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = TestClock::default();
+    let store = Store::with_clock(dir.path(), Arc::new(clock.clone()))
+        .await
+        .unwrap();
+    let id = create(&store, "a").await;
+    sleep(&store, 8 * 3600).await;
+    store.close().await;
+    drop(store);
+    clock.advance(Duration::from_secs(7 * 86400));
+    let store = Store::with_clock(dir.path(), Arc::new(clock))
+        .await
+        .unwrap();
+    // A delivery after the deadline is not classified as an interruption.
+    store.deliver(&owner(), &id, "late", "hello").await.unwrap();
+    let status = store.inspect_status(&owner(), &id).await.unwrap();
+    assert_eq!(status["sleep"]["rest_ms"], 8 * 3600000);
+    assert_eq!(status["sleep"]["wake_reason"], "completed");
+    let job = store.claim().await.unwrap().unwrap();
+    store
+        .finish_response(&job, response(&job, Action::Wait {}))
+        .await
+        .unwrap();
+    assert!(store.claim().await.unwrap().is_none());
+    let events = store.events(&owner(), &id, 0).await.unwrap();
+    assert_eq!(
+        events.iter().filter(|e| e.kind == "sleep_started").count(),
+        1
+    );
+    assert_eq!(events.iter().filter(|e| e.kind == "sleep_ended").count(), 1);
+    store.close().await;
+}
+
+#[tokio::test]
+async fn exhausted_host_does_not_prevent_other_lives_finishing_sleep() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("engine.toml"),
+        "host_tokens_per_wall_hour = 65536\n",
+    )
+    .unwrap();
+    let clock = TestClock::default();
+    let store = Store::with_clock(dir.path(), Arc::new(clock.clone()))
+        .await
+        .unwrap();
+    let a = create(&store, "a").await;
+    let b = create(&store, "b").await;
+    sleep(&store, 10).await;
+    sleep(&store, 10).await;
+    clock.advance(Duration::from_secs(10));
+    assert!(store.claim().await.unwrap().is_none());
+    for id in [&a, &b] {
+        let status = store.inspect_status(&owner(), id).await.unwrap();
+        assert_eq!(status["sleep"]["state"], "awake");
+        assert_eq!(status["work_state"], "host_budget_exhausted");
+    }
+    store.close().await;
+}
+
+#[tokio::test]
+async fn v4_migration_preserves_a_scheduled_wake_without_inventing_sleep() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).await.unwrap();
+    let id = create(&store, "a").await;
+    store.close().await;
+    drop(store);
+    let pool = sqlx::SqlitePool::connect(&format!(
+        "sqlite://{}",
+        dir.path()
+            .join("lives")
+            .join(&id)
+            .join("life.sqlite")
+            .display()
+    ))
+    .await
+    .unwrap();
+    sqlx::raw_sql("DROP TABLE sleep_cycles; PRAGMA user_version = 4;")
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    let store = Store::open(dir.path()).await.unwrap();
+    let status = store.inspect_status(&owner(), &id).await.unwrap();
+    assert!(status["sleep"].is_null());
+    assert_eq!(status["next_wake_active_ms"], 0);
+    sleep(&store, 10).await;
+    assert_eq!(
+        store.inspect_status(&owner(), &id).await.unwrap()["work_state"],
+        "asleep"
+    );
+    store.close().await;
+}

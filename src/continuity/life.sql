@@ -84,4 +84,16 @@ CREATE TABLE IF NOT EXISTS wake_inputs (
     receipt_id TEXT PRIMARY KEY REFERENCES inbox(receipt_id),
     cause_id TEXT NOT NULL
 );
-PRAGMA user_version = 4;
+CREATE TABLE IF NOT EXISTS sleep_cycles (
+    cycle_id TEXT PRIMARY KEY,
+    decision_id TEXT NOT NULL REFERENCES inbox(receipt_id),
+    started_active_ms INTEGER NOT NULL,
+    due_active_ms INTEGER NOT NULL,
+    ended_active_ms INTEGER,
+    wake_reason TEXT,
+    started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    ended_at TEXT,
+    CHECK (due_active_ms > started_active_ms)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_open_sleep ON sleep_cycles ((1)) WHERE ended_active_ms IS NULL;
+PRAGMA user_version = 5;

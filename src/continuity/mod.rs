@@ -2,6 +2,7 @@
 mod budget;
 mod inspection;
 mod scheduler;
+mod sleep;
 use std::{
     collections::BTreeMap,
     fs::OpenOptions,
@@ -236,7 +237,7 @@ impl Store {
             let pool = connect(
                 &entry.path().join("life.sqlite"),
                 include_str!("life.sql"),
-                4,
+                5,
             )
             .await?;
             let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM identity")
@@ -422,7 +423,7 @@ impl Store {
         let dir = self.root.join("lives").join(&id);
         std::fs::create_dir_all(&dir)?;
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
-        let pool = connect(&dir.join("life.sqlite"), include_str!("life.sql"), 4).await?;
+        let pool = connect(&dir.join("life.sqlite"), include_str!("life.sql"), 5).await?;
         let creator = Creator {
             id: p.actor_id.clone(),
             display_name: p.display_name.clone(),
@@ -509,6 +510,7 @@ impl Store {
             .await?;
         sqlx::query("UPDATE inbox SET job_status = ?, claim_epoch = NULL WHERE job_status IN ('pending', 'processing')").bind(if target == "removed" {"cancelled"} else {"pending"}).execute(&mut *tx).await?;
         if target == "removed" {
+            Self::end_sleep(&mut tx, None, "removed").await?;
             sqlx::query("DELETE FROM scheduled_wakes")
                 .execute(&mut *tx)
                 .await?;
@@ -568,10 +570,15 @@ impl Store {
             json!({"sender_id": p.actor_id, "body": body, "receipt_id": receipt}),
         )
         .await?;
+        Self::end_sleep(&mut tx, Some(&receipt), "message").await?;
         Self::merge_first_wake(&mut tx, &receipt).await?;
         let value = json!({"receipt_id": receipt});
         save_command(&mut tx, &cid, &hash, &value).await?;
+        let updated = state(&mut tx).await?;
         tx.commit().await?;
+        if updated.epoch != life.epoch {
+            self.project(&updated).await?;
+        }
         Ok(value)
     }
     pub async fn claim(&self) -> Result<Option<Job>> {
@@ -590,6 +597,20 @@ impl Store {
             }
             tick(&mut tx, self.now()).await?;
             let life = state(&mut tx).await?;
+            if let Some((_, _, due)) = Self::open_sleep(&mut tx).await? {
+                if life.active_ms < due {
+                    continue;
+                }
+                Self::end_sleep(&mut tx, None, "completed").await?;
+                let updated = state(&mut tx).await?;
+                tx.commit().await?;
+                self.project(&updated).await?;
+                tx = pool.begin().await?;
+            }
+            let life = state(&mut tx).await?;
+            if life.status != "running" || Self::open_sleep(&mut tx).await?.is_some() {
+                continue;
+            }
             // Charge the full context reservation before any inference. No refunds:
             // a crash cannot prove how much work the provider performed.
             let reserved: i64 = sqlx::query_scalar(
@@ -612,7 +633,7 @@ impl Store {
                 // Host commits first. A crash may overcharge, but never creates
                 // unbudgeted inference. The life transaction remains the fence.
                 if !self.reserve_host_tokens(&reservation_id).await? {
-                    return Ok(None);
+                    continue;
                 }
                 sqlx::query("UPDATE inbox SET job_status = 'processing', claim_epoch = ? WHERE receipt_id = ?").bind(life.epoch).bind(&receipt).execute(&mut *tx).await?;
                 sqlx::query("INSERT INTO work_reservations (reservation_id, receipt_id, epoch, active_hour, reserved_tokens) VALUES (?, ?, ?, ?, ?)")
@@ -671,6 +692,9 @@ impl Store {
             }
             prompt["wake"] = json!({"kind": kind, "cause_id": cause});
         }
+        if let Some(sleep) = Self::latest_sleep(&mut tx, life.active_ms).await? {
+            prompt["sleep"] = sleep;
+        }
         let prompt = prompt.to_string();
         tx.commit().await?;
         Ok(crate::inference::Request {
@@ -680,7 +704,7 @@ impl Store {
             profile: crate::inference::Profile {
                 model: "scripted-fixture".into(),
                 revision: "scripted-v1".into(),
-                template_version: "visible-event-v2".into(),
+                template_version: "visible-event-v3".into(),
                 temperature: 0.0,
                 seed: 0,
                 context_tokens: self.config.context_tokens,
@@ -764,6 +788,12 @@ impl Store {
         if response.life_id != job.life_id || response.epoch != job.epoch as u64 {
             return Err(Error::Stale);
         }
+        if let Action::Sleep { duration_seconds } = response.decision.action
+            && (!(1..86400).contains(&duration_seconds)
+                || response.decision.next_wake_seconds.is_some())
+        {
+            return Err(Error::Invalid);
+        }
         if response
             .decision
             .next_wake_seconds
@@ -808,9 +838,9 @@ impl Store {
             epoch: life.epoch as u64,
             action: response.decision.action.clone(),
         };
-        // Waiting has no external effect; only the exact fixture send has assessed
+        // Waiting and sleeping have no external effect; only the fixture send has assessed
         // disclosure evidence. Model-authored claims never establish risk evidence.
-        let risk = if matches!(proposal.action, Action::Wait {})
+        let risk = if matches!(proposal.action, Action::Wait {} | Action::Sleep { .. })
             || proposal.action == crate::inference::fixture_decision(&life.creator_id).action
         {
             Risk::Clear
@@ -823,7 +853,7 @@ impl Store {
             epoch: life.epoch as u64,
             running: true,
             evaluator_available: true,
-            allowed_actions: [ActionKind::Send, ActionKind::Wait].into(),
+            allowed_actions: [ActionKind::Send, ActionKind::Wait, ActionKind::Sleep].into(),
             allowed_recipients: [life.creator_id.clone()].into(),
             blocked_recipients: Default::default(),
             evidence_ids: Default::default(),
@@ -852,6 +882,9 @@ impl Store {
         if allowed && let Action::Send { body, .. } = proposal.action {
             event(&mut tx, "message", "participant", &job.receipt_id, json!({"sender_id": life.id, "body": body, "receipt_id": job.receipt_id, "scripted": true})).await?;
         }
+        if allowed && let Action::Sleep { duration_seconds } = response.decision.action {
+            Self::start_sleep(&mut tx, &job.receipt_id, duration_seconds).await?;
+        }
         if allowed && let Some(seconds) = response.decision.next_wake_seconds {
             Self::schedule_wake(&mut tx, &job.receipt_id, seconds).await?;
         }
@@ -864,12 +897,16 @@ impl Store {
         .bind(serde_json::to_string(&response.usage)?)
         .execute(&mut *tx)
         .await?;
-        sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status) VALUES (?, 'scripted-v1', 'visible-event-v2', 'unavailable') ON CONFLICT(decision_id) DO NOTHING").bind(&job.receipt_id).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status) VALUES (?, 'scripted-v1', 'visible-event-v3', 'unavailable') ON CONFLICT(decision_id) DO NOTHING").bind(&job.receipt_id).execute(&mut *tx).await?;
         sqlx::query("UPDATE inbox SET job_status = 'done' WHERE receipt_id = ?")
             .bind(&job.receipt_id)
             .execute(&mut *tx)
             .await?;
+        let updated = state(&mut tx).await?;
         tx.commit().await?;
+        if updated.epoch != life.epoch {
+            self.project(&updated).await?;
+        }
         Ok(())
     }
     pub async fn events(&self, p: &Principal, id: &str, after: i64) -> Result<Vec<Event>> {

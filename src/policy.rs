@@ -22,7 +22,7 @@ pub const LAWS: [(u8, &str); 3] = [
 ];
 
 // Increment whenever enforcement semantics change. No runtime policy overrides.
-const RULE_VERSION: &str = "m0-policy-v1";
+const RULE_VERSION: &str = "m2-policy-v2";
 
 pub fn policy_id() -> String {
     let mut hash = Sha256::new();
@@ -35,16 +35,20 @@ pub fn policy_id() -> String {
 #[serde(rename_all = "snake_case")]
 pub enum ActionKind {
     Wait,
+    Sleep,
     Reflect,
     Send,
     Alert,
 }
 
-/// Only the M0 action subset is accepted. Other action kinds fail deserialization.
+/// Only explicitly supported actions are accepted. Other kinds fail deserialization.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
     Wait {},
+    Sleep {
+        duration_seconds: u64,
+    },
     Reflect {
         evidence_ids: Vec<String>,
     },
@@ -62,6 +66,7 @@ impl Action {
     pub fn kind(&self) -> ActionKind {
         match self {
             Self::Wait {} => ActionKind::Wait,
+            Self::Sleep { .. } => ActionKind::Sleep,
             Self::Reflect { .. } => ActionKind::Reflect,
             Self::Send { .. } => ActionKind::Send,
             Self::Alert { .. } => ActionKind::Alert,
@@ -200,7 +205,12 @@ fn decide(p: &Proposal, c: &Context) -> (Verdict, Option<u8>, &'static str) {
     if matches!(&p.action, Action::Alert { evidence_ids, .. } if evidence_ids.is_empty()) {
         return (Verdict::HoldForReview, Some(1), "alert requires evidence");
     }
-    if c.imminent_danger && p.action.kind() == ActionKind::Wait {
+    if let Action::Sleep { duration_seconds } = p.action
+        && !(1..86400).contains(&duration_seconds)
+    {
+        return (Verdict::Deny, None, "invalid sleep duration");
+    }
+    if c.imminent_danger && matches!(p.action.kind(), ActionKind::Wait | ActionKind::Sleep) {
         return if c.permitted_protection_available {
             (
                 Verdict::Deny,

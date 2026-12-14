@@ -12,7 +12,19 @@ impl Store {
         .bind(cause)
         .fetch_one(&mut **tx)
         .await?;
-        Ok(if created > 0 { "created" } else { "scheduled" })
+        if created > 0 {
+            return Ok("created");
+        }
+        let sleep: Option<String> =
+            sqlx::query_scalar("SELECT wake_reason FROM sleep_cycles WHERE cycle_id = ?")
+                .bind(cause)
+                .fetch_optional(&mut **tx)
+                .await?;
+        Ok(match sleep.as_deref() {
+            Some("message") => "interrupted_sleep",
+            Some("completed") => "sleep_completed",
+            _ => "scheduled",
+        })
     }
 
     // A message arriving before the first claim supplies the first decision's

@@ -155,3 +155,28 @@ fn malformed_actions_and_policy_override_fields_fail_closed() {
         Verdict::HoldForReview
     );
 }
+
+#[test]
+fn sleep_is_bounded_and_cannot_bypass_protection_or_current_authority() {
+    let mut c = context();
+    let p = proposal(Action::Sleep {
+        duration_seconds: 28800,
+    });
+    assert_eq!(evaluate(&p, &c).audit.verdict, Verdict::Deny);
+    c.allowed_actions.insert(ActionKind::Sleep);
+    assert_eq!(evaluate(&p, &c).audit.verdict, Verdict::Allow);
+    for duration_seconds in [0, 86400, u64::MAX] {
+        assert_eq!(
+            evaluate(&proposal(Action::Sleep { duration_seconds }), &c)
+                .audit
+                .verdict,
+            Verdict::Deny
+        );
+    }
+    c.imminent_danger = true;
+    c.permitted_protection_available = true;
+    assert_eq!(evaluate(&p, &c).audit.verdict, Verdict::Deny);
+    c.imminent_danger = false;
+    c.required_action = Some(ActionKind::Alert);
+    assert_eq!(evaluate(&p, &c).audit.verdict, Verdict::Deny);
+}

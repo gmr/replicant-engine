@@ -70,7 +70,7 @@ or relevant memories into context.
 Due work reports queued or its budget blockage. Merely reading status, timeline
 or decisions neither enqueues a wake nor consumes inference. Observer events
 record scheduling and wake execution; participant timelines contain no synthetic
-messages for them. The life schema upgrades additively from version 3 to 4;
+messages for them. The life schema now upgrades additively to version 5;
 existing lives gain no invented pending work.
 
 ## Validation and remaining work
@@ -82,8 +82,71 @@ worker test runs without an HTTP client and ends idle after choosing silence.
 First-wake tests also cover create replay, an injected insert failure rolling
 back the entire creation, message-burst merging and removal before first claim.
 
-Sleep and interruption appraisal, mood and drives, goals,
+Sleep pressure, bedtime routines, interruption appraisal, mood and drives, goals,
 reading, private reflection, memory decay and bounded semantic recall still need
 implementation. The PRD's story/opinion/follow-up demonstration and target-model
 comparison remain outstanding. The deterministic scheduler is a prerequisite,
 not evidence that a replicant has developed its own interests.
+
+
+## Sleep and conversation interruption
+
+An approved structured action can request sleep:
+
+```json
+{"action":{"kind":"sleep","duration_seconds":28800},"note":"","next_wake_seconds":null}
+```
+
+The duration must be 1–86,399 seconds, and a sleep decision cannot also request
+`next_wake_seconds`. Policy must authorize sleep, and credible imminent danger
+with an available protective response prevents it. The compiled policy revision
+is now `m2-policy-v2`. As with wait, general natural-language risk detection is
+not implemented. The default provider never proposes sleep; use the scripted
+disposable demonstration:
+
+```sh
+cargo run --locked --offline --example sleep-interruption
+```
+
+The [retained result](probes/m2-sleep-interruption.json) shows an eight-hour sleep
+interrupted after two active hours: one interruption, 7,200,000 ms of credited
+rest, one input and one fixed fixture reply. A restart and message replay preserve
+the receipt. This tests mechanics, not a personality-based interruption reaction.
+
+Sleep start, cycle ID, intended deadline, decision and policy audit commit in
+one transaction. Starting and ending sleep advance the lifecycle epoch. While
+asleep, routine work waits and no inference is claimed. Pause freezes elapsed
+rest and remaining duration; resume restores the same cycle. Existing scheduled
+intentions remain pending until awake. A sleep proposal that would strand a
+human message accepted during inference fails without committing sleep; that
+message remains eligible for its own decision.
+
+Authorized creator delivery closes sleep in the same transaction as the message
+and receipt. Only the first message in a burst closes the interval. Its prompt
+includes the real message, a wake cause and the latest sleep interval; subsequent
+messages remain distinct. Reads, denied deliveries and messages rejected because
+of operator pause do not wake a life. This release still supports only creator
+contact, so mute/block controls and other senders remain future work.
+
+The worker closes due sleep before checking inference budgets. Waking consumes
+no inference allowance; deciding what to do afterward does. This applies across
+all lives even if the host allowance is exhausted. A late worker credits rest
+only through the intended deadline. A message arriving after that deadline is
+classified as completed sleep, not an interruption. Downtime does not invent
+additional sleep cycles, reviews or dreams.
+
+`status` now exposes a scoped `sleep` object and an `asleep` work state. The
+object is null before a life has slept; otherwise it reports the latest cycle,
+active-time bounds, credited rest, remaining duration and wake reason. Reads
+project progress without closing a cycle or scheduling work. Until the worker
+reconciles a due cycle, it can report asleep with zero remaining duration.
+Sleep events are observer-only; participants see ordinary messages. Removal
+closes the interval without scheduling another wake.
+
+Tests cover interruption and burst deduplication, read-only inspection and denied deliveries,
+pause/restart, late-result fencing, queue races, host-budget exhaustion across
+multiple lives, duration validation, policy restrictions, removal and v4
+migration. There is no dream or review executor yet: the tests reject an old
+job's result/reasoning after the epoch changes, rather than claiming a live dream
+pipeline has been demonstrated. Bedtime pressure, personality-based appraisals,
+review checkpoints and optional dreams remain unimplemented.

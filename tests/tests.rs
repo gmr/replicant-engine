@@ -6,4 +6,5 @@ mod inference;
 mod policy;
 mod scheduler;
 mod seed;
+mod sleep;
 mod storage;
