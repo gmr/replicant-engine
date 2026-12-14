@@ -227,7 +227,7 @@ impl Provider for FixtureProvider {
             .get("creator_id")
             .and_then(|v| v.as_str())
             .ok_or(InferenceError::InvalidRequest)?;
-        let decision = if context.get("wake").is_some() {
+        let decision = if context.get("wake").is_some() && context.get("message").is_none() {
             Decision {
                 action: Action::Wait {},
                 note: String::new(),

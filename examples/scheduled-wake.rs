@@ -22,15 +22,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let life = store
         .create(&owner, "create", include_str!("mara.toml"), "UTC")
         .await?;
-    store
-        .deliver(
-            &owner,
-            &life.id,
-            "message",
-            "Take some time before deciding.",
-        )
-        .await?;
-    let job = store.claim().await?.ok_or("missing input")?;
+    let job = store.claim().await?.ok_or("missing first wake")?;
     let request = store.inference_request(&job).await?;
     let provider = ScriptedProvider::new([Script {
         life_id: life.id.clone(),

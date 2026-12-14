@@ -446,6 +446,7 @@ impl Store {
             .await?;
         sqlx::query("INSERT INTO lifecycle (life_id, lifecycle_status, epoch, last_tick_ms) VALUES (?, 'running', 0, ?)").bind(&id).bind(self.now()).execute(&mut *tx).await?;
         event(&mut tx, "created", "observer", &cid, json!({"creator_id": p.actor_id, "policy_id": policy::policy_id(), "creator_trusted": true})).await?;
+        Self::schedule_wake(&mut tx, &cid, 0).await?;
         let life = state(&mut tx).await?;
         tx.commit().await?;
         pools.insert(id, pool);
@@ -567,6 +568,7 @@ impl Store {
             json!({"sender_id": p.actor_id, "body": body, "receipt_id": receipt}),
         )
         .await?;
+        Self::merge_first_wake(&mut tx, &receipt).await?;
         let value = json!({"receipt_id": receipt});
         save_command(&mut tx, &cid, &hash, &value).await?;
         tx.commit().await?;
@@ -663,8 +665,11 @@ impl Store {
                 .await?;
         let mut prompt = json!({"laws": policy::LAWS, "identity": serde_json::from_str::<Value>(&visible)?, "creator_id": life.creator_id, "message": body});
         if let Some(cause) = wake {
-            prompt.as_object_mut().expect("object").remove("message");
-            prompt["wake"] = json!({"kind": "scheduled", "cause_id": cause});
+            let kind = Self::wake_kind(&mut tx, &cause).await?;
+            if body.is_empty() {
+                prompt.as_object_mut().expect("object").remove("message");
+            }
+            prompt["wake"] = json!({"kind": kind, "cause_id": cause});
         }
         let prompt = prompt.to_string();
         tx.commit().await?;
@@ -675,7 +680,7 @@ impl Store {
             profile: crate::inference::Profile {
                 model: "scripted-fixture".into(),
                 revision: "scripted-v1".into(),
-                template_version: "visible-message-v1".into(),
+                template_version: "visible-event-v2".into(),
                 temperature: 0.0,
                 seed: 0,
                 context_tokens: self.config.context_tokens,
@@ -859,7 +864,7 @@ impl Store {
         .bind(serde_json::to_string(&response.usage)?)
         .execute(&mut *tx)
         .await?;
-        sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status) VALUES (?, 'scripted-v1', 'visible-message-v1', 'unavailable') ON CONFLICT(decision_id) DO NOTHING").bind(&job.receipt_id).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status) VALUES (?, 'scripted-v1', 'visible-event-v2', 'unavailable') ON CONFLICT(decision_id) DO NOTHING").bind(&job.receipt_id).execute(&mut *tx).await?;
         sqlx::query("UPDATE inbox SET job_status = 'done' WHERE receipt_id = ?")
             .bind(&job.receipt_id)
             .execute(&mut *tx)

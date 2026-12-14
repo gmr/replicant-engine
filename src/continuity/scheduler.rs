@@ -2,6 +2,48 @@
 use super::*;
 
 impl Store {
+    pub(super) async fn wake_kind(
+        tx: &mut Transaction<'_, Sqlite>,
+        cause: &str,
+    ) -> Result<&'static str> {
+        let created: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM events WHERE event_kind = 'created' AND cause_id = ?",
+        )
+        .bind(cause)
+        .fetch_one(&mut **tx)
+        .await?;
+        Ok(if created > 0 { "created" } else { "scheduled" })
+    }
+
+    // A message arriving before the first claim supplies the first decision's
+    // context. Merge only the initial wake, never a later independent intention.
+    pub(super) async fn merge_first_wake(
+        tx: &mut Transaction<'_, Sqlite>,
+        receipt: &str,
+    ) -> Result<()> {
+        let cause: Option<String> = sqlx::query_scalar("SELECT cause_id FROM scheduled_wakes WHERE EXISTS (SELECT 1 FROM events WHERE event_kind = 'created' AND events.cause_id = scheduled_wakes.cause_id)")
+            .fetch_optional(&mut **tx).await?;
+        if let Some(cause) = cause {
+            sqlx::query("INSERT INTO wake_inputs (receipt_id, cause_id) VALUES (?, ?)")
+                .bind(receipt)
+                .bind(&cause)
+                .execute(&mut **tx)
+                .await?;
+            sqlx::query("DELETE FROM scheduled_wakes")
+                .execute(&mut **tx)
+                .await?;
+            event(
+                tx,
+                "wake",
+                "observer",
+                receipt,
+                json!({"kind": "created", "cause_id": cause, "merged_with_message": true}),
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
     pub(super) async fn schedule_wake(
         tx: &mut Transaction<'_, Sqlite>,
         cause: &str,
@@ -68,12 +110,13 @@ impl Store {
         sqlx::query("DELETE FROM scheduled_wakes")
             .execute(&mut **tx)
             .await?;
+        let kind = Self::wake_kind(tx, &cause).await?;
         event(
             tx,
             "wake",
             "observer",
             &receipt,
-            json!({"kind": "scheduled", "cause_id": cause}),
+            json!({"kind": kind, "cause_id": cause}),
         )
         .await?;
         Ok(())

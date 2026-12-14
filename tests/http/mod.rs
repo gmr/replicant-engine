@@ -185,6 +185,10 @@ async fn scopes_private_reasoning_and_sse_reconnect_remain_separate() {
     };
     let participant_token = store.issue_credential(&participant).await.unwrap();
     let other = store.create(&owner(), "other", SEED, "UTC").await.unwrap();
+    store
+        .transition(&owner(), &other.id, "pause-other", "paused")
+        .await
+        .unwrap();
     assert_eq!(
         call(
             &router,
@@ -374,6 +378,10 @@ async fn operational_views_enforce_scope_page_results_and_exclude_private_conten
         }
     }
     let other = store.create(&owner(), "other", SEED, "UTC").await.unwrap();
+    store
+        .transition(&owner(), &other.id, "pause-other", "paused")
+        .await
+        .unwrap();
     for suffix in ["status", "decisions"] {
         assert_eq!(
             call(

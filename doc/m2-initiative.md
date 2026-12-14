@@ -12,13 +12,30 @@ Run the disposable offline demonstration:
 cargo run --locked --offline --example scheduled-wake
 ```
 
-The script sends one initial input, chooses wait with a ten-second follow-up,
+The script creates a life without sending any message. Its first decision
+chooses wait with a ten-second follow-up,
 pauses at three active seconds, advances an hour while paused, reopens the store,
 resumes and advances the remaining seven seconds. The daemon worker consumes one
 wake and chooses wait without sending a message or scheduling another wake.
-The [retained result](probes/m2-scheduled-wake.json) reports two decisions, one
-input message, one wake and 65,536 reserved fixture byte tokens. Time is injected;
+The [retained result](probes/m2-first-wake.json) reports two decisions, zero
+messages, two wakes and 65,536 reserved fixture byte tokens. Time is injected;
 this measures durable behavior, not real-time latency or model initiative.
+
+## First decision
+
+Creation persists an immediate wake in the same life transaction as identity,
+creator contact and the creation journal entry. Replaying a create command does
+not schedule another wake. Existing lives are not given a retroactive first wake
+when reopened or upgraded. The current fixture chooses wait without a message;
+this is deterministic behavior, not a personality-based choice.
+
+If a permitted message arrives before the first wake is claimed, that delivery
+transaction merges the first wake into the message's decision. Its prompt includes
+both the real message and a `wake` with kind `created`. Every distinct message is
+retained and an idempotent retry does not duplicate the wake. A first wake already
+claimed is kept separate from subsequent messages. Later scheduled follow-ups
+are never cancelled by this merge. Pause, removal and budget exhaustion work the
+same way for initial and later wakes.
 
 ## Scheduling contract
 
@@ -43,7 +60,8 @@ reservation, epoch and attempt fencing as an incoming message. Recovery reuses
 its receipt instead of generating another wake. Coalescing does not discard
 human messages.
 
-Scheduled prompts contain a `wake` object with kind and causal decision ID, not
+Scheduled prompts contain a `wake` object with kind and causal decision ID (or
+creation command ID for first wakes), not
 a fabricated human message. Numeric seed traits, private decision notes and
 reasoning remain absent. This slice does not yet retrieve the previous decision
 or relevant memories into context.
@@ -61,8 +79,10 @@ Automated tests cover pause/restart timing, read-only inspection, duplicate
 completion, coalescing, interrupted claims, stale-result rejection, invalid and
 unapproved scheduling, removal, queue and budget pressure, and v3 migration. The
 worker test runs without an HTTP client and ends idle after choosing silence.
+First-wake tests also cover create replay, an injected insert failure rolling
+back the entire creation, message-burst merging and removal before first claim.
 
-First-wake creation, sleep and interruption appraisal, mood and drives, goals,
+Sleep and interruption appraisal, mood and drives, goals,
 reading, private reflection, memory decay and bounded semantic recall still need
 implementation. The PRD's story/opinion/follow-up demonstration and target-model
 comparison remain outstanding. The deterministic scheduler is a prerequisite,

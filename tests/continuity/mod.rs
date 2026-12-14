@@ -584,7 +584,7 @@ async fn operational_status_is_read_only_and_tracks_active_budget_windows() {
     let observer = scoped(&life.id, Role::Observer);
     assert_eq!(
         store.inspect_status(&observer, &life.id).await.unwrap()["work_state"],
-        "idle"
+        "queued"
     );
     store
         .deliver(&owner(), &life.id, "m", "hello")

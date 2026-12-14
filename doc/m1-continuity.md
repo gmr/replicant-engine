@@ -161,12 +161,12 @@ receipt survived, and history contained exactly one input, one reply and one
 reply policy audit. A pseudo-terminal run authenticated the TUI, rendered Mara
 in the list and exited normally. This is a local observation, not a general
 latency guarantee. The provider/budget extension adds recovery, exhaustion,
-invalid-output, schema upgrade and host-budget tests; all 50 Rust tests and six
+invalid-output, schema upgrade and host-budget tests; all 54 Rust tests and six
 offline Python tests pass, along with formatting and Clippy with warnings denied.
 
 The worker runs one fixture at a time, rotates eligible life claims and bounds
 each inbox at 64 pending/processing inputs by default. Request bodies and pages are bounded.
-Policy evidence for arbitrary proposals, first-wake scheduling,
+Policy evidence for arbitrary proposals,
 richer contact/thread controls, reasoning retention automation, migration/backup tooling and launchd
 integration remain M1/later work. The TUI is deliberately a small HTTP client,
 not the final participant/observer experience. Model support is not blocking any

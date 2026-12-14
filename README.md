@@ -31,7 +31,7 @@ continuity testable independently of model support. The [M1 guide](doc/m1-contin
 has the run commands, protocol, guarantees and remaining work. The
 [M0 report](doc/m0-feasibility.md) retains model compatibility measurements; the
 Swift MLX probe is separate from the daemon. The [scheduler slice](doc/m2-initiative.md) supports durable self-scheduled
-follow-ups and an explicit wait decision. External effects, first wakes, sleep,
+follow-ups, atomic first wakes and an explicit wait decision. External effects, sleep,
 reading and memory-driven initiative remain unimplemented.
 
 ```sh

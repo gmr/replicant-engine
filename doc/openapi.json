@@ -160,7 +160,8 @@
         },
         "x-roles": [
           "operator"
-        ]
+        ],
+        "description": "Atomically creates identity, creator contact and an immediate first wake. Idempotent replay does not enqueue another wake. The worker consumes the wake subject to lifecycle state and budgets."
       }
     },
     "/v1/replicants/{id}": {
