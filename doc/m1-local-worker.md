@@ -128,9 +128,9 @@ environment isolation and configured daemon execution. Launcher tests require
 complete byte verification before execution. The native worker has been compiled
 against the pinned runtime and exercised with the live synthetic probe.
 
-The engine's broader harm/disclosure evaluator is still incomplete. Arbitrary
-messages remain held; only previously assessed fixture text and approved exact
-snapshots can cross social boundaries. Reading, private writing, sleep and the
+Direct model-written creator replies are available with a separately configured
+reviewer. Broader social messaging remains restricted to established paths.
+[Live creator chat setup](creator-chat.md) Reading, private writing, sleep and the
 other implemented typed actions still pass their existing host-side checks.
 Images and native private reasoning capture are not exposed by this initial
 provider. General schema reliability, sustained operation, paired experiments

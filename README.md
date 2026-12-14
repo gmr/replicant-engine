@@ -140,7 +140,7 @@ TUI. Its decisions are scripted. The new live provider has a separate synthetic
 transport check; this reading demonstration remains a fixture-based acceptance run. See the [PRD coverage table](doc/m2-testing.md#what-this-covers) for
 implemented behavior and remaining requirements.
 
-Validation: 218 Rust tests, seventeen Python probe tests, fourteen disposable
+Validation: 219 Rust tests, seventeen Python probe tests, fourteen disposable
 `just acceptance` demonstrations, and the earlier daemon/TUI smoke test covering
 crash recovery, search and source revocation. Retained results are linked from
 the [testing guide](doc/m2-testing.md).
@@ -171,8 +171,9 @@ Unsent drafts and retry IDs last only for this session.
 F4 shows or hides life activity for operators and observers. “Thinking…” means
 the selected life is processing work, which may be unrelated to your message.
 Private reasoning is excluded. Chat shows delivered messages only. The scripted
-provider acknowledges messages. General model-authored replies are still held
-by the existing outbound policy, so a live life may appear silent.
+provider acknowledges messages. To enable model-written replies to the creator,
+configure a generation model and a separate reply reviewer.
+[Live creator chat setup](doc/creator-chat.md)
 
 For remote inference, see [Using Basalt](doc/basalt.md).
 

@@ -346,7 +346,10 @@ impl Store {
     ) -> Result<crate::inference::Request> {
         let base = self.inference_request(job).await?;
         let prompt: Value = serde_json::from_str(&base.prompt)?;
-        if prompt.get("sleep_review").is_some() || prompt.get("dream_task").is_some() {
+        if prompt.get("sleep_review").is_some()
+            || prompt.get("dream_task").is_some()
+            || prompt.get("creator_chat").is_some()
+        {
             return Ok(base);
         }
         let query = prompt["message"]

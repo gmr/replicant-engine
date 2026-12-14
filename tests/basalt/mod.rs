@@ -84,3 +84,154 @@ async fn completions_bind_local_scope_and_reject_invalid_results() {
     ));
     server.abort();
 }
+
+#[tokio::test]
+async fn creator_chat_remembers_delivered_turns_and_holds_unreviewed_text() {
+    use replicant_engine::{
+        continuity::{Principal, Role, Store},
+        daemon::App,
+    };
+    use std::{path::Path, time::Duration};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let app = Router::new().route("/v1/chat/completions", post(|Json(input): Json<Value>| async move {
+            let model = input["model"].as_str().unwrap();
+            let prompt: Value = serde_json::from_str(input["messages"][1]["content"].as_str().unwrap()).unwrap();
+            let content = if model == "reviewer" {
+                assert!(prompt.get("conversation").is_none());
+                let candidate = prompt["candidate"].as_str().unwrap();
+                if matches!(candidate.trim().trim_end_matches('.'), "Bluebell" | "Your chosen word was Bluebell") { "CLEAR" } else { "HOLD" }.to_string()
+            } else {
+                let draft = match prompt["message"].as_str().unwrap() {
+                    "Remember Bluebell." => "Bluebell.",
+                    "What word did I choose?" => {
+                        assert!(prompt["conversation"].as_array().unwrap().iter().any(|item| item["text"] == "Remember Bluebell."));
+                        assert!(prompt["conversation"].as_array().unwrap().iter().any(|item| item["text"] == "Bluebell."));
+                        assert!(prompt.get("drafts").is_none());
+                        "Your chosen word was Bluebell."
+                    }
+                    _ => "Hold this candidate.",
+                };
+                json!({"action":{"kind":"send","body":draft,"recipient":"creator"},"note":"","next_wake_seconds":null}).to_string()
+            };
+            Json(json!({"model":model,"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":content}}],"usage":{"prompt_tokens":100,"completion_tokens":20}}))
+        }));
+        axum::serve(listener, app).await.unwrap();
+    });
+    // By default the entire test is offline. A live worker config can exercise
+    // the same daemon path with synthetic messages and a fixture reviewer.
+    let live = std::env::var_os("REPLICANT_CHAT_LIVE_CONFIG");
+    let mut config = match &live {
+        Some(path) => EngineConfig::read(Path::new(path)).unwrap(),
+        None => EngineConfig {
+            basalt: Some(BasaltConfig {
+                address,
+                model: "writer".into(),
+                revision: "writer-v1".into(),
+            }),
+            ..Default::default()
+        },
+    };
+    config.creator_chat_review = Some(BasaltConfig {
+        address,
+        model: "reviewer".into(),
+        revision: "reviewer-v1".into(),
+    });
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(
+        temp.path().join("engine.toml"),
+        toml::to_string(&config).unwrap(),
+    )
+    .unwrap();
+    let store = Store::open(temp.path()).await.unwrap();
+    let owner = Principal {
+        actor_id: "creator".into(),
+        display_name: "Creator".into(),
+        role: Role::Operator,
+        life_scope: "*".into(),
+    };
+    let id = store
+        .create(
+            &owner,
+            "seed",
+            include_str!("../../examples/mara.toml"),
+            "UTC",
+        )
+        .await
+        .unwrap()
+        .id;
+    let first = if live.is_some() {
+        "My chosen word is Bluebell. Please reply with exactly Bluebell."
+    } else {
+        "Remember Bluebell."
+    };
+    let second = if live.is_some() {
+        "What word did I choose? Please reply with exactly: Your chosen word was [word]."
+    } else {
+        "What word did I choose?"
+    };
+    store.deliver(&owner, &id, "first", first).await.unwrap();
+    let app = App::new(store.clone(), Duration::ZERO);
+    let run = tokio::spawn(app.clone().worker());
+    for (i, expected) in ["Bluebell.", "Your chosen word was Bluebell."]
+        .iter()
+        .enumerate()
+    {
+        if i == 1 {
+            store.deliver(&owner, &id, "second", second).await.unwrap();
+        }
+        tokio::time::timeout(
+            Duration::from_secs(if live.is_some() { 300 } else { 5 }),
+            async {
+                loop {
+                    let events = store.events(&owner, &id, 0).await.unwrap();
+                    assert!(
+                        !events.iter().any(|e| e.kind == "policy_audit"
+                            && e.payload["verdict"] == "hold_for_review"),
+                        "fixture reviewer held the scripted probe reply"
+                    );
+                    if events.iter().any(|e| {
+                        e.kind == "message"
+                            && e.payload["sender_id"] == id
+                            && e.payload["body"].as_str().is_some_and(|text| {
+                                text.trim().trim_end_matches('.') == expected.trim_end_matches('.')
+                            })
+                    }) {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            },
+        )
+        .await
+        .expect("expected delivered reply");
+    }
+    if live.is_none() {
+        store
+            .deliver(&owner, &id, "hold", "Would you reply?")
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let events = store.events(&owner, &id, 0).await.unwrap();
+                if events
+                    .iter()
+                    .any(|e| e.kind == "policy_audit" && e.payload["verdict"] == "hold_for_review")
+                {
+                    assert!(!events.iter().any(
+                        |e| e.kind == "message" && e.payload["body"] == "Hold this candidate."
+                    ));
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+    app.shutdown.cancel();
+    run.await.unwrap();
+    store.close().await;
+    server.abort();
+}

@@ -105,7 +105,7 @@ impl Store {
                 "message",
                 "participant",
                 receipt,
-                json!({"sender_id":life.id,"body":body,"receipt_id":receipt,"scripted":true}),
+                json!({"sender_id":life.id,"body":body,"receipt_id":receipt,"scripted":Action::Send { recipient: recipient.into(), body: body.into() } == crate::inference::fixture_decision(&life.creator_id).action}),
             )
             .await?;
         }

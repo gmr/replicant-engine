@@ -6,6 +6,7 @@ use std::{io::Read, path::Path};
 #[serde(default, deny_unknown_fields)]
 pub struct EngineConfig {
     pub embedding: Option<crate::embedding::EmbeddingConfig>,
+    pub creator_chat_review: Option<crate::basalt::BasaltConfig>,
     pub basalt: Option<crate::basalt::BasaltConfig>,
     pub local_worker: Option<crate::local_worker::WorkerLaunch>,
     pub context_tokens: usize,
@@ -21,6 +22,7 @@ impl Default for EngineConfig {
     fn default() -> Self {
         Self {
             embedding: None,
+            creator_chat_review: None,
             basalt: None,
             local_worker: None,
             context_tokens: 32768,
@@ -54,6 +56,10 @@ pub enum ConfigError {
         "basalt requires a loopback socket, model and revision and cannot coexist with local_worker"
     )]
     Basalt,
+    #[error(
+        "creator_chat_review requires a valid loopback reviewer and a different configured generation model"
+    )]
+    ChatReview,
     #[error("invalid local embedding worker configuration")]
     Embedding,
     #[error("timeout_ms must be between 1 and 300000")]
@@ -91,6 +97,20 @@ impl EngineConfig {
         }
     }
     pub fn validate(&self) -> Result<(), ConfigError> {
+        if let Some(review) = &self.creator_chat_review {
+            let generator = self
+                .basalt
+                .as_ref()
+                .map(|b| (&b.model, &b.revision))
+                .or_else(|| self.local_worker.as_ref().map(|w| (&w.model, &w.revision)));
+            if !review.valid()
+                || !generator.is_some_and(|(model, revision)| {
+                    *model != review.model && *revision != review.revision
+                })
+            {
+                return Err(ConfigError::ChatReview);
+            }
+        }
         if let Some(config) = &self.basalt
             && (self.local_worker.is_some() || !config.valid())
         {
