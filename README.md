@@ -72,7 +72,10 @@ items and remove low-rated items from ordinary recall. Interrupted reviews retai
 pending work for the next cycle. `status` shows review state; `memories` shows
 short- and long-term stages. Optional dreams run as separate bounded sleep tasks;
 remembered fragments enter waking recall with dream provenance and cannot count
-as independent evidence. Dreams do not yet inspire creative drafts or mood changes.
+as independent evidence. [Private drafts](doc/m5-writing.md) can now be inspired
+by a remembered dream and revised after restart, retaining immutable parents and
+source restrictions. Use `drafts` and `draft <id>` in the TUI. Sharing, richer
+creative goals and dream-derived mood changes remain pending.
 Stable personality and drive sensitivities remain fixed. [Durable reading goals](doc/m2-goals.md)
 now preserve intentions across restarts, verify later-read completion and support
 abandonment and expiry; inspect them with `goals` in the TUI.
@@ -207,7 +210,8 @@ tooling still outstanding. M2 has runnable scheduling, sleep interruption and
 reading/memory slices, reading goals, and appraised mood and current curiosity;
 other drives, semantic recall, general planning and model initiative remain. M3
 has runnable sleep reviews, staged recall and optional dreams; self-image and
-graph projection remain. M4–M6 are planned with supporting foundations only. None of
+graph projection remain. M5 has an initial private-writing slice; research,
+sharing, the remaining social work and M6 evaluation remain outstanding. None of
 M1–M6 is being treated as a completed milestone.
 
 Multi-host scheduling, public network access, training, arbitrary plugins,

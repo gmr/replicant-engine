@@ -705,3 +705,57 @@ fn read_only_search_remains_available_when_uncertain_mutations_fill_tui_history(
     assert_eq!(history.summary().as_array().unwrap().len(), 64);
     assert!(history.retry(&request.key).is_err());
 }
+
+#[tokio::test]
+async fn draft_views_are_scoped_read_only_and_hide_provider_notes() {
+    let (_dir, store, token, _app, router, id) = fixture().await;
+    let job = store.claim().await.unwrap().unwrap();
+    store.finish_response(&job, replicant_engine::inference::Response {
+        life_id: id.clone(), epoch: job.epoch as u64,
+        decision: serde_json::from_value(json!({"action": {"kind": "create", "title": "Private draft", "body": "DRAFT_CANARY", "inspirations": []}, "note": "SECRET_PROVIDER_NOTE", "next_wake_seconds": null})).unwrap(),
+        usage: replicant_engine::inference::Usage {input_tokens: 1, output_tokens: 1},
+    }).await.unwrap();
+    let observer = store
+        .issue_credential(&Principal {
+            role: Role::Observer,
+            life_scope: id.clone(),
+            ..owner()
+        })
+        .await
+        .unwrap();
+    let other = store
+        .issue_credential(&Principal {
+            role: Role::Observer,
+            life_scope: uuid::Uuid::new_v4().to_string(),
+            ..owner()
+        })
+        .await
+        .unwrap();
+    let participant = store
+        .issue_credential(&Principal {
+            role: Role::Participant,
+            life_scope: id.clone(),
+            ..owner()
+        })
+        .await
+        .unwrap();
+    let before = store.get(&owner(), &id).await.unwrap().sequence;
+    for path in [
+        format!("/v1/replicants/{id}/drafts"),
+        format!("/v1/replicants/{id}/drafts/{}", job.receipt_id),
+    ] {
+        for credential in [&token, &observer] {
+            let (status, body) = call(&router, "GET", &path, credential, "", Value::Null).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(body["items"][0]["body"], "DRAFT_CANARY");
+            assert!(!body.to_string().contains("SECRET_PROVIDER_NOTE"));
+        }
+        for credential in [&other, &participant] {
+            let (status, body) = call(&router, "GET", &path, credential, "", Value::Null).await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+            assert!(!body.to_string().contains("DRAFT_CANARY"));
+        }
+    }
+    assert_eq!(store.get(&owner(), &id).await.unwrap().sequence, before);
+    store.close().await;
+}

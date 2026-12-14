@@ -223,4 +223,24 @@ CREATE TABLE IF NOT EXISTS dream_sources (
     encounter_id TEXT NOT NULL REFERENCES encounters(encounter_id),
     PRIMARY KEY (dream_id, encounter_id)
 );
-PRAGMA user_version = 14;
+CREATE TABLE IF NOT EXISTS drafts (
+    draft_id TEXT PRIMARY KEY REFERENCES inbox(receipt_id),
+    latest_revision TEXT NOT NULL,
+    created_active_ms INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS draft_revisions (
+    revision TEXT PRIMARY KEY,
+    draft_id TEXT NOT NULL REFERENCES drafts(draft_id),
+    parent_revision TEXT REFERENCES draft_revisions(revision),
+    decision_id TEXT NOT NULL UNIQUE REFERENCES inbox(receipt_id),
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    inspirations TEXT NOT NULL,
+    active_ms INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS draft_sources (
+    revision TEXT NOT NULL REFERENCES draft_revisions(revision),
+    encounter_id TEXT NOT NULL REFERENCES encounters(encounter_id),
+    PRIMARY KEY (revision, encounter_id)
+);
+PRAGMA user_version = 15;

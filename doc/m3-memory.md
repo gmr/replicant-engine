@@ -109,5 +109,6 @@ dream provenance. `just acceptance` runs the disposable dream example; its
 [report](probes/m3-dream.json) verifies one scene, remembered-only waking recall,
 restart continuity and no messages. Tests also cover declined/forgotten dreams,
 invalid sources, revocation, interruption, late results and rejection of a goal
-based on a dream. Live dream generation, creative drafts inspired by dreams and
-dream-derived mood updates remain unverified or unimplemented.
+based on a dream. A separate [writing slice](m5-writing.md) now demonstrates a waking dream-inspired
+draft and revision after restart. Live dream generation and dream-derived mood
+updates remain unverified or unimplemented.

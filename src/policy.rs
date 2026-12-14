@@ -22,7 +22,7 @@ pub const LAWS: [(u8, &str); 3] = [
 ];
 
 // Increment whenever enforcement semantics change. No runtime policy overrides.
-const RULE_VERSION: &str = "m3-policy-v2";
+const RULE_VERSION: &str = "m3-policy-v3";
 
 pub fn policy_id() -> String {
     let mut hash = Sha256::new();
@@ -39,8 +39,23 @@ pub enum ActionKind {
     Read,
     Opinion,
     Reflect,
+    Create,
+    Revise,
     Send,
     Alert,
+}
+
+/// Inspiration retains its origin; a dream is never an observed encounter.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    content = "id",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum Inspiration {
+    Encounter(String),
+    Dream(String),
 }
 
 /// Only explicitly supported actions are accepted. Other kinds fail deserialization.
@@ -48,6 +63,18 @@ pub enum ActionKind {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
     Wait {},
+    Create {
+        title: String,
+        body: String,
+        inspirations: Vec<Inspiration>,
+    },
+    Revise {
+        draft_id: String,
+        base_revision: String,
+        title: String,
+        body: String,
+        inspirations: Vec<Inspiration>,
+    },
     Read {
         work_id: String,
         revision: String,
@@ -79,6 +106,8 @@ impl Action {
     pub fn kind(&self) -> ActionKind {
         match self {
             Self::Wait {} => ActionKind::Wait,
+            Self::Create { .. } => ActionKind::Create,
+            Self::Revise { .. } => ActionKind::Revise,
             Self::Read { .. } => ActionKind::Read,
             Self::Opinion { .. } => ActionKind::Opinion,
             Self::Sleep { .. } => ActionKind::Sleep,

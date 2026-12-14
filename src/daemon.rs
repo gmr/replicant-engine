@@ -188,6 +188,8 @@ pub fn router(app: App) -> Router {
         .route("/v1/replicants/{id}/library/{work}", axum::routing::delete(revoke_work))
         .route("/v1/replicants/{id}/memories", get(memories))
         .route("/v1/replicants/{id}/goals", get(goals))
+        .route("/v1/replicants/{id}/drafts", get(drafts))
+        .route("/v1/replicants/{id}/drafts/{draft}", get(draft_revisions))
         .route("/v1/replicants/{id}/search", post(search_memories))
         .route("/v1/threads/{id}/messages", post(deliver).get(timeline))
         .route("/v1/events", get(stream))
@@ -425,6 +427,24 @@ async fn memories(State(app): State<App>, Path(id): Path<String>, headers: Heade
             .inspect_memories(&principal(&app, &headers).await?, &id, None)
             .await?,
     )
+}
+async fn drafts(State(app): State<App>, Path(id): Path<String>, headers: HeaderMap) -> ApiResult {
+    Ok(Json(
+        app.store
+            .inspect_drafts(&principal(&app, &headers).await?, &id, None)
+            .await?,
+    ))
+}
+async fn draft_revisions(
+    State(app): State<App>,
+    Path((id, draft)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> ApiResult {
+    Ok(Json(
+        app.store
+            .inspect_drafts(&principal(&app, &headers).await?, &id, Some(&draft))
+            .await?,
+    ))
 }
 async fn goals(State(app): State<App>, Path(id): Path<String>, headers: HeaderMap) -> ApiResult {
     value(

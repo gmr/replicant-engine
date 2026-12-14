@@ -1174,6 +1174,110 @@
           }
         }
       }
+    },
+    "/v1/replicants/{id}/drafts": {
+      "get": {
+        "summary": "Inspect latest private drafts without waking the life",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "x-roles": [
+          "operator",
+          "observer"
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "403": {
+            "description": "Scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/work"
+          },
+          "409": {
+            "description": "Idempotency or immutable revision conflict"
+          },
+          "429": {
+            "description": "Collection limit reached"
+          }
+        },
+        "description": "Latest revision of each draft, at most 32. Observer/operator only. Source revocation removes restricted drafts from this view. Reads do not create events or reinforce recall."
+      }
+    },
+    "/v1/replicants/{id}/drafts/{draft}": {
+      "get": {
+        "summary": "Inspect immutable private draft revisions",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "draft",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [
+          "operator",
+          "observer"
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "403": {
+            "description": "Scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/work"
+          },
+          "409": {
+            "description": "Idempotency or immutable revision conflict"
+          },
+          "429": {
+            "description": "Collection limit reached"
+          }
+        },
+        "description": "At most 16 revisions of the named draft, newest first. Unknown draft IDs return an empty list. Same source and scope restrictions as the latest-drafts view."
+      }
     }
   },
   "components": {
@@ -2381,6 +2485,107 @@
           },
           "rule_version": {
             "const": "dream-v1"
+          }
+        }
+      },
+      "Inspiration": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "id"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "encounter",
+              "dream"
+            ]
+          },
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "DraftRevision": {
+        "type": "object",
+        "required": [
+          "draft_id",
+          "revision",
+          "parent_revision",
+          "title",
+          "body",
+          "inspirations",
+          "active_ms",
+          "audience",
+          "origin",
+          "independent_evidence"
+        ],
+        "properties": {
+          "draft_id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "parent_revision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "inspirations": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "$ref": "#/components/schemas/Inspiration"
+            }
+          },
+          "active_ms": {
+            "type": "integer"
+          },
+          "audience": {
+            "const": "private"
+          },
+          "origin": {
+            "const": "authored_draft"
+          },
+          "independent_evidence": {
+            "const": false
+          }
+        }
+      },
+      "DraftResults": {
+        "type": "object",
+        "required": [
+          "items",
+          "audience",
+          "limit"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "$ref": "#/components/schemas/DraftRevision"
+            }
+          },
+          "audience": {
+            "const": "private"
+          },
+          "limit": {
+            "const": 32
           }
         }
       }

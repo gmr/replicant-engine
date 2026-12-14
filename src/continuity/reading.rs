@@ -309,6 +309,9 @@ impl Store {
         action: &Action,
     ) -> Result<Option<Vec<String>>> {
         match action {
+            Action::Create { .. } | Action::Revise { .. } => Ok(Self::draft_proposal(tx, action)
+                .await?
+                .map(|(_, _, sources)| sources)),
             Action::Reflect { evidence_ids, body } => {
                 if body.trim().is_empty()
                     || body.len() > 2048
@@ -374,6 +377,9 @@ impl Store {
     ) -> Result<()> {
         let life = state(tx).await?;
         match action {
+            Action::Create { .. } | Action::Revise { .. } => {
+                Self::commit_draft(tx, receipt, action).await?;
+            }
             Action::Reflect { evidence_ids, body } => {
                 sqlx::query(
                     "INSERT INTO reflections (reflection_id, body, active_ms) VALUES (?, ?, ?)",

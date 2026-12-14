@@ -169,9 +169,24 @@ async fn dream_recall_is_imagined_only_after_waking_and_cannot_establish_a_goal(
         Err(Error::Invalid)
     ));
     store
-        .finish_response(&wake, response(&wake, Action::Wait {}))
+        .finish_response(
+            &wake,
+            response(
+                &wake,
+                Action::Create {
+                    title: "The changing ending".into(),
+                    body: "An imagined ending became a private story.".into(),
+                    inspirations: vec![replicant_engine::policy::Inspiration::Dream(
+                        job.receipt_id.clone(),
+                    )],
+                },
+            ),
+        )
         .await
         .unwrap();
+    let draft = store.inspect_drafts(&owner(), &id, None).await.unwrap();
+    assert_eq!(draft["items"][0]["inspirations"][0]["kind"], "dream");
+    assert_eq!(draft["items"][0]["independent_evidence"], false);
     let memories = store
         .inspect_memories(&owner(), &id, Some("endings"))
         .await
