@@ -57,6 +57,7 @@ impl Provider for ReadingProvider {
         let mut decision = Decision {
             goal: None,
             appraisal: None,
+            interruption: None,
             action: Action::Wait {},
             note: String::new(),
             next_wake_seconds: None,

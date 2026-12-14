@@ -167,4 +167,11 @@ CREATE TABLE IF NOT EXISTS rest (
 );
 INSERT OR IGNORE INTO rest (life_id, pressure, updated_active_ms)
 SELECT life_id, 0.0, active_ms FROM identity JOIN lifecycle USING (life_id);
-PRAGMA user_version = 10;
+CREATE TABLE IF NOT EXISTS interruption_appraisals (
+    cycle_id TEXT PRIMARY KEY REFERENCES sleep_cycles(cycle_id),
+    decision_id TEXT NOT NULL UNIQUE REFERENCES inbox(receipt_id),
+    welcome REAL NOT NULL CHECK (welcome BETWEEN -1 AND 1),
+    active_ms INTEGER NOT NULL,
+    inputs TEXT NOT NULL
+);
+PRAGMA user_version = 11;

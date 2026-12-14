@@ -241,7 +241,7 @@ impl Store {
             let pool = connect(
                 &entry.path().join("life.sqlite"),
                 include_str!("life.sql"),
-                10,
+                11,
             )
             .await?;
             let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM identity")
@@ -427,7 +427,7 @@ impl Store {
         let dir = self.root.join("lives").join(&id);
         std::fs::create_dir_all(&dir)?;
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
-        let pool = connect(&dir.join("life.sqlite"), include_str!("life.sql"), 10).await?;
+        let pool = connect(&dir.join("life.sqlite"), include_str!("life.sql"), 11).await?;
         let creator = Creator {
             id: p.actor_id.clone(),
             display_name: p.display_name.clone(),
@@ -723,6 +723,11 @@ impl Store {
         }
         let rest = Self::rest_snapshot(&mut tx, active_now).await?;
         prompt["felt_state"]["rest"] = rest["felt"].clone();
+        if let Some(interruption) =
+            Self::interruption_context(&mut tx, &job.receipt_id, active_now).await?
+        {
+            prompt["interruption"] = interruption;
+        }
         prompt["goals"] = Value::Array(Self::goal_records(&mut tx, active_now, true).await?);
         let prompt = prompt.to_string();
         tx.commit().await?;
@@ -733,7 +738,7 @@ impl Store {
             profile: crate::inference::Profile {
                 model: "scripted-fixture".into(),
                 revision: "scripted-v1".into(),
-                template_version: "visible-event-v7".into(),
+                template_version: "visible-event-v8".into(),
                 temperature: 0.0,
                 seed: 0,
                 context_tokens: self.config.context_tokens,
@@ -927,6 +932,9 @@ impl Store {
             event(&mut tx, "message", "participant", &job.receipt_id, json!({"sender_id": life.id, "body": body, "receipt_id": job.receipt_id, "scripted": true})).await?;
         }
         if allowed {
+            if let Some(appraisal) = &response.decision.interruption {
+                Self::apply_interruption(&mut tx, &job.receipt_id, appraisal).await?;
+            }
             if let Some(goal) = &response.decision.goal {
                 Self::apply_goal(&mut tx, &job.receipt_id, goal).await?;
             }
@@ -950,7 +958,7 @@ impl Store {
         .bind(serde_json::to_string(&response.usage)?)
         .execute(&mut *tx)
         .await?;
-        sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status) VALUES (?, 'scripted-v1', 'visible-event-v7', 'unavailable') ON CONFLICT(decision_id) DO NOTHING").bind(&job.receipt_id).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status) VALUES (?, 'scripted-v1', 'visible-event-v8', 'unavailable') ON CONFLICT(decision_id) DO NOTHING").bind(&job.receipt_id).execute(&mut *tx).await?;
         sqlx::query("UPDATE inbox SET job_status = 'done' WHERE receipt_id = ?")
             .bind(&job.receipt_id)
             .execute(&mut *tx)

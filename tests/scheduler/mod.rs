@@ -22,6 +22,7 @@ fn response(job: &Job, seconds: Option<u64>) -> Response {
         decision: Decision {
             goal: None,
             appraisal: None,
+            interruption: None,
             action: Action::Wait {},
             note: "private note".into(),
             next_wake_seconds: seconds,

@@ -185,11 +185,34 @@ Starting and ending sleep anchor the projection in the same fenced transaction.
 An interruption credits only elapsed sleep. Time after the intended deadline is
 awake time even if the host has not processed the wake yet. Pause contributes no
 active time. Read-only status calculates the projection without writing events;
-model prompt `visible-event-v7` receives only rested/tired/exhausted in felt state.
+model prompt receives only rested/tired/exhausted in felt state.
 Existing stores initialize an anchor at their last recorded active time without
 inventing historical pressure. Restart preserves an existing anchor.
 
 The integration suite tests a sixteen-hour awake interval, a two-hour interrupted
 sleep, a paused restart, silent return to six hours of sleep, an overdue wake and
-migration from schema 9. Bedtime tendencies and personality-shaped interruption
-appraisal are still outstanding.
+migration from schema 9. Bedtime tendencies are still outstanding.
+
+### Interruption appraisal
+
+Life schema 11 and prompt `visible-event-v8` add a bounded interruption context
+only for the message which actually woke the life. It contains credited rest,
+remaining intended sleep, qualitative current rest and mood, and social/routine
+pull derived from personality coordinates. Numeric traits and type codes remain
+private. This version uses the immutable starting personality; learned personality
+changes and relationship inputs are not implemented yet.
+
+The provider may attach `interruption: {cycle_id, welcome}` to its decision,
+where welcome is finite and within [-1, 1]. The engine verifies that the current
+input interrupted exactly that cycle and stores at most one appraisal per cycle,
+atomically with the accepted action. The observer-only `interruption_appraised`
+event records the provider rating and commit-time context separately from the
+human message. It does not change trust or stable traits. Failed validation rolls
+back the audit and action; ordinary later messages cannot reuse the cycle.
+
+A paired integration test holds sender, message, sleep duration, mood and rest
+constant, varies personality coordinates, and verifies different context inputs.
+Scripted proposals exercise staying awake and silently returning to sleep, replay
+and restart. These tests verify plumbing and choice availability, not autonomous
+behavior or the full A24 live-model acceptance gate. General conversational output
+still requires the unimplemented general harm assessment path.

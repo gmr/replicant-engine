@@ -86,9 +86,18 @@ pub enum GoalChange {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+pub struct InterruptionAppraisal {
+    pub cycle_id: String,
+    pub welcome: f64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Decision {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal: Option<GoalChange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interruption: Option<InterruptionAppraisal>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub appraisal: Option<Appraisal>,
     pub action: Action,
@@ -229,6 +238,7 @@ pub fn fixture_decision(recipient: &str) -> Decision {
     Decision {
         goal: None,
         appraisal: None,
+        interruption: None,
         action: Action::Send {
             recipient: recipient.into(),
             body: "Scripted provider: I received your message.".into(),
@@ -264,6 +274,7 @@ impl Provider for FixtureProvider {
             Decision {
                 goal: None,
                 appraisal: None,
+                interruption: None,
                 action: Action::Wait {},
                 note: String::new(),
                 next_wake_seconds: None,

@@ -2,6 +2,71 @@
 use super::*;
 
 impl Store {
+    pub(super) async fn interruption_context(
+        tx: &mut Transaction<'_, Sqlite>,
+        receipt: &str,
+        active_ms: i64,
+    ) -> Result<Option<Value>> {
+        let row = sqlx::query("SELECT s.cycle_id, s.started_active_ms, s.due_active_ms, s.ended_active_ms FROM wake_inputs w JOIN sleep_cycles s ON s.cycle_id = w.cause_id JOIN inbox i ON i.receipt_id = w.receipt_id WHERE w.receipt_id = ? AND s.wake_reason = 'message' AND i.body != ''")
+            .bind(receipt).fetch_optional(&mut **tx).await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let seed: String = sqlx::query_scalar("SELECT expanded_seed FROM identity")
+            .fetch_one(&mut **tx)
+            .await?;
+        let seed: Value = serde_json::from_str(&seed)?;
+        let extraversion = seed["personality"]["coordinates"][0]
+            .as_f64()
+            .ok_or(Error::Invalid)?;
+        let judging = seed["personality"]["coordinates"][3]
+            .as_f64()
+            .ok_or(Error::Invalid)?;
+        let ended: i64 = row.get("ended_active_ms");
+        let started: i64 = row.get("started_active_ms");
+        let due: i64 = row.get("due_active_ms");
+        let rest = Self::rest_snapshot(tx, active_ms).await?;
+        let felt = Self::felt_state(&Self::affect_snapshot(tx, active_ms).await?);
+        Ok(Some(json!({"rule_version": "interruption-context-v1",
+            "cycle_id": row.get::<String, _>("cycle_id"), "rest_ms": ended - started,
+            "remaining_sleep_ms": due.saturating_sub(active_ms).max(0),
+            "rest": rest["felt"], "mood": {"valence": felt["valence"], "arousal": felt["arousal"]},
+            "social_pull": if extraversion < -0.2 {"quiet company or solitude"} else if extraversion > 0.2 {"engagement with others"} else {"balanced"},
+            "routine_pull": if judging < -0.2 {"open to a change of plan"} else if judging > 0.2 {"prefer continuity of plans"} else {"balanced"}})))
+    }
+
+    pub(super) async fn apply_interruption(
+        tx: &mut Transaction<'_, Sqlite>,
+        receipt: &str,
+        appraisal: &crate::inference::InterruptionAppraisal,
+    ) -> Result<()> {
+        if !appraisal.welcome.is_finite() || !(-1.0..=1.0).contains(&appraisal.welcome) {
+            return Err(Error::Invalid);
+        }
+        let now = state(tx).await?.active_ms;
+        let inputs = Self::interruption_context(tx, receipt, now)
+            .await?
+            .ok_or(Error::Invalid)?;
+        if inputs["cycle_id"] != appraisal.cycle_id {
+            return Err(Error::Invalid);
+        }
+        let used: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM interruption_appraisals WHERE cycle_id = ?")
+                .bind(&appraisal.cycle_id)
+                .fetch_one(&mut **tx)
+                .await?;
+        if used != 0 {
+            return Err(Error::Conflict);
+        }
+        sqlx::query("INSERT INTO interruption_appraisals (cycle_id, decision_id, welcome, active_ms, inputs) VALUES (?, ?, ?, ?, ?)")
+            .bind(&appraisal.cycle_id).bind(receipt).bind(appraisal.welcome).bind(now).bind(inputs.to_string())
+            .execute(&mut **tx).await?;
+        event(tx, "interruption_appraised", "observer", receipt,
+            json!({"cycle_id": appraisal.cycle_id, "welcome": appraisal.welcome, "inputs": inputs,
+                "origin": "provider_appraisal", "trust_changed": false, "stable_traits_changed": false})).await?;
+        Ok(())
+    }
+
     /// Project from a durable anchor without mutating observations. Integrate
     /// awake, sleeping, then overdue-awake segments in order, clamping each.
     pub(super) async fn rest_snapshot(

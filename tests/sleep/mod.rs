@@ -20,6 +20,7 @@ fn response(job: &Job, action: Action) -> Response {
         decision: Decision {
             goal: None,
             appraisal: None,
+            interruption: None,
             action,
             note: String::new(),
             next_wake_seconds: None,
@@ -501,4 +502,147 @@ async fn rest_migration_does_not_invent_prior_sleep_or_awake_pressure() {
     assert_eq!(status["rest"]["pressure"], 0.0);
     assert_eq!(status["rest"]["updated_active_ms"], 16 * 3_600_000);
     store.close().await;
+}
+
+#[tokio::test]
+async fn paired_interruption_context_changes_with_personality_without_forcing_a_reply() {
+    let mut contexts = Vec::new();
+    for (extraversion, judging, welcome, return_to_sleep) in
+        [("0.80", "-0.80", 0.6, false), ("-0.80", "0.80", -0.6, true)]
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let clock = TestClock::default();
+        let store = Store::with_clock(dir.path(), Arc::new(clock.clone()))
+            .await
+            .unwrap();
+        let seed = include_str!("../../examples/mara.toml")
+            .replace("type = \"INTP\"", "")
+            .replace(
+                "extraversion = -0.40",
+                &format!("extraversion = {extraversion}"),
+            )
+            .replace("judging = -0.25", &format!("judging = {judging}"));
+        let id = store
+            .create(&owner(), "paired", &seed, "UTC")
+            .await
+            .unwrap()
+            .id;
+        clock.advance(Duration::from_secs(16 * 3600));
+        sleep(&store, 8 * 3600).await;
+        clock.advance(Duration::from_secs(2 * 3600));
+        store
+            .deliver(&owner(), &id, "interrupt", "Are you up?")
+            .await
+            .unwrap();
+        let job = store.claim().await.unwrap().unwrap();
+        let prompt: serde_json::Value =
+            serde_json::from_str(&store.inference_request(&job).await.unwrap().prompt).unwrap();
+        let mut context = prompt["interruption"].clone();
+        let cycle = context["cycle_id"].as_str().unwrap().to_owned();
+        assert_eq!(context["rest_ms"], 7_200_000);
+        assert_eq!(context["remaining_sleep_ms"], 21_600_000);
+        assert_eq!(context["rest"], "exhausted");
+        assert!(!prompt.to_string().contains("coordinates"));
+        context.as_object_mut().unwrap().remove("cycle_id");
+        contexts.push(context);
+        let mut output = response(
+            &job,
+            if return_to_sleep {
+                Action::Sleep {
+                    duration_seconds: 6 * 3600,
+                }
+            } else {
+                Action::Wait {}
+            },
+        );
+        output.decision.interruption = Some(replicant_engine::inference::InterruptionAppraisal {
+            cycle_id: "forged-cycle".into(),
+            welcome,
+        });
+        let before = store.get(&owner(), &id).await.unwrap().sequence;
+        assert!(matches!(
+            store
+                .finish_response(
+                    &job,
+                    Response {
+                        decision: output.decision.clone(),
+                        ..response(&job, Action::Wait {})
+                    }
+                )
+                .await,
+            Err(Error::Invalid)
+        ));
+        assert_eq!(store.get(&owner(), &id).await.unwrap().sequence, before);
+        output.decision.interruption.as_mut().unwrap().cycle_id = cycle;
+        store
+            .finish_response(
+                &job,
+                Response {
+                    decision: output.decision.clone(),
+                    ..response(&job, Action::Wait {})
+                },
+            )
+            .await
+            .unwrap();
+        // Sleep changes epoch; a replay is stale, while an unchanged epoch is idempotent.
+        if return_to_sleep {
+            assert!(matches!(
+                store.finish_response(&job, output).await,
+                Err(Error::Stale)
+            ));
+        } else {
+            store.finish_response(&job, output).await.unwrap();
+        }
+        store.close().await;
+        drop(store);
+        let store = Store::with_clock(dir.path(), Arc::new(clock))
+            .await
+            .unwrap();
+        let events = store.events(&owner(), &id, 0).await.unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| e.kind == "interruption_appraised")
+                .count(),
+            1
+        );
+        assert_eq!(events.iter().filter(|e| e.kind == "message").count(), 1);
+        assert_eq!(
+            store.inspect_status(&owner(), &id).await.unwrap()["work_state"],
+            if return_to_sleep { "asleep" } else { "idle" }
+        );
+        store
+            .deliver(&owner(), &id, "later", "Another message.")
+            .await
+            .unwrap();
+        let job = store.claim().await.unwrap().unwrap();
+        let mut invalid = response(&job, Action::Wait {});
+        invalid.decision.interruption = Some(replicant_engine::inference::InterruptionAppraisal {
+            cycle_id: events
+                .iter()
+                .find(|e| e.kind == "interruption_appraised")
+                .unwrap()
+                .payload["cycle_id"]
+                .as_str()
+                .unwrap()
+                .into(),
+            welcome: 0.0,
+        });
+        assert!(matches!(
+            store.finish_response(&job, invalid).await,
+            Err(Error::Invalid)
+        ));
+        store.close().await;
+    }
+    assert_ne!(contexts[0]["social_pull"], contexts[1]["social_pull"]);
+    assert_ne!(contexts[0]["routine_pull"], contexts[1]["routine_pull"]);
+    for key in [
+        "rest",
+        "mood",
+        "rest_ms",
+        "remaining_sleep_ms",
+        "rule_version",
+    ] {
+        assert_eq!(contexts[0][key], contexts[1][key]);
+    }
 }
