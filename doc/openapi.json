@@ -1377,7 +1377,8 @@
           "inference_limits",
           "next_wake_active_ms",
           "sleep",
-          "affect"
+          "affect",
+          "rest"
         ],
         "properties": {
           "life_id": {
@@ -1581,6 +1582,9 @@
           },
           "affect": {
             "$ref": "#/components/schemas/AffectStatus"
+          },
+          "rest": {
+            "$ref": "#/components/schemas/RestStatus"
           }
         }
       },
@@ -2194,6 +2198,45 @@
           },
           "limit": {
             "const": 32
+          }
+        }
+      },
+      "RestStatus": {
+        "type": "object",
+        "required": [
+          "rule_version",
+          "pressure",
+          "target_hours",
+          "updated_active_ms",
+          "projected_active_ms",
+          "felt"
+        ],
+        "properties": {
+          "rule_version": {
+            "const": "rest-pressure-v1"
+          },
+          "pressure": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "target_hours": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "exclusiveMaximum": 24
+          },
+          "updated_active_ms": {
+            "type": "integer"
+          },
+          "projected_active_ms": {
+            "type": "integer"
+          },
+          "felt": {
+            "enum": [
+              "rested",
+              "tired",
+              "exhausted"
+            ]
           }
         }
       }

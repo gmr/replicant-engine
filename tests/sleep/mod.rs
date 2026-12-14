@@ -381,3 +381,124 @@ async fn v4_migration_preserves_a_scheduled_wake_without_inventing_sleep() {
     );
     store.close().await;
 }
+
+#[tokio::test]
+async fn rest_pressure_projects_without_events_and_survives_interruption_pause_and_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = TestClock::default();
+    let store = Store::with_clock(dir.path(), Arc::new(clock.clone()))
+        .await
+        .unwrap();
+    let id = create(&store, "rest").await;
+    clock.advance(Duration::from_secs(16 * 3600));
+    let sequence = store.get(&owner(), &id).await.unwrap().sequence;
+    for _ in 0..2 {
+        let status = store.inspect_status(&owner(), &id).await.unwrap();
+        assert_eq!(status["rest"]["pressure"], 1.0);
+        assert_eq!(status["sequence"], sequence);
+    }
+    sleep(&store, 8 * 3600).await;
+    clock.advance(Duration::from_secs(2 * 3600));
+    store
+        .deliver(&owner(), &id, "interrupt", "Are you up?")
+        .await
+        .unwrap();
+    assert_eq!(
+        store.inspect_status(&owner(), &id).await.unwrap()["rest"]["pressure"],
+        0.75
+    );
+    store
+        .transition(&owner(), &id, "pause-rest", "paused")
+        .await
+        .unwrap();
+    clock.advance(Duration::from_secs(86400));
+    store.close().await;
+    drop(store);
+    let store = Store::with_clock(dir.path(), Arc::new(clock.clone()))
+        .await
+        .unwrap();
+    assert_eq!(
+        store.inspect_status(&owner(), &id).await.unwrap()["rest"]["pressure"],
+        0.75
+    );
+    store
+        .transition(&owner(), &id, "resume-rest", "running")
+        .await
+        .unwrap();
+    let job = store.claim().await.unwrap().unwrap();
+    let prompt: serde_json::Value =
+        serde_json::from_str(&store.inference_request(&job).await.unwrap().prompt).unwrap();
+    assert_eq!(prompt["felt_state"]["rest"], "exhausted");
+    assert!(prompt["rest"].is_null());
+    store
+        .finish_response(
+            &job,
+            response(
+                &job,
+                Action::Sleep {
+                    duration_seconds: 6 * 3600,
+                },
+            ),
+        )
+        .await
+        .unwrap();
+    clock.advance(Duration::from_secs(6 * 3600));
+    assert_eq!(
+        store.inspect_status(&owner(), &id).await.unwrap()["rest"]["pressure"],
+        0.0
+    );
+    clock.advance(Duration::from_secs(8 * 3600));
+    assert_eq!(
+        store.inspect_status(&owner(), &id).await.unwrap()["rest"]["pressure"],
+        0.5
+    );
+    let job = store.claim().await.unwrap().unwrap();
+    store
+        .finish_response(&job, response(&job, Action::Wait {}))
+        .await
+        .unwrap();
+    assert_eq!(
+        store.inspect_status(&owner(), &id).await.unwrap()["rest"]["pressure"],
+        0.5
+    );
+    store.close().await;
+}
+
+#[tokio::test]
+async fn rest_migration_does_not_invent_prior_sleep_or_awake_pressure() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = TestClock::default();
+    let store = Store::with_clock(dir.path(), Arc::new(clock.clone()))
+        .await
+        .unwrap();
+    let id = create(&store, "migration").await;
+    clock.advance(Duration::from_secs(16 * 3600));
+    store
+        .transition(&owner(), &id, "pause", "paused")
+        .await
+        .unwrap();
+    store.close().await;
+    drop(store);
+    let pool = sqlx::SqlitePool::connect(&format!(
+        "sqlite://{}",
+        dir.path()
+            .join("lives")
+            .join(&id)
+            .join("life.sqlite")
+            .display()
+    ))
+    .await
+    .unwrap();
+    sqlx::raw_sql("DROP TABLE rest; PRAGMA user_version = 9;")
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    let store = Store::with_clock(dir.path(), Arc::new(clock))
+        .await
+        .unwrap();
+    let status = store.inspect_status(&owner(), &id).await.unwrap();
+    assert_eq!(status["rest"]["pressure"], 0.0);
+    assert_eq!(status["rest"]["updated_active_ms"], 16 * 3_600_000);
+    store.close().await;
+}

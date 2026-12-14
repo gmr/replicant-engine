@@ -171,3 +171,25 @@ review checkpoints and optional dreams remain unimplemented.
 
 The [M2 testing guide](m2-testing.md) provides the complete runnable reading flow,
 current source/recall limits and a PRD coverage table.
+
+
+### Sleep pressure
+
+Life schema 10 adds `rest`, a durable pressure anchor. `rest-pressure-v1`
+starts new lives at zero pressure, accumulates one unit over `24 - target_hours`
+active awake hours and removes one unit over `target_hours` credited sleeping
+hours. Each segment is clamped to [0, 1]. This is an explicit engine heuristic,
+not a physiological measurement. It does not automatically force a sleep action.
+
+Starting and ending sleep anchor the projection in the same fenced transaction.
+An interruption credits only elapsed sleep. Time after the intended deadline is
+awake time even if the host has not processed the wake yet. Pause contributes no
+active time. Read-only status calculates the projection without writing events;
+model prompt `visible-event-v7` receives only rested/tired/exhausted in felt state.
+Existing stores initialize an anchor at their last recorded active time without
+inventing historical pressure. Restart preserves an existing anchor.
+
+The integration suite tests a sixteen-hour awake interval, a two-hour interrupted
+sleep, a paused restart, silent return to six hours of sleep, an overdue wake and
+migration from schema 9. Bedtime tendencies and personality-shaped interruption
+appraisal are still outstanding.

@@ -2,6 +2,50 @@
 use super::*;
 
 impl Store {
+    /// Project from a durable anchor without mutating observations. Integrate
+    /// awake, sleeping, then overdue-awake segments in order, clamping each.
+    pub(super) async fn rest_snapshot(
+        tx: &mut Transaction<'_, Sqlite>,
+        active_ms: i64,
+    ) -> Result<Value> {
+        let row = sqlx::query("SELECT pressure, updated_active_ms, expanded_seed FROM rest JOIN identity USING (life_id)")
+            .fetch_one(&mut **tx).await?;
+        let seed: Value = serde_json::from_str(row.get("expanded_seed"))?;
+        let hours = seed["sleep"]["target_hours"]
+            .as_f64()
+            .ok_or(Error::Invalid)?;
+        let anchor: i64 = row.get("updated_active_ms");
+        let now = active_ms.max(anchor);
+        let awake_ms = (24.0 - hours) * 3_600_000.0;
+        let sleep_ms = hours * 3_600_000.0;
+        let mut pressure: f64 = row.get("pressure");
+        if let Some((_, start, due)) = Self::open_sleep(tx).await? {
+            let before = now.min(start).saturating_sub(anchor).max(0);
+            let sleeping = now.min(due).saturating_sub(anchor.max(start)).max(0);
+            let after = now.saturating_sub(anchor.max(due)).max(0);
+            pressure = (pressure + before as f64 / awake_ms).clamp(0.0, 1.0);
+            pressure = (pressure - sleeping as f64 / sleep_ms).clamp(0.0, 1.0);
+            pressure = (pressure + after as f64 / awake_ms).clamp(0.0, 1.0);
+        } else {
+            pressure = (pressure + (now - anchor) as f64 / awake_ms).clamp(0.0, 1.0);
+        }
+        Ok(
+            json!({"rule_version": "rest-pressure-v1", "pressure": pressure,
+            "target_hours": hours, "updated_active_ms": anchor, "projected_active_ms": now,
+            "felt": if pressure < 0.35 {"rested"} else if pressure < 0.75 {"tired"} else {"exhausted"}}),
+        )
+    }
+
+    async fn anchor_rest(tx: &mut Transaction<'_, Sqlite>, active_ms: i64) -> Result<()> {
+        let snapshot = Self::rest_snapshot(tx, active_ms).await?;
+        sqlx::query("UPDATE rest SET pressure = ?, updated_active_ms = ?")
+            .bind(snapshot["pressure"].as_f64().ok_or(Error::Invalid)?)
+            .bind(active_ms)
+            .execute(&mut **tx)
+            .await?;
+        Ok(())
+    }
+
     pub(super) async fn open_sleep(
         tx: &mut Transaction<'_, Sqlite>,
     ) -> Result<Option<(String, i64, i64)>> {
@@ -25,6 +69,7 @@ impl Store {
             return Err(Error::Conflict);
         }
         let life = state(tx).await?;
+        Self::anchor_rest(tx, life.active_ms).await?;
         let cycle = Uuid::new_v4().to_string();
         let due = life.active_ms.saturating_add((seconds * 1000) as i64);
         sqlx::query("INSERT INTO sleep_cycles (cycle_id, decision_id, started_active_ms, due_active_ms) VALUES (?, ?, ?, ?)")
@@ -52,6 +97,7 @@ impl Store {
             return Ok(());
         };
         let life = state(tx).await?;
+        Self::anchor_rest(tx, life.active_ms).await?;
         // A late worker credits only the intended sleep interval; no missed
         // dreams or extra rest are invented while the host was unavailable.
         let ended = life.active_ms.min(due).max(started);

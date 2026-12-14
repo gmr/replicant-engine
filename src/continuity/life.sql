@@ -160,4 +160,11 @@ CREATE TABLE IF NOT EXISTS goals (
     reason TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_reading_goal ON goals(work_id) WHERE status = 'active';
-PRAGMA user_version = 9;
+CREATE TABLE IF NOT EXISTS rest (
+    life_id TEXT PRIMARY KEY REFERENCES identity(life_id),
+    pressure REAL NOT NULL CHECK (pressure BETWEEN 0 AND 1),
+    updated_active_ms INTEGER NOT NULL
+);
+INSERT OR IGNORE INTO rest (life_id, pressure, updated_active_ms)
+SELECT life_id, 0.0, active_ms FROM identity JOIN lifecycle USING (life_id);
+PRAGMA user_version = 10;
