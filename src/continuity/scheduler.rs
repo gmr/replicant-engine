@@ -6,6 +6,15 @@ impl Store {
         tx: &mut Transaction<'_, Sqlite>,
         cause: &str,
     ) -> Result<&'static str> {
+        let bedtime: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM events WHERE event_kind = 'bedtime_opportunity' AND json_extract(payload, '$.merged_with_input') = 0 AND cause_id = ?",
+        )
+        .bind(cause)
+        .fetch_one(&mut **tx)
+        .await?;
+        if bedtime > 0 {
+            return Ok("bedtime");
+        }
         let created: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM events WHERE event_kind = 'created' AND cause_id = ?",
         )

@@ -1,7 +1,111 @@
 //! Durable rest intervals. Waking is a state transaction, never an inference effect.
 use super::*;
+use chrono::{DateTime, Timelike};
 
 impl Store {
+    pub(super) async fn offer_bedtime(
+        tx: &mut Transaction<'_, Sqlite>,
+        life: &Life,
+        wall_ms: i64,
+    ) -> Result<()> {
+        let context = Self::bedtime_context(tx, wall_ms).await?;
+        let local =
+            DateTime::parse_from_rfc3339(context["local_time"].as_str().ok_or(Error::Invalid)?)
+                .map_err(|_| Error::Invalid)?;
+        let bedtime = context["preferred_bedtime"]
+            .as_str()
+            .ok_or(Error::Invalid)?;
+        let time =
+            chrono::NaiveTime::parse_from_str(bedtime, "%H:%M").map_err(|_| Error::Invalid)?;
+        let since = (i64::from(local.hour() * 60 + local.minute())
+            - i64::from(time.hour() * 60 + time.minute()))
+        .rem_euclid(1440);
+        if since >= 60 {
+            return Ok(());
+        }
+        // Anchor a bedtime crossing midnight to the date on which it began.
+        let date = if local.time() < time {
+            local.date_naive().pred_opt().ok_or(Error::Invalid)?
+        } else {
+            local.date_naive()
+        }
+        .to_string();
+        let last: Option<String> =
+            sqlx::query_scalar("SELECT local_date FROM bedtime_opportunities")
+                .fetch_optional(&mut **tx)
+                .await?;
+        if last.is_some_and(|last| last >= date) {
+            return Ok(());
+        }
+        let pending: Option<String> = sqlx::query_scalar("SELECT receipt_id FROM inbox WHERE job_status = 'pending' ORDER BY created_at, receipt_id LIMIT 1")
+            .fetch_optional(&mut **tx).await?;
+        let merged = pending.is_some();
+        let receipt = pending.unwrap_or_else(|| Uuid::new_v4().to_string());
+        if !merged {
+            sqlx::query("INSERT INTO inbox (receipt_id, sender_id, body, job_status) VALUES (?, ?, '', 'pending')")
+                .bind(&receipt).bind(&life.id).execute(&mut **tx).await?;
+            sqlx::query("INSERT INTO wake_inputs (receipt_id, cause_id) VALUES (?, ?)")
+                .bind(&receipt)
+                .bind(&receipt)
+                .execute(&mut **tx)
+                .await?;
+        }
+        sqlx::query("INSERT INTO bedtime_opportunities (life_id, local_date, receipt_id) VALUES (?, ?, ?) ON CONFLICT(life_id) DO UPDATE SET local_date = excluded.local_date, receipt_id = excluded.receipt_id")
+            .bind(&life.id).bind(&date).bind(&receipt).execute(&mut **tx).await?;
+        event(
+            tx,
+            "bedtime_opportunity",
+            "observer",
+            &receipt,
+            json!({"local_date": date, "merged_with_input": merged, "daily_routine": context}),
+        )
+        .await?;
+        if !merged {
+            event(
+                tx,
+                "wake",
+                "observer",
+                &receipt,
+                json!({"kind": "bedtime", "cause_id": receipt}),
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn bedtime_context(
+        tx: &mut Transaction<'_, Sqlite>,
+        wall_ms: i64,
+    ) -> Result<Value> {
+        let seed: String = sqlx::query_scalar("SELECT expanded_seed FROM identity")
+            .fetch_one(&mut **tx)
+            .await?;
+        let seed: Value = serde_json::from_str(&seed)?;
+        let sleep = &seed["sleep"];
+        let zone: chrono_tz::Tz = sleep["timezone"]
+            .as_str()
+            .ok_or(Error::Invalid)?
+            .parse()
+            .map_err(|_| Error::Invalid)?;
+        let local = DateTime::from_timestamp_millis(wall_ms)
+            .ok_or(Error::Invalid)?
+            .with_timezone(&zone);
+        let bedtime = sleep["preferred_bedtime"].as_str().ok_or(Error::Invalid)?;
+        let (hour, minute) = bedtime.split_once(':').ok_or(Error::Invalid)?;
+        let bedtime_minutes: i64 = hour.parse::<i64>().map_err(|_| Error::Invalid)? * 60
+            + minute.parse::<i64>().map_err(|_| Error::Invalid)?;
+        let since =
+            (i64::from(local.hour() * 60 + local.minute()) - bedtime_minutes).rem_euclid(1440);
+        let target = sleep["target_hours"].as_f64().ok_or(Error::Invalid)?;
+        Ok(
+            json!({"rule_version": "local-bedtime-v1", "timezone": zone.name(),
+            "local_time": local.to_rfc3339(), "preferred_bedtime": bedtime,
+            "target_hours": target,
+            "tendency": if (since as f64) < target * 60.0 {"usual_rest_window"}
+                else if since >= 1380 {"approaching_bedtime"} else {"outside_rest_window"}}),
+        )
+    }
+
     pub(super) async fn interruption_context(
         tx: &mut Transaction<'_, Sqlite>,
         receipt: &str,

@@ -174,4 +174,9 @@ CREATE TABLE IF NOT EXISTS interruption_appraisals (
     active_ms INTEGER NOT NULL,
     inputs TEXT NOT NULL
 );
-PRAGMA user_version = 11;
+CREATE TABLE IF NOT EXISTS bedtime_opportunities (
+    life_id TEXT PRIMARY KEY REFERENCES identity(life_id),
+    local_date TEXT NOT NULL,
+    receipt_id TEXT NOT NULL REFERENCES inbox(receipt_id)
+);
+PRAGMA user_version = 12;

@@ -497,7 +497,7 @@ async fn failed_first_wake_insert_rolls_back_creation_and_retry_completes_once()
     );
     let pool = sqlx::SqlitePool::connect(&url).await.unwrap();
     // Leave an empty initialized life database, as an interrupted create can do.
-    sqlx::raw_sql("DELETE FROM scheduled_wakes; DELETE FROM events; DELETE FROM affect; DELETE FROM rest; DELETE FROM lifecycle; DELETE FROM identity; CREATE TRIGGER reject_first_wake BEFORE INSERT ON scheduled_wakes BEGIN SELECT RAISE(ABORT, 'injected schedule failure'); END;")
+    sqlx::raw_sql("DELETE FROM scheduled_wakes; DELETE FROM events; DELETE FROM affect; DELETE FROM rest; DELETE FROM bedtime_opportunities; DELETE FROM lifecycle; DELETE FROM identity; CREATE TRIGGER reject_first_wake BEFORE INSERT ON scheduled_wakes BEGIN SELECT RAISE(ABORT, 'injected schedule failure'); END;")
         .execute(&pool).await.unwrap();
     pool.close().await;
     let store = Store::open(dir.path()).await.unwrap();

@@ -646,3 +646,234 @@ async fn paired_interruption_context_changes_with_personality_without_forcing_a_
         assert_eq!(contexts[0][key], contexts[1][key]);
     }
 }
+
+#[tokio::test]
+async fn local_bedtime_context_tracks_midnight_and_dst_without_creating_sleep() {
+    for (instant, bedtime, hours, tendency, local_suffix) in [
+        (
+            "2026-12-13T03:00:00Z",
+            "23:00",
+            "8",
+            "approaching_bedtime",
+            "22:00:00-05:00",
+        ),
+        (
+            "2026-12-13T04:00:00Z",
+            "23:00",
+            "8",
+            "usual_rest_window",
+            "23:00:00-05:00",
+        ),
+        (
+            "2026-12-13T11:59:00Z",
+            "23:00",
+            "8",
+            "usual_rest_window",
+            "06:59:00-05:00",
+        ),
+        (
+            "2026-12-13T12:00:00Z",
+            "23:00",
+            "8",
+            "outside_rest_window",
+            "07:00:00-05:00",
+        ),
+        (
+            "2026-03-08T06:30:00Z",
+            "02:30",
+            "0.5",
+            "approaching_bedtime",
+            "01:30:00-05:00",
+        ),
+        (
+            "2026-03-08T07:30:00Z",
+            "02:30",
+            "0.5",
+            "outside_rest_window",
+            "03:30:00-04:00",
+        ),
+        (
+            "2026-11-01T05:30:00Z",
+            "23:00",
+            "8",
+            "usual_rest_window",
+            "01:30:00-04:00",
+        ),
+        (
+            "2026-11-01T06:30:00Z",
+            "23:00",
+            "8",
+            "usual_rest_window",
+            "01:30:00-05:00",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let clock = TestClock::default();
+        let timestamp = chrono::DateTime::parse_from_rfc3339(instant)
+            .unwrap()
+            .timestamp() as u64;
+        clock.advance(Duration::from_secs(timestamp));
+        let store = Store::with_clock(dir.path(), Arc::new(clock.clone()))
+            .await
+            .unwrap();
+        let seed = include_str!("../../examples/mara.toml")
+            .replace("23:00", bedtime)
+            .replace("target_hours = 8", &format!("target_hours = {hours}"));
+        let id = store
+            .create(&owner(), "bedtime", &seed, "UTC")
+            .await
+            .unwrap()
+            .id;
+        let before = store.get(&owner(), &id).await.unwrap().sequence;
+        let status = store.inspect_status(&owner(), &id).await.unwrap();
+        let routine = &status["daily_routine"];
+        assert_eq!(routine["tendency"], tendency);
+        assert!(
+            routine["local_time"]
+                .as_str()
+                .unwrap()
+                .ends_with(local_suffix)
+        );
+        assert!(status["sleep"].is_null());
+        assert_eq!(store.get(&owner(), &id).await.unwrap().sequence, before);
+        let job = store.claim().await.unwrap().unwrap();
+        let prompt: serde_json::Value =
+            serde_json::from_str(&store.inference_request(&job).await.unwrap().prompt).unwrap();
+        assert_eq!(&prompt["daily_routine"], routine);
+        store
+            .finish_response(&job, response(&job, Action::Wait {}))
+            .await
+            .unwrap();
+        assert!(store.claim().await.unwrap().is_none());
+        assert!(store.inspect_status(&owner(), &id).await.unwrap()["sleep"].is_null());
+        store.close().await;
+    }
+}
+
+#[tokio::test]
+async fn idle_bedtime_is_budgeted_once_per_local_night_and_missed_nights_are_not_replayed() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = TestClock::default();
+    let start = chrono::DateTime::parse_from_rfc3339("2026-12-13T03:30:00Z")
+        .unwrap()
+        .timestamp() as u64;
+    clock.advance(Duration::from_secs(start));
+    let store = Store::with_clock(dir.path(), Arc::new(clock.clone()))
+        .await
+        .unwrap();
+    let id = create(&store, "bedtime").await;
+    let job = store.claim().await.unwrap().unwrap();
+    store
+        .finish_response(&job, response(&job, Action::Wait {}))
+        .await
+        .unwrap();
+    assert!(store.claim().await.unwrap().is_none());
+    clock.advance(Duration::from_secs(30 * 60));
+    let before = store.get(&owner(), &id).await.unwrap().sequence;
+    store.inspect_status(&owner(), &id).await.unwrap();
+    assert_eq!(store.get(&owner(), &id).await.unwrap().sequence, before);
+    let job = store.claim().await.unwrap().unwrap();
+    let prompt: serde_json::Value =
+        serde_json::from_str(&store.inference_request(&job).await.unwrap().prompt).unwrap();
+    assert_eq!(prompt["wake"]["kind"], "bedtime");
+    assert!(prompt["message"].is_null());
+    store
+        .finish_response(&job, response(&job, Action::Wait {}))
+        .await
+        .unwrap();
+    assert!(store.claim().await.unwrap().is_none());
+    store.close().await;
+    drop(store);
+    let store = Store::with_clock(dir.path(), Arc::new(clock.clone()))
+        .await
+        .unwrap();
+    assert!(store.claim().await.unwrap().is_none());
+    store
+        .transition(&owner(), &id, "pause", "paused")
+        .await
+        .unwrap();
+    clock.advance(Duration::from_secs(7 * 86400));
+    assert!(store.claim().await.unwrap().is_none());
+    store
+        .transition(&owner(), &id, "resume", "running")
+        .await
+        .unwrap();
+    let job = store.claim().await.unwrap().unwrap();
+    store
+        .finish_response(&job, response(&job, Action::Wait {}))
+        .await
+        .unwrap();
+    assert!(store.claim().await.unwrap().is_none());
+    let events = store.events(&owner(), &id, 0).await.unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e.kind == "bedtime_opportunity")
+            .count(),
+        2
+    );
+    assert_eq!(
+        events.iter().filter(|e| e.kind == "work_reserved").count(),
+        3
+    );
+    assert_eq!(
+        events.iter().filter(|e| e.kind == "sleep_started").count(),
+        0
+    );
+    store.close().await;
+}
+
+#[tokio::test]
+async fn repeated_dst_bedtime_and_backward_clock_cannot_duplicate_opportunity() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    struct AdjustableClock(Arc<AtomicU64>);
+    impl replicant_engine::clock::Clock for AdjustableClock {
+        fn now(&self) -> Duration {
+            Duration::from_secs(self.0.load(Ordering::SeqCst))
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let start = chrono::DateTime::parse_from_rfc3339("2026-11-01T05:00:00Z")
+        .unwrap()
+        .timestamp() as u64;
+    let seconds = Arc::new(AtomicU64::new(start));
+    let store = Store::with_clock(dir.path(), Arc::new(AdjustableClock(seconds.clone())))
+        .await
+        .unwrap();
+    let seed = include_str!("../../examples/mara.toml").replace("23:00", "01:30");
+    let id = store
+        .create(&owner(), "fall", &seed, "UTC")
+        .await
+        .unwrap()
+        .id;
+    let job = store.claim().await.unwrap().unwrap();
+    store
+        .finish_response(&job, response(&job, Action::Wait {}))
+        .await
+        .unwrap();
+    seconds.store(start + 1800, Ordering::SeqCst);
+    let job = store.claim().await.unwrap().unwrap();
+    store
+        .finish_response(&job, response(&job, Action::Wait {}))
+        .await
+        .unwrap();
+    seconds.store(start + 5400, Ordering::SeqCst);
+    assert_eq!(
+        store.inspect_status(&owner(), &id).await.unwrap()["daily_routine"]["local_time"],
+        "2026-11-01T01:30:00-05:00"
+    );
+    assert!(store.claim().await.unwrap().is_none());
+    seconds.store(start + 1800, Ordering::SeqCst);
+    assert!(store.claim().await.unwrap().is_none());
+    assert_eq!(
+        store
+            .events(&owner(), &id, 0)
+            .await
+            .unwrap()
+            .iter()
+            .filter(|e| e.kind == "bedtime_opportunity")
+            .count(),
+        1
+    );
+    store.close().await;
+}

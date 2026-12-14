@@ -52,7 +52,7 @@ interrupted by creator messages. The default fixture does not choose sleep; a
 [scripted demo](doc/m2-initiative.md#sleep-and-conversation-interruption) exercises it.
 Local granted reading, encounter-linked opinions, authored reflections and bounded
 recall with seeded decay now run through the policy boundary. External effects, semantic recall,
-bedtime routines, other mutable drives and general model initiative remain
+other mutable drives and general model initiative remain
 unimplemented. [Mood and current curiosity](doc/m2-affect.md) now persist appraisals
 of completed reading encounters, settle over active time and appear in `status`.
 Sleep pressure now rises with active awake time and falls only during credited
@@ -61,8 +61,11 @@ rest; pauses freeze it and late wake-ups accrue awake pressure after the deadlin
 rest state. Interruption context now includes personality-derived social and
 routine tendencies; a separate, source-checked appraisal records how welcome the
 interruption was without forcing a reply or changing trust. Paired scripted tests
-cover staying awake and silently returning to sleep. Bedtime routines, relationship
-inputs and repeated live-model trials remain pending.
+cover staying awake and silently returning to sleep. Local bedtime tendencies
+now appear in decision context and `status`, including timezone and DST handling.
+Idle lives receive at most one budgeted bedtime opportunity per local night;
+missed nights do not replay. Relationship inputs and repeated live-model trials
+remain pending.
 Stable personality and drive sensitivities remain fixed. [Durable reading goals](doc/m2-goals.md)
 now preserve intentions across restarts, verify later-read completion and support
 abandonment and expiry; inspect them with `goals` in the TUI.

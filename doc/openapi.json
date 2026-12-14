@@ -1378,7 +1378,8 @@
           "next_wake_active_ms",
           "sleep",
           "affect",
-          "rest"
+          "rest",
+          "daily_routine"
         ],
         "properties": {
           "life_id": {
@@ -1585,6 +1586,9 @@
           },
           "rest": {
             "$ref": "#/components/schemas/RestStatus"
+          },
+          "daily_routine": {
+            "$ref": "#/components/schemas/DailyRoutine"
           }
         }
       },
@@ -2236,6 +2240,44 @@
               "rested",
               "tired",
               "exhausted"
+            ]
+          }
+        }
+      },
+      "DailyRoutine": {
+        "type": "object",
+        "required": [
+          "rule_version",
+          "timezone",
+          "local_time",
+          "preferred_bedtime",
+          "target_hours",
+          "tendency"
+        ],
+        "properties": {
+          "rule_version": {
+            "const": "local-bedtime-v1"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "local_time": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "preferred_bedtime": {
+            "type": "string"
+          },
+          "target_hours": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "exclusiveMaximum": 24
+          },
+          "tendency": {
+            "enum": [
+              "approaching_bedtime",
+              "usual_rest_window",
+              "outside_rest_window"
             ]
           }
         }

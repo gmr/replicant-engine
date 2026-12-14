@@ -191,11 +191,11 @@ inventing historical pressure. Restart preserves an existing anchor.
 
 The integration suite tests a sixteen-hour awake interval, a two-hour interrupted
 sleep, a paused restart, silent return to six hours of sleep, an overdue wake and
-migration from schema 9. Bedtime tendencies are still outstanding.
+migration from schema 9.
 
 ### Interruption appraisal
 
-Life schema 11 and prompt `visible-event-v8` add a bounded interruption context
+Life schema 11 adds a bounded interruption context
 only for the message which actually woke the life. It contains credited rest,
 remaining intended sleep, qualitative current rest and mood, and social/routine
 pull derived from personality coordinates. Numeric traits and type codes remain
@@ -216,3 +216,30 @@ Scripted proposals exercise staying awake and silently returning to sleep, repla
 and restart. These tests verify plumbing and choice availability, not autonomous
 behavior or the full A24 live-model acceptance gate. General conversational output
 still requires the unimplemented general harm assessment path.
+
+
+### Local bedtime tendencies
+
+Prompt `visible-event-v9` and status include `daily_routine`: local wall time with
+UTC offset, the configured IANA timezone, preferred bedtime, target duration and
+a qualitative tendency. `local-bedtime-v1` marks the hour before bedtime as
+approaching bedtime, the local clock window from bedtime through target hours as
+the usual rest window, and other times as outside that window. This is context
+for choosing, not a forced sleep schedule or a claim that rest occurred.
+
+UTC-to-local conversion handles midnight and DST directly. A skipped local time
+creates no fictional sleep, and a repeated hour creates no duplicate action.
+Actual rest remains measured with active elapsed time. The model can wait or
+continue a project during the usual rest window. Schema 12 adds a durable
+local-date high-water mark for bedtime opportunities.
+While awake, the scheduler offers one budgeted decision during the first hour
+following the preferred bedtime. If input is already pending, it coalesces the
+opportunity with that work without replacing its trigger or future intention.
+An idle life receives a `bedtime` wake. Sleeping and paused lives receive none.
+A late host does not replay missed windows. The date high-water mark prevents
+repeated DST hours, backwards clock corrections and restarts from duplicating an
+offer. An exhausted budget can defer or miss the opportunity, never bypass limits.
+Tests cover window boundaries, the spring gap, the autumn repeated hour, unchanged
+observer sequence, prompt parity and waiting without starting a sleep cycle.
+Additional tests cover idle opportunities, paused weeks, restart, resource
+reservations, repeated DST bedtimes and backwards clock correction.
