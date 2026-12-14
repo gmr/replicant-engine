@@ -38,6 +38,11 @@ impl Store {
             .bind(active_ms).fetch_one(&mut *tx).await?;
         let next_retry: Option<i64> = sqlx::query_scalar("SELECT MIN(retry_after_active_ms) FROM inbox JOIN inbox_attempts USING (receipt_id) WHERE job_status = 'pending' AND retry_after_active_ms > ?")
             .bind(active_ms).fetch_one(&mut *tx).await?;
+        let next_wake: Option<i64> =
+            sqlx::query_scalar("SELECT due_active_ms FROM scheduled_wakes")
+                .fetch_optional(&mut *tx)
+                .await?;
+        let wake_due = next_wake.is_some_and(|due| due <= active_ms);
         let remaining = (self.config.life_tokens_per_active_hour - reserved).max(0);
         let host_budget = self.host_budget_snapshot().await?;
         let host_exhausted =
@@ -46,13 +51,13 @@ impl Store {
             "paused"
         } else if processing > 0 {
             "processing"
-        } else if pending > 0 && remaining < self.config.reservation() {
+        } else if (pending > 0 || wake_due) && remaining < self.config.reservation() {
             "budget_exhausted"
-        } else if pending > 0 && host_exhausted {
+        } else if (pending > 0 || wake_due) && host_exhausted {
             "host_budget_exhausted"
-        } else if pending > 0 && delayed == pending {
+        } else if !wake_due && pending > 0 && delayed == pending {
             "retry_backoff"
-        } else if pending > 0 {
+        } else if pending > 0 || wake_due {
             "queued"
         } else {
             "idle"
@@ -73,6 +78,7 @@ impl Store {
         Ok(
             json!({"life_id": id, "name": life.name, "lifecycle_status": life.status,
             "epoch": life.epoch, "sequence": life.sequence, "active_ms": active_ms,
+            "next_wake_active_ms": next_wake,
             "work_state": work_state, "queue": {"pending": pending, "processing": processing, "delayed": delayed, "next_retry_active_ms": next_retry},
             "budget": {"unit": "fixture_byte_tokens", "limit": self.config.life_tokens_per_active_hour,
                 "reserved": reserved, "remaining": remaining, "reservation_per_attempt": self.config.reservation(),

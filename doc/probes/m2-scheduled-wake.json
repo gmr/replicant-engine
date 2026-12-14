@@ -1,0 +1,12 @@
+{
+  "active_ms": 10000,
+  "decisions": 2,
+  "final_work_state": "idle",
+  "message_events": 1,
+  "next_wake_active_ms": null,
+  "paused_wall_seconds": 3600,
+  "reserved_tokens": 65536,
+  "restarts": 1,
+  "scope": "Disposable offline store, injected clock, scripted decisions; no HTTP client or live model",
+  "wake_events": 1
+}

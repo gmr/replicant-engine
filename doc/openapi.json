@@ -1033,7 +1033,8 @@
           "queue",
           "budget",
           "latest_outcome",
-          "inference_limits"
+          "inference_limits",
+          "next_wake_active_ms"
         ],
         "properties": {
           "life_id": {
@@ -1215,6 +1216,14 @@
                 "maximum": 60000
               }
             }
+          },
+          "next_wake_active_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Next coalesced follow-up in active-life milliseconds. Null means none scheduled; reads do not enqueue it."
           }
         }
       },

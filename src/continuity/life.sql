@@ -74,4 +74,14 @@ CREATE TABLE IF NOT EXISTS inbox_attempts (
     failure_count INTEGER NOT NULL DEFAULT 0,
     retry_after_active_ms INTEGER NOT NULL DEFAULT 0
 );
-PRAGMA user_version = 3;
+CREATE TABLE IF NOT EXISTS scheduled_wakes (
+    life_id TEXT PRIMARY KEY REFERENCES identity(life_id),
+    wake_id TEXT NOT NULL UNIQUE,
+    cause_id TEXT NOT NULL,
+    due_active_ms INTEGER NOT NULL CHECK (due_active_ms >= 0)
+);
+CREATE TABLE IF NOT EXISTS wake_inputs (
+    receipt_id TEXT PRIMARY KEY REFERENCES inbox(receipt_id),
+    cause_id TEXT NOT NULL
+);
+PRAGMA user_version = 4;

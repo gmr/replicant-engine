@@ -1,0 +1,81 @@
+//! One coalesced follow-up per life, measured in authoritative active time.
+use super::*;
+
+impl Store {
+    pub(super) async fn schedule_wake(
+        tx: &mut Transaction<'_, Sqlite>,
+        cause: &str,
+        seconds: u64,
+    ) -> Result<()> {
+        let life = state(tx).await?;
+        let due = life.active_ms.saturating_add((seconds * 1000) as i64);
+        let changed = sqlx::query(
+            "INSERT INTO scheduled_wakes (life_id, wake_id, cause_id, due_active_ms)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT(life_id) DO UPDATE SET due_active_ms = excluded.due_active_ms,
+                 cause_id = excluded.cause_id
+             WHERE excluded.due_active_ms < scheduled_wakes.due_active_ms",
+        )
+        .bind(&life.id)
+        .bind(Uuid::new_v4().to_string())
+        .bind(cause)
+        .bind(due)
+        .execute(&mut **tx)
+        .await?
+        .rows_affected();
+        if changed > 0 {
+            event(
+                tx,
+                "wake_scheduled",
+                "observer",
+                cause,
+                json!({"due_active_ms": due}),
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn enqueue_due_wake(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        life: &Life,
+    ) -> Result<()> {
+        let wake: Option<(String, String)> = sqlx::query_as(
+            "SELECT wake_id, cause_id FROM scheduled_wakes WHERE due_active_ms <= ?",
+        )
+        .bind(life.active_ms)
+        .fetch_optional(&mut **tx)
+        .await?;
+        let Some((receipt, cause)) = wake else {
+            return Ok(());
+        };
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM inbox WHERE job_status IN ('pending', 'processing')",
+        )
+        .fetch_one(&mut **tx)
+        .await?;
+        if count >= self.config.max_pending_inputs as i64 {
+            return Ok(());
+        }
+        sqlx::query("INSERT INTO inbox (receipt_id, sender_id, body, job_status) VALUES (?, ?, '', 'pending')")
+            .bind(&receipt).bind(&life.id).execute(&mut **tx).await?;
+        sqlx::query("INSERT INTO wake_inputs (receipt_id, cause_id) VALUES (?, ?)")
+            .bind(&receipt)
+            .bind(&cause)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("DELETE FROM scheduled_wakes")
+            .execute(&mut **tx)
+            .await?;
+        event(
+            tx,
+            "wake",
+            "observer",
+            &receipt,
+            json!({"kind": "scheduled", "cause_id": cause}),
+        )
+        .await?;
+        Ok(())
+    }
+}

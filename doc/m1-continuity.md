@@ -44,7 +44,8 @@ daemon. The data directory lock prevents a second writer process.
 
 Every fixture reply says `Scripted provider: I received your message.` This is a
 transport/continuity demonstration, not deliberation. There are no external
-effects, tools, autonomous wakes or live model requests.
+effects, tools or live model requests. The scheduler extension supports
+self-scheduled follow-ups; the default fixture chooses silence when they fire.
 
 ## Persistence and fencing
 
@@ -160,7 +161,7 @@ receipt survived, and history contained exactly one input, one reply and one
 reply policy audit. A pseudo-terminal run authenticated the TUI, rendered Mara
 in the list and exited normally. This is a local observation, not a general
 latency guarantee. The provider/budget extension adds recovery, exhaustion,
-invalid-output, schema upgrade and host-budget tests; all 45 Rust tests and six
+invalid-output, schema upgrade and host-budget tests; all 50 Rust tests and six
 offline Python tests pass, along with formatting and Clippy with warnings denied.
 
 The worker runs one fixture at a time, rotates eligible life claims and bounds
@@ -179,8 +180,8 @@ life's visible identity, authenticated creator ID and the claimed input. Origina
 seed metadata, numeric personality traits and private reasoning are excluded.
 The worker independently enforces cancellation and a 61-second deadline. SQLite
 revalidates life ID, authoritative epoch and pending claim before committing a
-response. Only the exact fixed reply has host-assessed risk evidence; arbitrary
-provider proposals are withheld and receive a policy audit. This is not yet a
+response. Wait is permitted without an external effect; only the exact fixed
+reply has host-assessed disclosure evidence. Other provider proposals are withheld and receive a policy audit. This is not yet a
 policy evaluator for general model output.
 
 Each claim reserves 32,768 byte tokens against a 262,144-token allowance per
@@ -200,8 +201,8 @@ temporary provider unavailability get bounded retries with durable backoff; othe
 errors complete the input without a reply. Schema-repair prompting remains future
 work. Decisions and reported usage are stored privately alongside the
 atomic reply transaction; reported usage does not reduce the reservation.
-Existing life stores upgrade transactionally to schema version 3, adding budget,
-decision and attempt-tracking tables. Host stores upgrade transactionally to version 2 for the aggregate budget ledger.
+Existing life stores upgrade transactionally to schema version 4, adding budget,
+decision, attempt-tracking and scheduled-wake tables. Host stores upgrade transactionally to version 2 for the aggregate budget ledger.
 
 ## Operational inspection
 
@@ -338,3 +339,6 @@ The [retry smoke report](probes/m1-retry.json) records a dropped response after
 server acceptance, followed by a TUI retry returning the original receipt with
 one input event. It also covers two forced daemon restarts and operational TUI
 views. Pause took 1.88 ms in that disposable local run, not a latency guarantee.
+
+The initial [M2 scheduler slice](m2-initiative.md) adds self-scheduled follow-ups
+and wait decisions. Its additive life schema is version 4.

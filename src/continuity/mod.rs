@@ -1,6 +1,7 @@
 //! Durable M1 continuity. Life SQLite transactions are the authorization fence.
 mod budget;
 mod inspection;
+mod scheduler;
 use std::{
     collections::BTreeMap,
     fs::OpenOptions,
@@ -235,7 +236,7 @@ impl Store {
             let pool = connect(
                 &entry.path().join("life.sqlite"),
                 include_str!("life.sql"),
-                3,
+                4,
             )
             .await?;
             let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM identity")
@@ -421,7 +422,7 @@ impl Store {
         let dir = self.root.join("lives").join(&id);
         std::fs::create_dir_all(&dir)?;
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
-        let pool = connect(&dir.join("life.sqlite"), include_str!("life.sql"), 3).await?;
+        let pool = connect(&dir.join("life.sqlite"), include_str!("life.sql"), 4).await?;
         let creator = Creator {
             id: p.actor_id.clone(),
             display_name: p.display_name.clone(),
@@ -506,6 +507,11 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         sqlx::query("UPDATE inbox SET job_status = ?, claim_epoch = NULL WHERE job_status IN ('pending', 'processing')").bind(if target == "removed" {"cancelled"} else {"pending"}).execute(&mut *tx).await?;
+        if target == "removed" {
+            sqlx::query("DELETE FROM scheduled_wakes")
+                .execute(&mut *tx)
+                .await?;
+        }
         event(
             &mut tx,
             "lifecycle",
@@ -597,6 +603,7 @@ impl Store {
             if active != 0 {
                 continue;
             }
+            self.enqueue_due_wake(&mut tx, &life).await?;
             let receipt: Option<String> = sqlx::query_scalar("SELECT i.receipt_id FROM inbox AS i LEFT JOIN inbox_attempts AS a USING (receipt_id) WHERE i.job_status = 'pending' AND COALESCE(a.retry_after_active_ms, 0) <= ? ORDER BY i.created_at, i.receipt_id LIMIT 1").bind(life.active_ms).fetch_optional(&mut *tx).await?;
             if let Some(receipt) = receipt {
                 let reservation_id = Uuid::new_v4().to_string();
@@ -649,7 +656,17 @@ impl Store {
         let visible: String = sqlx::query_scalar("SELECT visible_identity FROM identity")
             .fetch_one(&mut *tx)
             .await?;
-        let prompt = json!({"laws": policy::LAWS, "identity": serde_json::from_str::<Value>(&visible)?, "creator_id": life.creator_id, "message": body}).to_string();
+        let wake: Option<String> =
+            sqlx::query_scalar("SELECT cause_id FROM wake_inputs WHERE receipt_id = ?")
+                .bind(&job.receipt_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let mut prompt = json!({"laws": policy::LAWS, "identity": serde_json::from_str::<Value>(&visible)?, "creator_id": life.creator_id, "message": body});
+        if let Some(cause) = wake {
+            prompt.as_object_mut().expect("object").remove("message");
+            prompt["wake"] = json!({"kind": "scheduled", "cause_id": cause});
+        }
+        let prompt = prompt.to_string();
         tx.commit().await?;
         Ok(crate::inference::Request {
             life_id: job.life_id.clone(),
@@ -742,6 +759,13 @@ impl Store {
         if response.life_id != job.life_id || response.epoch != job.epoch as u64 {
             return Err(Error::Stale);
         }
+        if response
+            .decision
+            .next_wake_seconds
+            .is_some_and(|seconds| !(1..=604800).contains(&seconds))
+        {
+            return Err(Error::Invalid);
+        }
         if response.usage.input_tokens > self.config.context_tokens - self.config.max_output_tokens
             || response.usage.output_tokens > self.config.max_output_tokens
         {
@@ -779,8 +803,10 @@ impl Store {
             epoch: life.epoch as u64,
             action: response.decision.action.clone(),
         };
-        // Only the exact host-authored fixture has assessed risk evidence.
-        let risk = if proposal.action == crate::inference::fixture_decision(&life.creator_id).action
+        // Waiting has no external effect; only the exact fixture send has assessed
+        // disclosure evidence. Model-authored claims never establish risk evidence.
+        let risk = if matches!(proposal.action, Action::Wait {})
+            || proposal.action == crate::inference::fixture_decision(&life.creator_id).action
         {
             Risk::Clear
         } else {
@@ -792,7 +818,7 @@ impl Store {
             epoch: life.epoch as u64,
             running: true,
             evaluator_available: true,
-            allowed_actions: [ActionKind::Send].into(),
+            allowed_actions: [ActionKind::Send, ActionKind::Wait].into(),
             allowed_recipients: [life.creator_id.clone()].into(),
             blocked_recipients: Default::default(),
             evidence_ids: Default::default(),
@@ -820,6 +846,9 @@ impl Store {
         .await?;
         if allowed && let Action::Send { body, .. } = proposal.action {
             event(&mut tx, "message", "participant", &job.receipt_id, json!({"sender_id": life.id, "body": body, "receipt_id": job.receipt_id, "scripted": true})).await?;
+        }
+        if allowed && let Some(seconds) = response.decision.next_wake_seconds {
+            Self::schedule_wake(&mut tx, &job.receipt_id, seconds).await?;
         }
         sqlx::query(
             "INSERT INTO decisions (decision_id, epoch, decision, usage) VALUES (?, ?, ?, ?)",

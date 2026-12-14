@@ -227,8 +227,17 @@ impl Provider for FixtureProvider {
             .get("creator_id")
             .and_then(|v| v.as_str())
             .ok_or(InferenceError::InvalidRequest)?;
-        let output = serde_json::to_string(&fixture_decision(creator))
-            .map_err(|_| InferenceError::InvalidDecision)?;
+        let decision = if context.get("wake").is_some() {
+            Decision {
+                action: Action::Wait {},
+                note: String::new(),
+                next_wake_seconds: None,
+            }
+        } else {
+            fixture_decision(creator)
+        };
+        let output =
+            serde_json::to_string(&decision).map_err(|_| InferenceError::InvalidDecision)?;
         ScriptedProvider::new([Script {
             life_id: request.life_id.clone(),
             prompt: request.prompt.clone(),
