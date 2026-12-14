@@ -127,3 +127,38 @@ fn chat_renders_at_normal_small_and_minimum_terminal_sizes() {
         }
     }
 }
+
+#[test]
+fn list_command_opens_the_picker_without_sending_or_discarding_another_draft() {
+    let mut chat = chat();
+    chat.conversations
+        .get_mut(B)
+        .unwrap()
+        .composer
+        .insert("Keep my draft");
+    chat.conversations
+        .get_mut(A)
+        .unwrap()
+        .composer
+        .insert("list");
+    assert!(chat.open_list_command());
+    assert!(chat.sidebar);
+    assert_eq!(
+        chat.lives
+            .iter()
+            .map(|life| life.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Mara", "Rowan"]
+    );
+    assert!(chat.conversations[A].composer.text.is_empty());
+    assert_eq!(chat.conversations[B].composer.text, "Keep my draft");
+    assert!(chat.conversations[A].pending.is_none());
+
+    chat.conversations
+        .get_mut(A)
+        .unwrap()
+        .composer
+        .insert("list the choices");
+    assert!(!chat.open_list_command());
+    assert_eq!(chat.conversations[A].composer.text, "list the choices");
+}

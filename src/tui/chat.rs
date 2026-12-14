@@ -61,6 +61,27 @@ pub struct Life {
     pub status: String,
     pub creator: String,
 }
+impl Life {
+    pub(super) fn parse_list(value: &Value) -> Vec<Self> {
+        let mut lives: Vec<_> = value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| {
+                let id = v["id"].as_str()?;
+                Uuid::parse_str(id).ok()?;
+                Some(Life {
+                    id: id.into(),
+                    name: sanitize(v["name"].as_str().unwrap_or("Unnamed")),
+                    status: v["status"].as_str().unwrap_or("unknown").into(),
+                    creator: v["creator_id"].as_str().unwrap_or("").into(),
+                })
+            })
+            .collect();
+        lives.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+        lives
+    }
+}
 #[derive(Default)]
 pub struct Conversation {
     pub composer: Composer,
@@ -91,25 +112,26 @@ impl Chat {
     pub fn selected_id(&self) -> Option<String> {
         self.lives.get(self.selected).map(|l| l.id.clone())
     }
+    pub fn open_list_command(&mut self) -> bool {
+        let Some(id) = self.selected_id() else {
+            return false;
+        };
+        let Some(conversation) = self.conversations.get_mut(&id) else {
+            return false;
+        };
+        if conversation.pending.is_some()
+            || !matches!(conversation.composer.text.trim(), "list" | "/list")
+        {
+            return false;
+        }
+        conversation.composer = Composer::default();
+        self.sidebar = true;
+        true
+    }
+
     pub fn apply_lives(&mut self, value: &Value) {
         let selected = self.selected_id();
-        self.lives = value
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|v| {
-                let id = v["id"].as_str()?;
-                Uuid::parse_str(id).ok()?;
-                Some(Life {
-                    id: id.into(),
-                    name: sanitize(v["name"].as_str().unwrap_or("Unnamed")),
-                    status: v["status"].as_str().unwrap_or("unknown").into(),
-                    creator: v["creator_id"].as_str().unwrap_or("").into(),
-                })
-            })
-            .collect();
-        self.lives
-            .sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+        self.lives = Life::parse_list(value);
         self.selected = selected
             .and_then(|id| self.lives.iter().position(|l| l.id == id))
             .unwrap_or(0);
@@ -466,7 +488,7 @@ pub fn draw(frame: &mut Frame, chat: &Chat) {
     let mut lines = Vec::<Line>::new();
     let hint = if chat.help {
         Some(
-            "F3 closes help. F2 opens advanced commands.\nTab switches focus. ↑ ↓ selects a life.\nEnter sends. Ctrl+J inserts a new line.\n/search <public topic> and /fetch <public HTTPS URL> use enabled web tools.\nPgUp / PgDn scroll. Ctrl+R retries an uncertain send.\nF4 toggles activity for operators and observers. Private reasoning is excluded.\nCtrl+Q exits.",
+            "F3 closes help. F2 opens advanced commands.\nType list or press Tab to open the life picker. ↑ ↓ moves, Enter selects.\nEnter sends. Ctrl+J inserts a new line.\n/search <public topic> and /fetch <public HTTPS URL> use enabled web tools.\nPgUp / PgDn scroll. Ctrl+R retries an uncertain send.\nF4 toggles activity for operators and observers. Private reasoning is excluded.\nCtrl+Q exits.",
         )
     } else if life.is_none() {
         Some("Use F2 and type create examples/mara.toml to get started.")
@@ -571,7 +593,7 @@ pub fn draw(frame: &mut Frame, chat: &Chat) {
     );
     frame.render_widget(
         Paragraph::new(sanitize(&format!(
-            "{}\nTab switch focus · ↑↓ choose · Enter send · Ctrl+R retry · PgUp/PgDn scroll",
+            "{}\nlist / Tab choose life · ↑↓ move · Enter select or send · Ctrl+R retry",
             chat.notice
         ))),
         rows[2],
@@ -620,6 +642,7 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
     let mut next_list = Instant::now();
     let mut next_page = Instant::now();
     let mut listing = false;
+    let mut preferred_selection: Option<String> = None;
     loop {
         enable_raw_mode()?;
         let guard = super::TerminalGuard;
@@ -636,6 +659,14 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
                         listing = false;
                         if reply.status == Some(200) {
                             chat.apply_lives(&reply.body);
+                            if let Some(id) = preferred_selection.as_deref()
+                                && let Some(index) =
+                                    chat.lives.iter().position(|life| life.id == id)
+                            {
+                                chat.selected = index;
+                                preferred_selection = None;
+                                next_page = Instant::now();
+                            }
                             chat.notice.clear();
                         } else {
                             chat.notice =
@@ -765,14 +796,16 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
                     chat.help = false;
                 }
                 KeyCode::Up if chat.sidebar => {
+                    preferred_selection = None;
                     chat.selected = chat.selected.saturating_sub(1);
                     next_page = Instant::now();
                 }
                 KeyCode::Down if chat.sidebar => {
+                    preferred_selection = None;
                     chat.selected = (chat.selected + 1).min(chat.lives.len().saturating_sub(1));
                     next_page = Instant::now();
                 }
-                KeyCode::Enter if chat.sidebar => chat.sidebar = false,
+                KeyCode::Enter if chat.sidebar => chat.sidebar = chat.lives.is_empty(),
                 KeyCode::PageUp | KeyCode::PageDown => {
                     if let Some(id) = chat.selected_id() {
                         let c = chat.conversations.entry(id).or_default();
@@ -784,7 +817,9 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
                     }
                 }
                 KeyCode::Enter if !key.modifiers.contains(KeyModifiers::SHIFT) => {
-                    send(&mut chat, &tasks, false)
+                    if !chat.open_list_command() {
+                        send(&mut chat, &tasks, false);
+                    }
                 }
                 KeyCode::Char('r') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                     send(&mut chat, &tasks, true)
@@ -825,11 +860,17 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
         if !advanced {
             return Ok(());
         }
-        super::run_commands(
+        let selected = super::run_commands(
             &url,
             token_file,
             chat.selected_id().as_deref().unwrap_or(""),
         )?;
+        if !selected.is_empty() {
+            if let Some(index) = chat.lives.iter().position(|life| life.id == selected) {
+                chat.selected = index;
+            }
+            preferred_selection = Some(selected);
+        }
         next_list = Instant::now();
         next_page = Instant::now();
     }

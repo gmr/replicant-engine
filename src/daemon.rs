@@ -91,6 +91,18 @@ impl App {
             // Configuration was validated before opening the store. A failed worker
             // is surfaced through durable inference failures, never a fixture fallback.
             if let Ok(provider) = crate::local_worker::LocalWorkerProvider::new(config) {
+                println!("replicant-engine: warming the local model");
+                let start = tokio::time::Instant::now();
+                match provider.warm_up(self.shutdown.child_token()).await {
+                    Ok(()) => println!(
+                        "replicant-engine: local model ready ({:.1}s)",
+                        start.elapsed().as_secs_f64()
+                    ),
+                    Err(crate::inference::InferenceError::Cancelled) => return,
+                    Err(error) => println!(
+                        "replicant-engine: local model warmup failed ({error}); inference will retry on demand"
+                    ),
+                }
                 self.worker_with_provider(&provider).await;
                 provider.shutdown().await;
             }
@@ -479,7 +491,7 @@ pub async fn serve(
     let app = App::new(store.clone(), delay);
     let stop = app.shutdown.clone();
     let worker = tokio::spawn(app.clone().worker());
-    eprintln!(
+    println!(
         "replicant-engine listening on {} ({})",
         listener.local_addr()?,
         store.provider_name()

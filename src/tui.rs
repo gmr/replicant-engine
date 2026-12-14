@@ -14,7 +14,8 @@ use ratatui::{
     Terminal,
     backend::CrosstermBackend,
     layout::{Constraint, Layout},
-    widgets::{Block, Paragraph, Wrap},
+    style::{Color, Style},
+    widgets::{Block, List, ListItem, ListState, Paragraph, Wrap},
 };
 use reqwest::{Method, blocking::Client};
 use serde_json::{Value, json};
@@ -41,7 +42,7 @@ pub fn run_commands(
     url: &str,
     token_file: &Path,
     initial_selection: &str,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<String, Box<dyn std::error::Error>> {
     let parsed = reqwest::Url::parse(url)?;
     if parsed.scheme() != "http"
         || !matches!(parsed.host_str(), Some("127.0.0.1" | "[::1]" | "localhost"))
@@ -80,12 +81,22 @@ pub fn run_commands(
     let mut next_cursor = String::new();
     let mut page_kind = "timeline";
     let mut selected = initial_selection.to_owned();
-    let mut output = "Use list or create <seed-path>, then select <id>.".to_string();
+    let mut output = "Use list to select by name, or create <seed-path>.".to_string();
+    let mut picker: Option<(Vec<chat::Life>, ListState)> = None;
     loop {
         terminal.draw(|frame| {
             let regions = Layout::vertical([Constraint::Length(6), Constraint::Min(2), Constraint::Length(3)]).split(frame.area());
             frame.render_widget(Paragraph::new(format!("replicant-engine · {identity}\nSelected: {}\nlist | select <id> | say <text> | timeline | status | decisions | library | goals | self | graph | contacts | invitations | introduce <other-id> <note> | block | unblock | mute | unmute | drafts | memories | search <text> | help | quit · PgUp/PgDn", sanitize(&selected))).wrap(Wrap { trim: true }).block(Block::bordered()), regions[0]);
-            frame.render_widget(Paragraph::new(sanitize(&output)).wrap(Wrap { trim: false }).scroll((scroll, 0)).block(Block::bordered().title("Authorized API response")), regions[1]);
+            if let Some((lives, state)) = picker.as_mut() {
+                let rows = lives.iter().map(|life| ListItem::new(format!("{} · {}", life.name, life.status))).collect::<Vec<_>>();
+                frame.render_stateful_widget(
+                    List::new(rows).block(Block::bordered().title(" Replicants · ↑↓ move · Enter selects · Esc cancels "))
+                        .highlight_symbol("› ").highlight_style(Style::default().fg(Color::Cyan)),
+                    regions[1], state,
+                );
+            } else {
+                frame.render_widget(Paragraph::new(sanitize(&output)).wrap(Wrap { trim: false }).scroll((scroll, 0)).block(Block::bordered().title("Authorized API response")), regions[1]);
+            }
             frame.render_widget(Paragraph::new(sanitize(&input)).block(Block::bordered().title("Advanced command · Esc returns to chat")), regions[2]);
         })?;
         if !event::poll(Duration::from_millis(250))? {
@@ -93,6 +104,30 @@ pub fn run_commands(
         }
         if let Event::Key(key) = event::read()? {
             if key.kind != KeyEventKind::Press {
+                continue;
+            }
+            if let Some((lives, state)) = picker.as_mut() {
+                match key.code {
+                    KeyCode::Up => {
+                        state.select(Some(state.selected().unwrap_or(0).saturating_sub(1)))
+                    }
+                    KeyCode::Down => state.select(Some(
+                        (state.selected().unwrap_or(0) + 1).min(lives.len() - 1),
+                    )),
+                    KeyCode::Enter => {
+                        if let Some(life) = state.selected().and_then(|index| lives.get(index)) {
+                            selected.clone_from(&life.id);
+                            next_cursor.clear();
+                            output = format!(
+                                "Selected {}. Use status, timeline, or Esc to return to chat.",
+                                life.name
+                            );
+                        }
+                        picker = None;
+                    }
+                    KeyCode::Esc => picker = None,
+                    _ => {}
+                }
                 continue;
             }
             match key.code {
@@ -332,6 +367,23 @@ pub fn run_commands(
                                             {
                                                 history.resolve(&request.key);
                                             }
+                                            if cmd == "list" && status.is_success() {
+                                                let lives = chat::Life::parse_list(&body);
+                                                if lives.is_empty() {
+                                                    output = "No replicants are available.".into();
+                                                } else {
+                                                    let index = lives
+                                                        .iter()
+                                                        .position(|life| life.id == selected)
+                                                        .unwrap_or(0);
+                                                    picker = Some((
+                                                        lives,
+                                                        ListState::default()
+                                                            .with_selected(Some(index)),
+                                                    ));
+                                                }
+                                                continue;
+                                            }
                                             if let Some(cursor) = body["next_cursor"].as_str() {
                                                 next_cursor = cursor.to_owned();
                                                 if cmd == "timeline" || cmd == "decisions" {
@@ -366,5 +418,5 @@ pub fn run_commands(
             }
         }
     }
-    Ok(())
+    Ok(selected)
 }

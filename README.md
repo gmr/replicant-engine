@@ -140,7 +140,7 @@ TUI. Its decisions are scripted. The new live provider has a separate synthetic
 transport check; this reading demonstration remains a fixture-based acceptance run. See the [PRD coverage table](doc/m2-testing.md#what-this-covers) for
 implemented behavior and remaining requirements.
 
-Validation: 227 Rust tests, seventeen Python probe tests, fourteen disposable
+Validation: 228 Rust tests, seventeen Python probe tests, fourteen disposable
 `just acceptance` demonstrations, and the earlier daemon/TUI smoke test covering
 crash recovery, search and source revocation. Retained results are linked from
 the [testing guide](doc/m2-testing.md).
@@ -157,12 +157,16 @@ Run `just initialize` once to create `data/engine` and `data/operator.token`;
 it refuses to overwrite an existing token. Custom paths can be supplied with
 `just initialize <data-dir> <token-file>`.
 `just daemon` stays in the foreground until Ctrl-C.
+With the local MLX worker, startup verifies and loads the checkpoint and runs a
+small prefill before taking the first inference job. Wait for `local model ready`
+on stdout before sending the first message.
 Optional arguments override the defaults: `just daemon <data-dir> <address> <delay-ms>`
 and `just tui <url> <token-file>`.
 
 Chat opens with the message editor focused. Type directly and press Enter to
-send. Tab moves to the life list, ↑ and ↓ select a life, and Enter returns to
-the editor. Use Ctrl+J for a newline, PgUp/PgDn for history and Ctrl+Q to quit.
+send. Type `list` or press Tab to open the named life picker. Use ↑ and ↓ to
+move, then Enter to open the selected conversation. The advanced `list`
+command also supports selection by name. Use Ctrl+J for a newline, PgUp/PgDn for history and Ctrl+Q to quit.
 F2 opens advanced commands such as `create examples/mara.toml`, `timeline`
 and `pause`. Esc returns from advanced commands. F3 opens help.
 If delivery is uncertain, Ctrl+R retries the same message with its original ID.

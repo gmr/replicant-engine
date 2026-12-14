@@ -137,6 +137,30 @@ impl LocalWorkerProvider {
             })
             .await
     }
+    /// Load and prefill before claiming any life work. This synthetic request
+    /// has no life state, receipt, or permission to dispatch an action.
+    pub(crate) async fn warm_up(
+        &self,
+        cancellation: CancellationToken,
+    ) -> Result<(), InferenceError> {
+        let request = Request {
+            life_id: "startup-warmup".into(),
+            epoch: 0,
+            prompt: r#"Synthetic startup warmup. Return exactly {"action":{"kind":"wait"},"note":"","next_wake_seconds":null}."#.into(),
+            profile: Profile {
+                model: self.launch.model.clone(),
+                revision: self.launch.revision.clone(),
+                template_version: TEMPLATE_VERSION.into(),
+                temperature: 0.0,
+                seed: 0,
+                context_tokens: 8192,
+                max_output_tokens: 64,
+                timeout_ms: 300_000,
+            },
+        };
+        self.generate(request, cancellation).await.map(|_| ())
+    }
+
     /// Called on orderly shutdown. Dropped provider/generation also kills workers.
     pub async fn shutdown(&self) {
         self.worker.shutdown().await;

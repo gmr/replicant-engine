@@ -58,6 +58,7 @@ struct Worker {
     """#
 
     static func generate(_ container: ModelContainer, _ r: Request) async throws -> [String: Any] {
+        let warmup = r.life_id == "startup-warmup" && r.epoch == 0
         let input = try await container.prepare(input: UserInput(
             chat: [.init(role: .system, content: instructions), .init(role: .user, content: r.prompt)],
             additionalContext: ["enable_thinking": false, "reasoning_effort": "off"]))
@@ -71,11 +72,25 @@ struct Worker {
                 ReasoningEventEmitter.promptEndsInsideReasoning(promptTokens: input.text.tokens.asArray(Int.self), config: $0, tokenizer: context.tokenizer)
             } ?? false
             let iterator = try TokenIterator(input: input, model: context.model,
-                parameters: GenerateParameters(maxTokens: r.profile.max_output_tokens,
+                parameters: GenerateParameters(maxTokens: warmup ? 1 : r.profile.max_output_tokens,
                     temperature: Float(r.profile.temperature), seed: r.profile.seed))
             return MLXLMCommon.generateTask(promptTokenCount: count,
                 modelConfiguration: context.configuration, tokenizer: context.tokenizer,
                 iterator: iterator, reasoningPrimedInside: primed)
+        }
+        if warmup {
+            // Force the first forward pass, then discard the token and cache.
+            // Readiness does not depend on decoding a model-written action.
+            var warmedTokens = 0
+            for await event in stream {
+                if case .info(let info) = event { warmedTokens = info.generationTokenCount }
+            }
+            await producer.value
+            if warmedTokens == 0 {
+                return ["decision":NSNull(),"input_tokens":count,"output_tokens":0,"error":"invalid_decision"]
+            }
+            return ["decision":["action":["kind":"wait"],"note":"","next_wake_seconds":NSNull()],
+                    "input_tokens":count,"output_tokens":warmedTokens]
         }
         var output = ""
         var generated = 0

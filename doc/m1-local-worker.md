@@ -6,6 +6,17 @@ M0. It loads verified weights once, creates a fresh token iterator/cache per
 request, and processes requests serially. No chat session or private cache is
 shared between lives.
 
+At daemon startup, the verification launcher and native worker run a synthetic
+prompt before the daemon claims any life work. The native worker computes the
+prefill and one token, then discards the token and prompt cache. The same loaded
+worker handles subsequent requests. This moves verification, model loading and
+the first forward pass ahead of the first chat turn. The daemon prints
+`local model ready` on stdout when the warmup completes. The HTTP listener can accept and
+queue input during startup. Warmup uses no life data, does not consume a life
+reservation, and can be cancelled by stopping the daemon. If warmup fails, normal
+inference may retry the local worker on demand.
+
+
 The [live transport report](probes/mlx-daemon-provider.json) records a synthetic
 A/B/A check through the Rust provider. All three structured actions matched and
 no foreign canary appeared. The first call took 38.1 seconds including checkpoint
@@ -106,8 +117,7 @@ requests that cannot fit the reserved context. Rust also checks returned usage.
 `count_tokens` on this adapter is only a conservative byte bound; it is not the
 checkpoint tokenizer. Status budget units become `checkpoint_tokens`, and decision
 metadata records the configured checkpoint and current template version
-(`visible-event-v22+mlx-worker-v4` for the autonomous-tool build)
-template. Full context reservations and durable retry accounting still apply.
+(`visible-event-v22+mlx-worker-v4`). Full context reservations and durable retry accounting still apply.
 
 Cancellation, timeout, dropped generation futures, invalid replies and provider
 shutdown terminate the worker process group. A validated idle worker is reused;

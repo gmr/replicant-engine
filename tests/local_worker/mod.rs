@@ -15,7 +15,11 @@ for line in sys.stdin:
     if mode=='oversize': print('X'*70000, flush=True); continue
     if mode=='bad': print('PRIVATE_RAW_CANARY', flush=True); continue
     d={'action':{'kind':'create','title':'Synthetic','body':r['prompt'],'inspirations':[]},'note':'','next_wake_seconds':None}
-    if mode=='daemon':d['action']={'kind':'wait'}
+    if mode=='daemon':
+        d['action']={'kind':'wait'}
+        with open(marker + '.requests', 'a') as f:
+            f.write(str(os.getpid()) + ':' + r['life_id'] + '\n')
+
     if mode=='note':d['note']='PRIVATE_UNLABELED_NOTE'
     if mode=='reasoning':d['note']='<think>PRIVATE_REASONING</think>'
     out=dict(protocol=1,request_id=r['request_id'],life_id=r['life_id'],epoch=r['epoch'],model=r['profile']['model'],revision=r['profile']['revision'],decision=d,input_tokens=8,output_tokens=8)
@@ -264,6 +268,24 @@ async fn configured_daemon_uses_worker_identity_budget_units_and_durable_decisio
         role: Role::Operator,
         life_scope: "*".into(),
     };
+    let app = App::new(s.clone(), Duration::ZERO);
+    let worker = tokio::spawn(app.clone().worker());
+    let pid = wait_for_pid(&marker).await;
+    let requests = marker.with_extension("requests");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if std::fs::read_to_string(&requests)
+                .is_ok_and(|log| log.trim() == format!("{pid}:startup-warmup"))
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(s.list(&owner).await.unwrap().is_empty());
+    assert_eq!(s.inspect_host_budget(&owner).await.unwrap()["reserved"], 0);
     let id = s
         .create(
             &owner,
@@ -274,8 +296,6 @@ async fn configured_daemon_uses_worker_identity_budget_units_and_durable_decisio
         .await
         .unwrap()
         .id;
-    let app = App::new(s.clone(), Duration::ZERO);
-    let worker = tokio::spawn(app.clone().worker());
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             if s.events(&owner, &id, 0)
@@ -320,7 +340,13 @@ async fn configured_daemon_uses_worker_identity_budget_units_and_durable_decisio
         "wait"
     );
     pool.close().await;
-    let pid = wait_for_pid(&marker).await;
+    assert_eq!(
+        std::fs::read_to_string(requests)
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
+        vec![format!("{pid}:startup-warmup"), format!("{pid}:{id}")]
+    );
     app.shutdown.cancel();
     worker.await.unwrap();
     exited(pid).await;
