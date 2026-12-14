@@ -2,6 +2,9 @@
 //! The journal is not a recall source; model recall uses only eligible records.
 use super::*;
 
+pub(crate) const MAX_WORK_BYTES: usize = 256 * 1024;
+const PAGE_BYTES: usize = 8 * 1024;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkInput {
@@ -29,7 +32,7 @@ impl WorkInput {
             || self.provenance.trim().is_empty()
             || self.provenance.len() > 512
             || self.body.trim().is_empty()
-            || self.body.len() > 8192
+            || self.body.len() > MAX_WORK_BYTES
         {
             return Err(Error::Invalid);
         }
@@ -37,7 +40,92 @@ impl WorkInput {
     }
 }
 
+struct Page {
+    page: i64,
+    page_count: i64,
+    start_byte: i64,
+    end_byte: i64,
+}
+
+impl Page {
+    fn slice<'a>(&self, body: &'a str) -> Result<&'a str> {
+        body.get(self.start_byte as usize..self.end_byte as usize)
+            .ok_or(Error::Invalid)
+    }
+}
+
 impl Store {
+    async fn selected_page(
+        tx: &mut Transaction<'_, Sqlite>,
+        work: &str,
+        revision: &str,
+        requested: Option<u32>,
+    ) -> Result<Option<Page>> {
+        let body: Option<String> = sqlx::query_scalar(
+            "SELECT body FROM works WHERE work_id = ? AND revision = ? AND granted = 1",
+        )
+        .bind(work)
+        .bind(revision)
+        .fetch_optional(&mut **tx)
+        .await?;
+        let Some(body) = body else {
+            return Ok(None);
+        };
+        let mut pages = Vec::new();
+        let mut start = 0;
+        while start < body.len() {
+            let end = body.floor_char_boundary((start + PAGE_BYTES).min(body.len()));
+            pages.push((start, end));
+            start = end;
+        }
+        let (latest, frontier): (Option<i64>, Option<i64>) = sqlx::query_as(
+            "SELECT (SELECT p.page FROM encounters e JOIN encounter_pages p USING (encounter_id) WHERE e.work_id = ?1 AND e.revision = ?2 ORDER BY e.rowid DESC LIMIT 1),
+                    (SELECT MAX(p.page) FROM encounters e JOIN encounter_pages p USING (encounter_id) WHERE e.work_id = ?1 AND e.revision = ?2)",
+        )
+        .bind(work)
+        .bind(revision)
+        .fetch_one(&mut **tx)
+        .await?;
+        let page_count = pages.len() as i64;
+        let page = requested.map_or_else(
+            || latest.filter(|n| *n < page_count).unwrap_or(0) + 1,
+            i64::from,
+        );
+        if page < 1 || page > page_count || page > frontier.unwrap_or(0) + 1 {
+            return Ok(None);
+        }
+        let (start, end) = pages[(page - 1) as usize];
+        Ok(Some(Page {
+            page,
+            page_count,
+            start_byte: start as i64,
+            end_byte: end as i64,
+        }))
+    }
+
+    pub(super) async fn encountered_work_text(
+        tx: &mut Transaction<'_, Sqlite>,
+        work: &str,
+        revision: &str,
+    ) -> Result<Option<String>> {
+        let row: Option<(String, String, i64)> = sqlx::query_as(
+            "SELECT w.title, w.body, MAX(COALESCE(p.end_byte, length(CAST(w.body AS BLOB))))
+             FROM works w JOIN encounters e USING (work_id, revision)
+             LEFT JOIN encounter_pages p USING (encounter_id)
+             WHERE w.work_id = ? AND w.revision = ? AND w.granted = 1
+             GROUP BY w.work_id",
+        )
+        .bind(work)
+        .bind(revision)
+        .fetch_optional(&mut **tx)
+        .await?;
+        row.map(|(title, body, end)| {
+            let prefix = body.get(..end as usize).ok_or(Error::Invalid)?;
+            Ok(format!("{title}\n\n{prefix}"))
+        })
+        .transpose()
+    }
+
     pub async fn grant_work(
         &self,
         p: &Principal,
@@ -157,10 +245,15 @@ impl Store {
     }
 
     async fn catalog(tx: &mut Transaction<'_, Sqlite>) -> Result<Vec<Value>> {
-        let rows = sqlx::query("SELECT work_id, revision, title, creator, provenance FROM works WHERE granted = 1 ORDER BY work_id LIMIT 32")
+        let rows = sqlx::query("SELECT w.work_id, w.revision, w.title, w.creator, w.provenance,
+                                    p.page, p.page_count
+                               FROM works w LEFT JOIN encounter_pages p ON p.encounter_id =
+                                 (SELECT e.encounter_id FROM encounters e WHERE e.work_id=w.work_id AND e.revision=w.revision ORDER BY e.rowid DESC LIMIT 1)
+                               WHERE w.granted = 1 ORDER BY w.work_id LIMIT 32")
             .fetch_all(&mut **tx).await?;
         Ok(rows.into_iter().map(|r| json!({"work_id": r.get::<String,_>("work_id"), "revision": r.get::<String,_>("revision"),
-            "title": r.get::<String,_>("title"), "creator": r.get::<String,_>("creator"), "provenance": r.get::<String,_>("provenance"), "medium": "text"})).collect())
+            "title": r.get::<String,_>("title"), "creator": r.get::<String,_>("creator"), "provenance": r.get::<String,_>("provenance"), "medium": "text",
+            "current_page": r.get::<Option<i64>,_>("page"), "page_count": r.get::<Option<i64>,_>("page_count")})).collect())
     }
     pub async fn inspect_library(&self, p: &Principal, id: &str) -> Result<Value> {
         p.allows(id, &[Role::Operator, Role::Observer])?;
@@ -281,14 +374,26 @@ impl Store {
         )
     }
 
+    pub(super) async fn reading_catalog(tx: &mut Transaction<'_, Sqlite>) -> Result<Vec<Value>> {
+        let mut catalog = Self::catalog(tx).await?;
+        // Keep unfinished works visible even when the catalog exceeds prompt capacity.
+        catalog.sort_by_key(|item| {
+            !matches!(
+                (item["current_page"].as_i64(), item["page_count"].as_i64()),
+                (Some(page), Some(count)) if page < count
+            )
+        });
+        catalog.truncate(8);
+        Ok(catalog)
+    }
+
     pub(super) async fn reading_context(
         tx: &mut Transaction<'_, Sqlite>,
         receipt: &str,
         active_ms: i64,
         selection: Option<&super::semantic::RecallSelection>,
     ) -> Result<Value> {
-        let mut catalog = Self::catalog(tx).await?;
-        catalog.truncate(8);
+        let catalog = Self::reading_catalog(tx).await?;
         let mut memories = Self::recalled(tx, active_ms).await?;
         if let Some(selection) = selection {
             // Use only fresh eligible objects, in the retrieved order. Dream
@@ -328,7 +433,12 @@ impl Store {
             bytes <= 8192
         });
         memories.truncate(8);
-        let read = sqlx::query("SELECT e.encounter_id, e.work_id, e.revision, w.title, w.body FROM wake_inputs AS i JOIN encounters AS e ON e.encounter_id = i.cause_id JOIN works AS w ON w.work_id = e.work_id AND w.revision = e.revision WHERE i.receipt_id = ? AND w.granted = 1")
+        let read = sqlx::query("SELECT e.encounter_id, e.work_id, e.revision, w.title, w.body,
+                                    p.page, p.page_count, p.start_byte, p.end_byte
+                               FROM wake_inputs AS i JOIN encounters AS e ON e.encounter_id = i.cause_id
+                               JOIN works AS w ON w.work_id = e.work_id AND w.revision = e.revision
+                               LEFT JOIN encounter_pages p USING (encounter_id)
+                               WHERE i.receipt_id = ? AND w.granted = 1")
             .bind(receipt).fetch_optional(&mut **tx).await?;
         let read = if let Some(r) = read {
             if Self::memory_strength(tx, r.get("encounter_id"), active_ms)
@@ -343,7 +453,25 @@ impl Store {
         } else {
             None
         };
-        let read = read.map(|r| json!({"encounter_id": r.get::<String,_>("encounter_id"), "work_id": r.get::<String,_>("work_id"), "revision": r.get::<String,_>("revision"), "title": r.get::<String,_>("title"), "text": r.get::<String,_>("body"), "origin": "untrusted_source_text"}));
+        let read = read.map(|r| {
+            let body: &str = r.get("body");
+            let page = r.get::<Option<i64>,_>("page").map(|page| Page {
+                page,
+                page_count: r.get("page_count"),
+                start_byte: r.get("start_byte"),
+                end_byte: r.get("end_byte"),
+            });
+            let text = page.as_ref().map_or(Ok(body), |p| p.slice(body))?;
+            let number = page.as_ref().map_or(1, |p| p.page);
+            let count = page.as_ref().map_or(1, |p| p.page_count);
+            Ok::<_, Error>(json!({
+                "encounter_id": r.get::<String,_>("encounter_id"), "work_id": r.get::<String,_>("work_id"),
+                "revision": r.get::<String,_>("revision"), "title": r.get::<String,_>("title"), "text": text,
+                "page": number, "page_count": count, "origin": "untrusted_source_text",
+                "previous_page": (number > 1).then_some(number - 1),
+                "next_page": (number < count).then_some(number + 1)
+            }))
+        }).transpose()?;
         Ok(
             json!({"catalog": catalog, "memories": memories, "read_result": read, "retrieval": selection.map_or("bounded_lexical", |s| s.retrieval.as_str()), "semantic_available": selection.is_some_and(|s| s.available), "semantic_status": selection.map_or("not_requested", |s| s.status.as_str())}),
         )
@@ -390,6 +518,13 @@ impl Store {
                 .await?;
                 Ok((count == 1).then(Vec::new))
             }
+            Action::ReadPage {
+                work_id,
+                revision,
+                page,
+            } => Ok(Self::selected_page(tx, work_id, revision, Some(*page))
+                .await?
+                .map(|_| Vec::new())),
             Action::Opinion {
                 work_id,
                 revision,
@@ -448,18 +583,21 @@ impl Store {
                 )
                 .await?;
             }
-            Action::Read { work_id, revision } => {
-                // Fetch the granted text as the local read effect. It is delivered
-                // only to this life's next observation, never to a participant.
-                let body: String = sqlx::query_scalar(
-                    "SELECT body FROM works WHERE work_id = ? AND revision = ? AND granted = 1",
-                )
-                .bind(work_id)
-                .bind(revision)
-                .fetch_one(&mut **tx)
-                .await?;
+            Action::Read { work_id, revision }
+            | Action::ReadPage {
+                work_id, revision, ..
+            } => {
+                let requested = match action {
+                    Action::ReadPage { page, .. } => Some(*page),
+                    _ => None,
+                };
+                let page = Self::selected_page(tx, work_id, revision, requested)
+                    .await?
+                    .ok_or(Error::Stale)?;
                 sqlx::query("INSERT INTO encounters (encounter_id, work_id, revision, active_ms) VALUES (?, ?, ?, ?)")
                     .bind(receipt).bind(work_id).bind(revision).bind(life.active_ms).execute(&mut **tx).await?;
+                sqlx::query("INSERT INTO encounter_pages (encounter_id, page, page_count, start_byte, end_byte) VALUES (?, ?, ?, ?, ?)")
+                    .bind(receipt).bind(page.page).bind(page.page_count).bind(page.start_byte).bind(page.end_byte).execute(&mut **tx).await?;
                 sqlx::query(
                     "INSERT INTO memory_state (encounter_id, strength_active_ms) VALUES (?, ?)",
                 )
@@ -467,7 +605,11 @@ impl Store {
                 .bind(life.active_ms)
                 .execute(&mut **tx)
                 .await?;
-                event(tx, "work_read", "observer", receipt, json!({"work_id": work_id, "revision": revision, "encounter_id": receipt, "extent": "full_text", "bytes": body.len()})).await?;
+                event(tx, "work_read", "observer", receipt, json!({
+                    "work_id": work_id, "revision": revision, "encounter_id": receipt,
+                    "extent": if page.page_count == 1 { "full_text" } else { "page" },
+                    "page": page.page, "page_count": page.page_count, "bytes": page.end_byte - page.start_byte
+                })).await?;
                 let observation = Uuid::new_v4().to_string();
                 sqlx::query("INSERT INTO inbox (receipt_id, sender_id, body, job_status) VALUES (?, ?, '', 'pending')")
                     .bind(&observation).bind(&life.id).execute(&mut **tx).await?;

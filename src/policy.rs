@@ -124,6 +124,11 @@ pub enum Action {
         work_id: String,
         revision: String,
     },
+    ReadPage {
+        work_id: String,
+        revision: String,
+        page: u32,
+    },
     Opinion {
         work_id: String,
         revision: String,
@@ -161,7 +166,7 @@ impl Action {
             Self::Share { .. } => ActionKind::Share,
             Self::Create { .. } => ActionKind::Create,
             Self::Revise { .. } => ActionKind::Revise,
-            Self::Read { .. } => ActionKind::Read,
+            Self::Read { .. } | Self::ReadPage { .. } => ActionKind::Read,
             Self::Opinion { .. } => ActionKind::Opinion,
             Self::Sleep { .. } => ActionKind::Sleep,
             Self::Reflect { .. } => ActionKind::Reflect,

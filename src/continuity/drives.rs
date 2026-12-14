@@ -107,6 +107,7 @@ impl Store {
         if matches!(
             decision.action,
             Action::Read { .. }
+                | Action::ReadPage { .. }
                 | Action::Opinion { .. }
                 | Action::Reflect { .. }
                 | Action::Create { .. }

@@ -120,7 +120,7 @@ impl Store {
             .collect()
     }
 
-    fn configured_web_tools(&self) -> Vec<&'static str> {
+    pub(crate) fn configured_web_tools(&self) -> Vec<&'static str> {
         let mut tools = Vec::new();
         if self
             .config

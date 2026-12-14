@@ -54,7 +54,7 @@ impl Store {
         tx: &mut Transaction<'_, Sqlite>,
         life: &Life,
         receipt: &str,
-    ) -> Result<(Vec<Value>, String)> {
+    ) -> Result<(Vec<Value>, String, i64)> {
         let cutoff = source_cutoff(tx, receipt).await?;
         let (through, summary) = current_summary(tx).await?;
         let (through, summary) = if through < cutoff {
@@ -76,6 +76,7 @@ impl Store {
         .fetch_all(&mut **tx)
         .await?;
         let mut remaining = PROMPT_BYTES;
+        let mut oldest = cutoff;
         let mut messages = Vec::new();
         for row in rows {
             if remaining == 0 {
@@ -86,10 +87,11 @@ impl Store {
                 break;
             }
             messages.push(message(life, &row, length));
+            oldest = row.0;
             remaining -= length;
         }
         messages.reverse();
-        Ok((messages, summary))
+        Ok((messages, summary, oldest))
     }
 
     pub(crate) async fn plan_chat_compaction(&self, job: &Job) -> Result<Option<ChatCompaction>> {

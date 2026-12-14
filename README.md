@@ -140,7 +140,7 @@ TUI. Its decisions are scripted. The new live provider has a separate synthetic
 transport check; this reading demonstration remains a fixture-based acceptance run. See the [PRD coverage table](doc/m2-testing.md#what-this-covers) for
 implemented behavior and remaining requirements.
 
-Validation: 229 Rust tests, seventeen Python probe tests, fourteen disposable
+Validation: 232 Rust tests, seventeen Python probe tests, fourteen disposable
 `just acceptance` demonstrations, and the earlier daemon/TUI smoke test covering
 crash recovery, search and source revocation. Retained results are linked from
 the [testing guide](doc/m2-testing.md).
@@ -177,15 +177,20 @@ the selected life is processing work, which may be unrelated to your message.
 Private reasoning is excluded. Chat shows delivered messages only.
 For longer creator conversations, the daemon summarizes older turns and
 includes that summary alongside recent messages. Original messages stay in
-the life journal. The oldest turns compact first, with later updates batched. The scripted
-provider acknowledges messages. Configure MLX or Basalt to enable direct
+the life journal. The oldest turns compact first, with later updates batched.
+Creator chat also searches for matching older messages and eligible reading
+memories when the current topic supplies a query. It uses lexical search and,
+when configured, the local embedding model for memory matching. Recall stays
+within the selected life. The scripted provider acknowledges messages. Configure MLX or Basalt to enable direct
 model-written replies to the creator.
 [Live creator chat setup](doc/creator-chat.md)
 
 Configure either web provider in the store's private `engine.toml` and
 restart the daemon. Replicants can choose to search or fetch public pages on
-their own. They also understand ordinary requests to look something up in
-chat. The `/search` and `/fetch` shortcuts still work.
+their own. `brave_search` finds public sources and `openai_fetch` returns a
+cited summary for an exact public URL. The daemon prints the available web
+tools at startup. In chat you can ask in plain language or use the `/search`
+and `/fetch` shortcuts.
 
 ```toml
 [brave_search]
@@ -200,6 +205,15 @@ Web research shares limits of 60 calls per life per active hour and 1,000 calls
 per store per UTC day. To let a life start a conversation with its creator,
 enable creator outreach separately.
 [Brave Search setup](doc/brave-search.md) · [OpenAI fetch setup](doc/openai-fetch.md) · [Creator outreach](doc/autonomy.md)
+
+For full-text reading, use `import <work.json>` in the TUI's F2 view with
+the [example work](examples/library/lantern.json) as a template. Library imports
+accept up to 256 KiB of UTF-8 text per revision. A life can advance with
+`read`, revisit a page with `read_page`, and save takeaways with `reflect`
+using the page encounter as evidence. Pages are at most 8 KiB. The library
+shows the last page read, and progress survives daemon restarts. A life can
+choose when to read, continue, or stop. Full-text downloads from public URLs
+are a separate acquisition step and are not available through `openai_fetch`.
 
 To tune inference limits, copy `examples/engine.toml` to `data/engine/engine.toml`,
 edit it, and run `just config-check data/engine/engine.toml` before restarting the

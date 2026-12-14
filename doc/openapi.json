@@ -2751,10 +2751,10 @@
           "body": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 8192
+            "maxLength": 262144
           }
         },
-        "description": "Explicit per-life text grant. Lengths are additionally enforced in UTF-8 bytes. At most 32 immutable work IDs per life; use a new ID for changed content."
+        "description": "Explicit per-life text grant. A read delivers up to 8192 bytes per page. Lengths are additionally enforced in UTF-8 bytes. At most 32 immutable work IDs per life; use a new ID for changed content."
       },
       "WorkGrant": {
         "type": "object",
@@ -2797,7 +2797,9 @@
                 "title",
                 "creator",
                 "provenance",
-                "medium"
+                "medium",
+                "current_page",
+                "page_count"
               ],
               "properties": {
                 "work_id": {
@@ -2826,6 +2828,16 @@
                 },
                 "medium": {
                   "const": "text"
+                },
+                "current_page": {
+                  "type": ["integer", "null"],
+                  "minimum": 1,
+                  "description": "Most recently read page for this revision, when known."
+                },
+                "page_count": {
+                  "type": ["integer", "null"],
+                  "minimum": 1,
+                  "description": "Number of pages in the revision, available after a paginated read."
                 }
               }
             }

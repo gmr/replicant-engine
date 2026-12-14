@@ -123,6 +123,7 @@ struct Generation {
     source_digest: String,
 }
 pub(super) struct RecallSelection {
+    pub chat_query: Option<String>,
     pub ids: Vec<String>,
     pub passages: BTreeMap<String, Vec<String>>,
     pub reasons: BTreeMap<String, String>,
@@ -189,26 +190,11 @@ impl Store {
             {
                 // Only previously encountered, still recall-eligible source texts.
                 // Merely granting an unread library item does not make it memory.
-                let row = sqlx::query(
-                    "SELECT revision, title, body FROM works WHERE work_id=? AND granted=1",
-                )
-                .bind(work)
-                .fetch_optional(&mut **tx)
-                .await?
-                .ok_or(Error::Stale)?;
-                let text = format!(
-                    "{}\n\n{}",
-                    row.get::<String, _>("title"),
-                    row.get::<String, _>("body")
-                );
-                imported.extend(chunk(
-                    work,
-                    row.get("revision"),
-                    ContentKind::Document,
-                    &text,
-                    at,
-                    50,
-                )?);
+                let revision = memory["revision"].as_str().ok_or(Error::Invalid)?;
+                let text = Self::encountered_work_text(tx, work, revision)
+                    .await?
+                    .ok_or(Error::Stale)?;
+                imported.extend(chunk(work, revision, ContentKind::Document, &text, at, 50)?);
             }
         }
         private.sort_by(|a, b| a.id.cmp(&b.id));
@@ -344,14 +330,18 @@ impl Store {
         encoder: &impl Encoder,
         cancel: CancellationToken,
     ) -> Result<crate::inference::Request> {
-        let base = self.inference_request(job).await?;
+        let base = self.inference_request_selected(job, None).await?;
         let prompt: Value = serde_json::from_str(&base.prompt)?;
         if prompt.get("sleep_review").is_some()
             || prompt.get("dream_task").is_some()
-            || prompt.get("creator_chat").is_some()
             || prompt.get("creator_contact_opportunity").is_some()
         {
             return Ok(base);
+        }
+        if prompt.get("creator_chat").is_some() {
+            return self
+                .select_chat_recall(job, base, &prompt, encoder, cancel)
+                .await;
         }
         let query = prompt["message"]
             .as_str()
@@ -391,6 +381,66 @@ impl Store {
         if cancel.is_cancelled() {
             return Err(Error::Stale);
         }
+        self.inference_request_selected(job, Some(&Self::recall_selection(&result, None)?))
+            .await
+    }
+
+    pub(super) async fn chat_lexical_recall(
+        &self,
+        job: &Job,
+        base: crate::inference::Request,
+    ) -> Result<crate::inference::Request> {
+        let prompt: Value = serde_json::from_str(&base.prompt)?;
+        if prompt.get("creator_chat").is_none() {
+            return Ok(base);
+        }
+        self.select_chat_recall(
+            job,
+            base,
+            &prompt,
+            &DisabledEncoder,
+            CancellationToken::new(),
+        )
+        .await
+    }
+
+    async fn select_chat_recall(
+        &self,
+        job: &Job,
+        base: crate::inference::Request,
+        prompt: &Value,
+        encoder: &impl Encoder,
+        cancel: CancellationToken,
+    ) -> Result<crate::inference::Request> {
+        let Some(query) = super::chat_recall::context_query(prompt) else {
+            return Ok(base);
+        };
+        let principal = Principal {
+            actor_id: "recall-assembly".into(),
+            display_name: "Recall assembly".into(),
+            role: Role::Observer,
+            life_scope: job.life_id.clone(),
+        };
+        let mut options = SearchOptions::new(&query);
+        options.limit = 8;
+        let result = self
+            .search_memory_matches(
+                &principal,
+                &job.life_id,
+                &options,
+                encoder,
+                cancel.clone(),
+                Some(0.30),
+            )
+            .await?;
+        if cancel.is_cancelled() {
+            return Err(Error::Stale);
+        }
+        self.inference_request_selected(job, Some(&Self::recall_selection(&result, Some(query))?))
+            .await
+    }
+
+    fn recall_selection(result: &Value, chat_query: Option<String>) -> Result<RecallSelection> {
         let passages = result["items"]
             .as_array()
             .ok_or(Error::Invalid)?
@@ -420,7 +470,8 @@ impl Store {
                 ))
             })
             .collect();
-        let selection = RecallSelection {
+        Ok(RecallSelection {
+            chat_query,
             reasons,
             passages,
             ids: result["items"]
@@ -437,8 +488,7 @@ impl Store {
                 .as_str()
                 .ok_or(Error::Invalid)?
                 .into(),
-        };
-        self.inference_request_selected(job, Some(&selection)).await
+        })
     }
 
     pub(super) async fn recall_excerpts(
@@ -452,21 +502,9 @@ impl Store {
         let Some(revision) = memory["revision"].as_str() else {
             return Ok(Vec::new());
         };
-        let row = sqlx::query(
-            "SELECT title, body FROM works WHERE work_id=? AND revision=? AND granted=1",
-        )
-        .bind(work)
-        .bind(revision)
-        .fetch_optional(&mut **tx)
-        .await?;
-        let Some(row) = row else {
+        let Some(text) = Self::encountered_work_text(tx, work, revision).await? else {
             return Ok(Vec::new());
         };
-        let text = format!(
-            "{}\n\n{}",
-            row.get::<String, _>("title"),
-            row.get::<String, _>("body")
-        );
         let passages = chunk(
             work,
             revision,
@@ -581,6 +619,19 @@ impl Store {
         encoder: &impl Encoder,
         cancel: CancellationToken,
     ) -> Result<Value> {
+        self.search_memory_matches(p, id, options, encoder, cancel, None)
+            .await
+    }
+
+    async fn search_memory_matches(
+        &self,
+        p: &Principal,
+        id: &str,
+        options: &SearchOptions,
+        encoder: &impl Encoder,
+        cancel: CancellationToken,
+        min_cosine: Option<f32>,
+    ) -> Result<Value> {
         p.allows(id, &[Role::Operator, Role::Observer])?;
         options.validate()?;
         let query = options.query.as_str();
@@ -668,9 +719,10 @@ impl Store {
         let fresh = available && source_digest == indexed_digest;
         // Filter before rank assignment: revoked/faded hits cannot influence fusion.
         hits.retain(|h| {
-            eligible
-                .get(&h.passage.id)
-                .is_some_and(|p| **p == h.passage)
+            min_cosine.is_none_or(|minimum| h.cosine >= minimum)
+                && eligible
+                    .get(&h.passage.id)
+                    .is_some_and(|p| **p == h.passage)
         });
         hits.sort_by(|a, b| {
             b.cosine

@@ -403,7 +403,7 @@ async fn bounded_import_revision_conflicts_and_v5_migration_preserve_existing_wo
         store.grant_work(&owner(), &id, "changed", &changed).await,
         Err(Error::Conflict)
     ));
-    changed.body = "x".repeat(8193);
+    changed.body = "x".repeat(256 * 1024 + 1);
     assert!(matches!(
         store.grant_work(&owner(), &id, "too-big", &changed).await,
         Err(Error::Invalid)
@@ -864,4 +864,106 @@ async fn reflection_v6_migration_and_failed_commit_preserve_exactly_one_authored
             .is_empty()
     );
     store.close().await;
+}
+
+#[tokio::test]
+async fn paged_reading_can_reflect_resume_and_revisit_without_exposing_unread_text() {
+    use replicant_engine::continuity::SearchOptions;
+    use serde_json::Value;
+
+    let root = tempfile::tempdir().unwrap();
+    let clock = Arc::new(TestClock::default());
+    let mut store = Store::with_clock(root.path(), clock.clone()).await.unwrap();
+    let id = create(&store, "paged").await;
+    let mut work = story();
+    let first = format!("First page {}", "a".repeat(8191 - "First page ".len()));
+    let second = format!("🦋 VERMILION {}", "b".repeat(8192 - "🦋 VERMILION ".len()));
+    let third = "The ending.";
+    work.body = format!("{first}{second}{third}");
+    let read = |page| match page {
+        None => Action::Read {
+            work_id: work.work_id.clone(),
+            revision: work.revision(),
+        },
+        Some(page) => Action::ReadPage {
+            work_id: work.work_id.clone(),
+            revision: work.revision(),
+            page,
+        },
+    };
+    store
+        .grant_work(&owner(), &id, "grant-paged", &work)
+        .await
+        .unwrap();
+    let start = store.claim().await.unwrap().unwrap();
+    store
+        .finish_response(&start, response(&start, read(None)))
+        .await
+        .unwrap();
+    let page = store.claim().await.unwrap().unwrap();
+    let prompt: Value =
+        serde_json::from_str(&store.inference_request(&page).await.unwrap().prompt).unwrap();
+    let result = &prompt["reading"]["read_result"];
+    assert_eq!(result["text"], first);
+    assert_eq!(result["next_page"], 2);
+    assert_eq!(result["page_count"], 3);
+    let search = store
+        .search_lexical_memories(&owner(), &id, &SearchOptions::new("VERMILION"))
+        .await
+        .unwrap();
+    assert!(search["items"].as_array().unwrap().is_empty());
+    let mut reflection = response(
+        &page,
+        Action::Reflect {
+            evidence_ids: vec![start.receipt_id.clone()],
+            body: "A takeaway from the opening page.".into(),
+        },
+    );
+    reflection.decision.next_wake_seconds = Some(1);
+    store.finish_response(&page, reflection).await.unwrap();
+
+    store.close().await;
+    drop(store);
+    store = Store::with_clock(root.path(), clock.clone()).await.unwrap();
+    clock.advance(Duration::from_secs(2));
+    let followup = store.claim().await.unwrap().unwrap();
+    let prompt: Value =
+        serde_json::from_str(&store.inference_request(&followup).await.unwrap().prompt).unwrap();
+    assert_eq!(prompt["reading"]["catalog"][0]["current_page"], 1);
+    assert!(
+        prompt["reading"]["memories"]
+            .to_string()
+            .contains("takeaway from the opening page")
+    );
+    store
+        .finish_response(&followup, response(&followup, read(None)))
+        .await
+        .unwrap();
+    let page = store.claim().await.unwrap().unwrap();
+    let prompt: Value =
+        serde_json::from_str(&store.inference_request(&page).await.unwrap().prompt).unwrap();
+    assert_eq!(prompt["reading"]["read_result"]["text"], second);
+    assert_eq!(prompt["reading"]["read_result"]["previous_page"], 1);
+    let search = store
+        .search_lexical_memories(&owner(), &id, &SearchOptions::new("VERMILION"))
+        .await
+        .unwrap();
+    assert!(search["items"].to_string().contains("VERMILION"));
+    store
+        .finish_response(&page, response(&page, read(Some(3))))
+        .await
+        .unwrap();
+    let page = store.claim().await.unwrap().unwrap();
+    let prompt: Value =
+        serde_json::from_str(&store.inference_request(&page).await.unwrap().prompt).unwrap();
+    assert_eq!(prompt["reading"]["read_result"]["text"], third);
+    assert!(prompt["reading"]["read_result"]["next_page"].is_null());
+    store
+        .finish_response(&page, response(&page, read(Some(2))))
+        .await
+        .unwrap();
+    let page = store.claim().await.unwrap().unwrap();
+    let prompt: Value =
+        serde_json::from_str(&store.inference_request(&page).await.unwrap().prompt).unwrap();
+    assert_eq!(prompt["reading"]["read_result"]["text"], second);
 }

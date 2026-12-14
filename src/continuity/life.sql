@@ -112,6 +112,14 @@ CREATE TABLE IF NOT EXISTS encounters (
     active_ms INTEGER NOT NULL,
     origin TEXT NOT NULL DEFAULT 'read'
 );
+CREATE INDEX IF NOT EXISTS encounters_work ON encounters(work_id, revision);
+CREATE TABLE IF NOT EXISTS encounter_pages (
+    encounter_id TEXT PRIMARY KEY REFERENCES encounters(encounter_id),
+    page INTEGER NOT NULL CHECK (page >= 1),
+    page_count INTEGER NOT NULL CHECK (page_count >= page),
+    start_byte INTEGER NOT NULL CHECK (start_byte >= 0),
+    end_byte INTEGER NOT NULL CHECK (end_byte > start_byte)
+);
 CREATE TABLE IF NOT EXISTS opinions (
     opinion_id TEXT PRIMARY KEY REFERENCES inbox(receipt_id),
     encounter_id TEXT NOT NULL REFERENCES encounters(encounter_id),
@@ -431,4 +439,9 @@ CREATE TABLE IF NOT EXISTS creator_chat_summary (
     through_seq INTEGER NOT NULL CHECK (through_seq > 0),
     body TEXT NOT NULL
 );
-PRAGMA user_version = 28;
+CREATE VIRTUAL TABLE IF NOT EXISTS creator_chat_fts USING fts5(body, content='');
+CREATE TABLE IF NOT EXISTS creator_chat_index_cursor (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+    through_seq INTEGER NOT NULL
+);
+PRAGMA user_version = 30;

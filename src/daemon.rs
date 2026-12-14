@@ -178,9 +178,21 @@ impl App {
                                     .publish_chat_compaction(&job, &plan, summary)
                                     .await,
                                 Ok(true)
-                            ) && let Ok(compacted) = self.store.inference_request(&job).await
-                            {
-                                request = compacted;
+                            ) {
+                                let compacted = if let Some(encoder) = &self.embedding {
+                                    self.store
+                                        .inference_request_with_encoder(
+                                            &job,
+                                            encoder.as_ref(),
+                                            cancel.clone(),
+                                        )
+                                        .await
+                                } else {
+                                    self.store.inference_request(&job).await
+                                };
+                                if let Ok(compacted) = compacted {
+                                    request = compacted;
+                                }
                             }
                         }
                         if self
@@ -350,7 +362,9 @@ pub fn router(app: App) -> Router {
         .route("/v1/replicants/{id}/timeline", get(timeline))
         .route("/v1/replicants/{id}/status", get(inspect_status))
         .route("/v1/replicants/{id}/decisions", get(inspect_decisions))
-        .route("/v1/replicants/{id}/library", get(library).post(grant_work))
+        .route("/v1/replicants/{id}/library", get(library).merge(
+            post(grant_work).layer(DefaultBodyLimit::max(6 * crate::continuity::MAX_WORK_BYTES + 4096))
+        ))
         .route("/v1/replicants/{id}/library/{work}", axum::routing::delete(revoke_work))
         .route("/v1/replicants/{id}/memories", get(memories))
         .route("/v1/replicants/{id}/goals", get(goals))
@@ -548,6 +562,15 @@ pub async fn serve(
         "replicant-engine listening on {} ({})",
         listener.local_addr()?,
         store.provider_name()
+    );
+    let tools = store.configured_web_tools();
+    println!(
+        "replicant-engine: web tools {}",
+        if tools.is_empty() {
+            "disabled".into()
+        } else {
+            tools.join(", ")
+        }
     );
     let signal_stop = stop.clone();
     let result = axum::serve(listener, router(app))
