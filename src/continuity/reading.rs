@@ -128,6 +128,11 @@ impl Store {
                 .bind(work_id).bind(work_id).execute(&mut *tx).await?;
             sqlx::query("DELETE FROM scheduled_wakes WHERE cause_id IN (SELECT s.reflection_id FROM reflection_sources AS s JOIN encounters AS e USING (encounter_id) WHERE e.work_id = ?)")
                 .bind(work_id).execute(&mut *tx).await?;
+            // Writing completion cues inherit the draft's source boundaries.
+            sqlx::query("DELETE FROM scheduled_wakes WHERE cause_id IN (SELECT r.decision_id FROM draft_revisions r JOIN draft_sources s USING (revision) JOIN encounters e USING (encounter_id) WHERE e.work_id = ?)")
+                .bind(work_id).execute(&mut *tx).await?;
+            sqlx::query("UPDATE inbox SET job_status = 'cancelled', claim_epoch = NULL WHERE job_status = 'pending' AND body = '' AND receipt_id IN (SELECT w.receipt_id FROM wake_inputs w JOIN draft_revisions r ON r.decision_id = w.cause_id JOIN draft_sources s USING (revision) JOIN encounters e USING (encounter_id) WHERE e.work_id = ?)")
+                .bind(work_id).execute(&mut *tx).await?;
             Self::expire_goals(&mut tx).await?;
             event(
                 &mut tx,

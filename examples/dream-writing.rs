@@ -96,6 +96,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         versions["items"][1]["body"],
         "She closed the book so its ending could change."
     );
+    // Observe the committed revision, then explicitly choose silence.
+    decide(
+        &store,
+        json!({"action": {"kind": "wait"}, "note": "", "next_wake_seconds": null}),
+    )
+    .await?;
     assert!(store.claim().await?.is_none());
     let events = store.events(&owner, &life.id, 0).await?;
     println!(
@@ -106,6 +112,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "remembered": dream["assessment"], "ordinary_recall_while_asleep": false,
             "full_scene_in_ordinary_recall": false, "restarts": 2, "private_draft_revisions": 2, "inspiration_kind": "dream", "parent_preserved": true,
             "dream_events": events.iter().filter(|e| e.kind == "dream_recorded").count(),
+            "writing_completion_wakes": events.iter().filter(|e| e.kind == "wake" && e.payload["kind"] == "draft_completed").count(),
             "message_events": events.iter().filter(|e| e.kind == "message").count(),
             "decisions": store.inspect_decisions(&owner, &life.id, 0).await?.len()
         }))?

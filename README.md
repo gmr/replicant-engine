@@ -92,7 +92,9 @@ short- and long-term stages. Optional dreams run as separate bounded sleep tasks
 remembered fragments enter waking recall with dream provenance and cannot count
 as independent evidence. [Private drafts](doc/m5-writing.md) can now be inspired
 by a remembered dream and revised after restart, retaining immutable parents and
-source restrictions. Use `drafts` and `draft <id>` in the TUI. Sharing, richer
+source restrictions. Committed drafts and revisions now offer one completion
+wake, respecting an explicit follow-up delay; choosing to wait afterward remains
+idle. Use `drafts` and `draft <id>` in the TUI. Sharing, richer
 creative goals and dream-derived mood changes remain pending.
 [Bounded development](doc/m3-development.md) now updates personality and drive
 sensitivities during consolidation from distinct encounters spanning active days.
@@ -138,7 +140,7 @@ TUI. Its decisions are scripted. The new live provider has a separate synthetic
 transport check; this reading demonstration remains a fixture-based acceptance run. See the [PRD coverage table](doc/m2-testing.md#what-this-covers) for
 implemented behavior and remaining requirements.
 
-Validation: 205 Rust tests, seventeen Python probe tests, fourteen disposable
+Validation: 208 Rust tests, seventeen Python probe tests, fourteen disposable
 `just acceptance` demonstrations, and the earlier daemon/TUI smoke test covering
 crash recovery, search and source revocation. Retained results are linked from
 the [testing guide](doc/m2-testing.md).

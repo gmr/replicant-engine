@@ -55,6 +55,15 @@ impl Store {
         if read > 0 {
             return Ok("read_completed");
         }
+        let draft: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM draft_revisions WHERE decision_id = ?)",
+        )
+        .bind(cause)
+        .fetch_one(&mut **tx)
+        .await?;
+        if draft {
+            return Ok("draft_completed");
+        }
         let sleep: Option<String> =
             sqlx::query_scalar("SELECT wake_reason FROM sleep_cycles WHERE cycle_id = ?")
                 .bind(cause)

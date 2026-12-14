@@ -1290,8 +1290,19 @@ impl Store {
             )
             .await?;
         }
-        if allowed && let Some(seconds) = response.decision.next_wake_seconds {
-            Self::schedule_wake(&mut tx, &job.receipt_id, seconds).await?;
+        if allowed {
+            let follow_up = response.decision.next_wake_seconds.or_else(|| {
+                matches!(
+                    response.decision.action,
+                    Action::Create { .. } | Action::Revise { .. }
+                )
+                .then_some(0)
+            });
+            if let Some(seconds) = follow_up {
+                // A committed writing effect deserves one observation. Honor an
+                // explicit reconsideration delay; Wait without a delay stays idle.
+                Self::schedule_wake(&mut tx, &job.receipt_id, seconds).await?;
+            }
         }
         sqlx::query(
             "INSERT INTO decisions (decision_id, epoch, decision, usage) VALUES (?, ?, ?, ?)",

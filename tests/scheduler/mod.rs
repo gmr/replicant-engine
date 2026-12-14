@@ -546,3 +546,112 @@ async fn failed_first_wake_insert_rolls_back_creation_and_retry_completes_once()
     assert!(store.claim().await.unwrap().is_none());
     store.close().await;
 }
+
+#[tokio::test]
+async fn writing_completion_survives_pause_restart_replay_and_can_choose_silence() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = TestClock::default();
+    let store = Store::with_clock(dir.path(), Arc::new(clock.clone()))
+        .await
+        .unwrap();
+    let id = create(&store).await;
+    let job = store.claim().await.unwrap().unwrap();
+    let mut written = response(&job, None);
+    written.decision.action = Action::Create {
+        title: "A quiet page".into(),
+        body: "A private first sentence.".into(),
+        inspirations: vec![],
+    };
+    let mut replay = response(&job, None);
+    replay.decision = written.decision.clone();
+    store.finish_response(&job, written).await.unwrap();
+    store.finish_response(&job, replay).await.unwrap();
+    assert_eq!(
+        store.inspect_status(&owner(), &id).await.unwrap()["next_wake_active_ms"],
+        0
+    );
+    let sequence = store.get(&owner(), &id).await.unwrap().sequence;
+    store.inspect_drafts(&owner(), &id, None).await.unwrap();
+    assert_eq!(store.get(&owner(), &id).await.unwrap().sequence, sequence);
+    store
+        .transition(&owner(), &id, "pause", "paused")
+        .await
+        .unwrap();
+    clock.advance(Duration::from_secs(60));
+    assert!(store.claim().await.unwrap().is_none());
+    store.close().await;
+    drop(store);
+    let store = Store::with_clock(dir.path(), Arc::new(clock))
+        .await
+        .unwrap();
+    store
+        .transition(&owner(), &id, "resume", "running")
+        .await
+        .unwrap();
+    let observation = store.claim().await.unwrap().unwrap();
+    let prompt: serde_json::Value =
+        serde_json::from_str(&store.inference_request(&observation).await.unwrap().prompt).unwrap();
+    assert_eq!(prompt["wake"]["kind"], "draft_completed");
+    assert_eq!(prompt["wake"]["cause_id"], job.receipt_id);
+    assert_eq!(prompt["drafts"][0]["body"], "A private first sentence.");
+    store
+        .finish_response(&observation, response(&observation, None))
+        .await
+        .unwrap();
+    assert!(store.claim().await.unwrap().is_none());
+    assert_eq!(
+        store
+            .events(&owner(), &id, 0)
+            .await
+            .unwrap()
+            .iter()
+            .filter(|e| e.kind == "wake" && e.payload["kind"] == "draft_completed")
+            .count(),
+        1
+    );
+    store.close().await;
+}
+
+#[tokio::test]
+async fn writing_followup_honors_delay_and_revision_and_wait_does_not_poll() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = TestClock::default();
+    let store = Store::with_clock(dir.path(), Arc::new(clock.clone()))
+        .await
+        .unwrap();
+    let id = create(&store).await;
+    let job = store.claim().await.unwrap().unwrap();
+    let mut written = response(&job, Some(30));
+    written.decision.action = Action::Create {
+        title: "Draft".into(),
+        body: "First version.".into(),
+        inspirations: vec![],
+    };
+    store.finish_response(&job, written).await.unwrap();
+    clock.advance(Duration::from_secs(29));
+    assert!(store.claim().await.unwrap().is_none());
+    clock.advance(Duration::from_secs(1));
+    let observation = store.claim().await.unwrap().unwrap();
+    let draft = store.inspect_drafts(&owner(), &id, None).await.unwrap()["items"][0].clone();
+    let mut revision = response(&observation, None);
+    revision.decision.action = Action::Revise {
+        draft_id: draft["draft_id"].as_str().unwrap().into(),
+        base_revision: draft["revision"].as_str().unwrap().into(),
+        title: "Draft".into(),
+        body: "Second version.".into(),
+        inspirations: vec![],
+    };
+    store.finish_response(&observation, revision).await.unwrap();
+    let revised = store.claim().await.unwrap().unwrap();
+    let prompt: serde_json::Value =
+        serde_json::from_str(&store.inference_request(&revised).await.unwrap().prompt).unwrap();
+    assert_eq!(prompt["wake"]["kind"], "draft_completed");
+    assert_eq!(prompt["drafts"][0]["body"], "Second version.");
+    store
+        .finish_response(&revised, response(&revised, None))
+        .await
+        .unwrap();
+    clock.advance(Duration::from_secs(60));
+    assert!(store.claim().await.unwrap().is_none());
+    store.close().await;
+}

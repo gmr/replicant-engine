@@ -443,3 +443,43 @@ async fn schema_fourteen_migration_preserves_pending_read_and_allows_private_cre
     );
     store.close().await;
 }
+
+#[tokio::test]
+async fn source_revocation_cancels_scheduled_and_claimed_writing_completions() {
+    for claim_before_revoke in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).await.unwrap();
+        let (id, _, _) = setup(&store).await;
+        assert!(
+            store.inspect_status(&owner(), &id).await.unwrap()["next_wake_active_ms"].is_number()
+        );
+        let claimed = if claim_before_revoke {
+            store.claim().await.unwrap()
+        } else {
+            None
+        };
+        store
+            .revoke_work(&owner(), &id, "revoke", &story().work_id)
+            .await
+            .unwrap();
+        assert!(
+            store.inspect_status(&owner(), &id).await.unwrap()["next_wake_active_ms"].is_null()
+        );
+        assert!(store.claim().await.unwrap().is_none());
+        if let Some(job) = claimed {
+            assert!(matches!(
+                store
+                    .finish_response(&job, response(&job, Action::Wait {}))
+                    .await,
+                Err(Error::Stale)
+            ));
+        }
+        assert!(
+            store.inspect_drafts(&owner(), &id, None).await.unwrap()["items"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        store.close().await;
+    }
+}

@@ -1,5 +1,5 @@
 {
-  "decisions": 6,
+  "decisions": 7,
   "dream_events": 1,
   "full_scene_in_ordinary_recall": false,
   "independent_evidence": false,
@@ -11,5 +11,6 @@
   "private_draft_revisions": 2,
   "remembered": "An imagined book with changing endings.",
   "restarts": 2,
-  "scope": "Disposable store, injected clock, scripted dream, private draft and revision; no live model"
+  "scope": "Disposable store, injected clock, scripted dream, private draft and revision; no live model",
+  "writing_completion_wakes": 2
 }

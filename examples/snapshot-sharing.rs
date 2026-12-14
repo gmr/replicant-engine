@@ -100,6 +100,8 @@ async fn main() -> Result<()> {
         },
     )
     .await?;
+    // Consume the private writing result before the separate sharing request.
+    step(&s, Action::Wait {}).await?;
     s.deliver(&owner, a, "share", "Choose freely.").await?;
     step(
         &s,

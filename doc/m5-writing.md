@@ -2,7 +2,8 @@
 
 This is a bounded initial writing slice supporting M3's dream-to-draft scenario
 and part of M5. It does not implement sharing, feedback, general creative goals,
-research, OKF or capability requests. Live-model authorship is unverified.
+research, OKF or capability requests. Live probes have produced first-wake private
+drafts; the new writing-completion loop has not yet been verified with the model.
 
 Run `cargo run --locked --example dream-writing` or `just acceptance`. A scripted
 life reads, sleeps, reviews, dreams, wakes and writes a private draft. A scheduled
@@ -37,6 +38,16 @@ expiry also removes the draft from passive model context; a draft cannot restore
 forgotten details through a summary. An authorized observer can inspect historical
 drafts while their source grants remain active. Explicit rereading of an otherwise
 forgotten draft is not implemented yet.
+
+A committed create or revise action now schedules one coalesced completion wake,
+labeled `draft_completed`, in the same transaction as the revision. If the decision
+specifies a follow-up delay, that delay is respected; otherwise the completion is
+immediately eligible. It consumes the normal inference budget and obeys pause,
+sleep and queue boundaries. Replaying the decision does not add another wake.
+The next context includes eligible private drafts through the existing bounded,
+source-checked view. The life may revise, pursue another interest or wait; a wait
+without a next wake schedules nothing. Revoking an inspiration source cancels
+scheduled or queued writing-completion cues and fences in-flight work.
 
 Creation and revision pass the existing policy and authoritative epoch checks.
 They commit content, parent links, source links and an audit atomically. No draft
