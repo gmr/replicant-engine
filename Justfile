@@ -21,6 +21,10 @@ initialize data_dir="data/engine" token_file="data/operator.token":
 daemon data_dir="data/engine" address="127.0.0.1:8080" delay_ms="2000":
     @cargo run --locked -- serve {{quote(data_dir)}} {{quote(address)}} {{quote(delay_ms)}}
 
+# Run the daemon with progress lines (codes, IDs, counts only) on stdout.
+daemon-verbose data_dir="data/engine" address="127.0.0.1:8080" delay_ms="2000":
+    @cargo run --locked -- serve {{quote(data_dir)}} {{quote(address)}} {{quote(delay_ms)}} --verbose
+
 # Launch the terminal client in a separate terminal.
 tui url="http://127.0.0.1:8080" token_file="data/operator.token":
     @cargo run --locked -- tui {{quote(url)}} {{quote(token_file)}}
