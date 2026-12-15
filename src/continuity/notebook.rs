@@ -42,6 +42,20 @@ impl Store {
             NotebookAction::Write { body } | NotebookAction::OpenQuestion { body } => {
                 Ok(valid_text(body, NOTE_BYTES).then(Vec::new))
             }
+            NotebookAction::SetCommitment { body } => {
+                Ok(valid_text(body, NOTE_BYTES).then(Vec::new))
+            }
+            NotebookAction::ReviseCommitment {
+                commitment_id,
+                body,
+            } => Ok((valid_text(body, NOTE_BYTES)
+                && Self::commitment_open(tx, commitment_id).await?)
+                .then(Vec::new)),
+            NotebookAction::CloseCommitment { commitment_id } => {
+                Ok(Self::commitment_open(tx, commitment_id)
+                    .await?
+                    .then(Vec::new))
+            }
             NotebookAction::Search { query } => {
                 Ok((valid_text(query, SEARCH_BYTES) && !terms(query).is_empty()).then(Vec::new))
             }
@@ -74,6 +88,64 @@ impl Store {
         }
     }
 
+    async fn commitment_open(tx: &mut Transaction<'_, Sqlite>, id: &str) -> Result<bool> {
+        Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM conversation_commitments WHERE commitment_id=? AND closed_active_ms IS NULL)")
+            .bind(id).fetch_one(&mut **tx).await?)
+    }
+
+    pub(super) async fn open_commitments(tx: &mut Transaction<'_, Sqlite>) -> Result<Vec<Value>> {
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT commitment_id,body FROM conversation_commitments WHERE closed_active_ms IS NULL
+             ORDER BY updated_active_ms DESC,rowid DESC LIMIT 8",
+        )
+        .fetch_all(&mut **tx)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, body)| json!({"commitment_id":id,"body":excerpt(&body,512)}))
+            .collect())
+    }
+
+    async fn commit_commitment(
+        tx: &mut Transaction<'_, Sqlite>,
+        life: &Life,
+        receipt: &str,
+        action: &NotebookAction,
+    ) -> Result<()> {
+        let (id, change, count) = match action {
+            NotebookAction::SetCommitment { body } => {
+                let rows = sqlx::query("INSERT INTO conversation_commitments (commitment_id,body,created_active_ms,updated_active_ms) VALUES (?,?,?,?)")
+                    .bind(receipt).bind(body).bind(life.active_ms).bind(life.active_ms).execute(&mut **tx).await?;
+                (receipt, "created", rows.rows_affected())
+            }
+            NotebookAction::ReviseCommitment {
+                commitment_id,
+                body,
+            } => {
+                let rows = sqlx::query("UPDATE conversation_commitments SET body=?,updated_active_ms=? WHERE commitment_id=? AND closed_active_ms IS NULL")
+                    .bind(body).bind(life.active_ms).bind(commitment_id).execute(&mut **tx).await?;
+                (commitment_id.as_str(), "revised", rows.rows_affected())
+            }
+            NotebookAction::CloseCommitment { commitment_id } => {
+                let rows = sqlx::query("UPDATE conversation_commitments SET closed_active_ms=?,updated_active_ms=? WHERE commitment_id=? AND closed_active_ms IS NULL")
+                    .bind(life.active_ms).bind(life.active_ms).bind(commitment_id).execute(&mut **tx).await?;
+                (commitment_id.as_str(), "closed", rows.rows_affected())
+            }
+            _ => return Err(Error::Invalid),
+        };
+        if count != 1 {
+            return Err(Error::Stale);
+        }
+        event(
+            tx,
+            "commitment_changed",
+            "observer",
+            receipt,
+            json!({"commitment_id":id,"change":change}),
+        )
+        .await
+    }
+
     pub(super) async fn observe_effect(
         tx: &mut Transaction<'_, Sqlite>,
         life: &str,
@@ -97,6 +169,11 @@ impl Store {
         action: &NotebookAction,
     ) -> Result<()> {
         let (kind, body, encounter) = match action {
+            NotebookAction::SetCommitment { .. }
+            | NotebookAction::ReviseCommitment { .. }
+            | NotebookAction::CloseCommitment { .. } => {
+                return Self::commit_commitment(tx, life, receipt, action).await;
+            }
             NotebookAction::Write { body } => ("note", body, None),
             NotebookAction::OpenQuestion { body } => ("question", body, None),
             NotebookAction::MarginNote { encounter_id, body } => {
@@ -210,6 +287,10 @@ impl Store {
               FROM opinions o JOIN encounters e USING (encounter_id) JOIN works w USING (work_id, revision)
               LEFT JOIN encounter_pages p USING (encounter_id) LEFT JOIN opinion_versions v USING (opinion_id)
               LEFT JOIN opinion_versions next ON next.revises=o.opinion_id WHERE w.granted=1
+              UNION ALL
+              SELECT commitment_id, 'commitment', body, updated_active_ms, NULL, NULL, NULL, NULL,
+                  CASE WHEN closed_active_ms IS NULL THEN 'open' ELSE 'closed' END, NULL, NULL, NULL
+              FROM conversation_commitments
              ), ranked AS (
                 SELECT *, (SELECT COUNT(DISTINCT value) FROM json_each(?)
                     WHERE instr(lower(body || ' ' || kind || ' ' || COALESCE(title,'') || ' ' ||

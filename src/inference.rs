@@ -228,6 +228,15 @@ pub struct Response {
     pub usage: Usage,
 }
 
+/// A separately labelled private segment from a trusted provider transport.
+/// Keep this out of decision serialization and ordinary diagnostics.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReasoningSegment {
+    pub(crate) text: String,
+    pub(crate) truncated: bool,
+}
+
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum InferenceError {
     #[error("invalid inference profile or request")]
@@ -254,6 +263,18 @@ pub trait Provider: Send + Sync {
         request: Request,
         cancellation: CancellationToken,
     ) -> impl Future<Output = Result<Response, InferenceError>> + Send;
+    fn generate_recorded(
+        &self,
+        request: Request,
+        cancellation: CancellationToken,
+    ) -> impl Future<Output = Result<(Response, Option<ReasoningSegment>), InferenceError>> + Send
+    {
+        async move {
+            self.generate(request, cancellation)
+                .await
+                .map(|response| (response, None))
+        }
+    }
 }
 
 pub struct Script {
@@ -443,5 +464,12 @@ impl<P: Provider> Provider for &P {
         cancellation: CancellationToken,
     ) -> Result<Response, InferenceError> {
         (**self).generate(request, cancellation).await
+    }
+    async fn generate_recorded(
+        &self,
+        request: Request,
+        cancellation: CancellationToken,
+    ) -> Result<(Response, Option<ReasoningSegment>), InferenceError> {
+        (**self).generate_recorded(request, cancellation).await
     }
 }

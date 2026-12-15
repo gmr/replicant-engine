@@ -52,6 +52,7 @@ pub enum ActionKind {
     RespondIntroduction,
     Research,
     Notebook,
+    RememberConversation,
 }
 
 /// Inspiration retains its origin; a dream is never an observed encounter.
@@ -90,6 +91,27 @@ pub enum NotebookAction {
         entry_id: String,
         resolution: String,
     },
+    SetCommitment {
+        body: String,
+    },
+    ReviseCommitment {
+        commitment_id: String,
+        body: String,
+    },
+    CloseCommitment {
+        commitment_id: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConversationMemory {
+    pub answer_sequence: i64,
+    pub statement: String,
+    pub evidence_quote: String,
+    pub cues: String,
+    #[serde(default)]
+    pub supersedes: Option<i64>,
 }
 
 /// Only explicitly supported actions are accepted. Other kinds fail deserialization.
@@ -97,6 +119,9 @@ pub enum NotebookAction {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
     Wait {},
+    RememberConversation {
+        memories: Vec<ConversationMemory>,
+    },
     Research {
         grant: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -192,6 +217,7 @@ impl Action {
     pub fn kind(&self) -> ActionKind {
         match self {
             Self::Wait {} => ActionKind::Wait,
+            Self::RememberConversation { .. } => ActionKind::RememberConversation,
             Self::Research { .. } => ActionKind::Research,
             Self::Introduce { .. } => ActionKind::Introduce,
             Self::RespondIntroduction { .. } => ActionKind::RespondIntroduction,

@@ -464,4 +464,51 @@ CREATE TABLE IF NOT EXISTS creator_chat_index_cursor (
     singleton INTEGER PRIMARY KEY CHECK(singleton=1),
     through_seq INTEGER NOT NULL
 );
-PRAGMA user_version = 31;
+CREATE TABLE IF NOT EXISTS conversation_memory_cursor (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    through_seq INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS conversation_memory_review_jobs (
+    receipt_id TEXT PRIMARY KEY REFERENCES inbox(receipt_id),
+    first_seq INTEGER NOT NULL REFERENCES events(event_seq),
+    through_seq INTEGER NOT NULL REFERENCES events(event_seq),
+    CHECK (first_seq <= through_seq)
+);
+CREATE TABLE IF NOT EXISTS conversation_memories (
+    answer_seq INTEGER PRIMARY KEY REFERENCES events(event_seq),
+    question_seq INTEGER REFERENCES events(event_seq),
+    statement TEXT NOT NULL,
+    evidence_quote TEXT NOT NULL,
+    cues TEXT NOT NULL,
+    supersedes INTEGER UNIQUE REFERENCES conversation_memories(answer_seq)
+);
+CREATE TABLE IF NOT EXISTS inbox_active_time (
+    receipt_id TEXT PRIMARY KEY REFERENCES inbox(receipt_id),
+    enqueued_active_ms INTEGER NOT NULL
+);
+INSERT OR IGNORE INTO inbox_active_time
+SELECT i.receipt_id, COALESCE(
+    (SELECT MIN(active_ms) FROM events e WHERE e.cause_id=i.receipt_id),
+    (SELECT active_ms FROM lifecycle)
+) FROM inbox i;
+CREATE TRIGGER IF NOT EXISTS inbox_record_active_time AFTER INSERT ON inbox
+BEGIN
+    INSERT INTO inbox_active_time SELECT NEW.receipt_id, active_ms FROM lifecycle;
+END;
+CREATE TABLE IF NOT EXISTS creator_reply_contexts (
+    reservation_id TEXT PRIMARY KEY REFERENCES work_reservations(reservation_id),
+    through_seq INTEGER NOT NULL REFERENCES events(event_seq)
+);
+CREATE TABLE IF NOT EXISTS creator_reply_state (
+    singleton INTEGER PRIMARY KEY CHECK (singleton=1),
+    stale_attempts INTEGER NOT NULL,
+    retry_after_active_ms INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS conversation_commitments (
+    commitment_id TEXT PRIMARY KEY REFERENCES inbox(receipt_id),
+    body TEXT NOT NULL,
+    created_active_ms INTEGER NOT NULL,
+    updated_active_ms INTEGER NOT NULL,
+    closed_active_ms INTEGER
+);
+PRAGMA user_version = 32;

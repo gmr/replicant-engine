@@ -1,0 +1,668 @@
+//! Journal-sequence fencing and factual queue context for creator replies.
+use super::*;
+
+pub(super) const BACKGROUND_AGING_MS: i64 = 30_000;
+
+impl Store {
+    pub(super) async fn record_creator_reply_context(
+        tx: &mut Transaction<'_, Sqlite>,
+        job: &Job,
+    ) -> Result<()> {
+        let through = super::compaction::source_cutoff(tx, &job.receipt_id).await?;
+        sqlx::query("INSERT OR IGNORE INTO creator_reply_contexts VALUES (?,?)")
+            .bind(&job.reservation_id)
+            .bind(through)
+            .execute(&mut **tx)
+            .await?;
+        Ok(())
+    }
+
+    pub(super) async fn creator_queue_context(
+        tx: &mut Transaction<'_, Sqlite>,
+        job: &Job,
+    ) -> Result<Value> {
+        let (arrived, ahead, claimed, received_at, started_at): (i64, i64, i64, String, String) = sqlx::query_as(
+            "SELECT i.enqueued_active_ms,
+               COALESCE(json_extract(e.payload,'$.queued_behind'),0),
+               COALESCE((SELECT w.active_ms FROM events w WHERE w.cause_id=e.cause_id AND w.event_kind='work_reserved'
+                 ORDER BY w.event_seq DESC LIMIT 1),e.active_ms), e.observed_at,
+               COALESCE((SELECT w.observed_at FROM events w WHERE w.cause_id=e.cause_id AND w.event_kind='work_reserved'
+                 ORDER BY w.event_seq DESC LIMIT 1),e.observed_at)
+             FROM inbox_active_time i JOIN events e ON e.cause_id=i.receipt_id
+             WHERE i.receipt_id=? AND e.event_kind='message'",
+        ).bind(&job.receipt_id).fetch_one(&mut **tx).await?;
+        let wall_wait = chrono::DateTime::parse_from_rfc3339(&started_at)
+            .ok()
+            .zip(chrono::DateTime::parse_from_rfc3339(&received_at).ok())
+            .map_or(0, |(started, received)| {
+                (started - received).num_milliseconds().max(0)
+            });
+        Ok(json!({
+            "queued_behind_at_delivery":ahead,
+            "queue_wait_ms":claimed.saturating_sub(arrived).max(0).max(wall_wait),
+            "cause":if ahead>0 {"Other work was already pending or processing at delivery."} else {"The engine queued this input until a worker and inference resources were available."},
+            "instructions":"Queue time is operational. Do not describe this delay as a personal choice to be silent. A deliberate wait is recorded separately when you choose that action."
+        }))
+    }
+
+    pub(super) async fn invalidate_stale_creator_reply(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        life: &Life,
+        job: &Job,
+    ) -> Result<bool> {
+        let Some(through): Option<i64> = sqlx::query_scalar(
+            "SELECT through_seq FROM creator_reply_contexts WHERE reservation_id=?",
+        )
+        .bind(&job.reservation_id)
+        .fetch_optional(&mut **tx)
+        .await?
+        else {
+            return Ok(false);
+        };
+        let latest: Option<i64> = sqlx::query_scalar(
+            "SELECT MAX(e.event_seq) FROM events e JOIN unmuted_inbox i ON i.receipt_id=e.cause_id
+             WHERE e.event_kind='message' AND e.audience='participant'
+               AND i.sender_id=? AND i.job_status='pending' AND e.event_seq>?",
+        )
+        .bind(&life.creator_id)
+        .bind(through)
+        .fetch_one(&mut **tx)
+        .await?;
+        let Some(latest) = latest else {
+            return Ok(false);
+        };
+        let previous: Option<(i64, i64)> =
+            sqlx::query_as("SELECT stale_attempts,retry_after_active_ms FROM creator_reply_state")
+                .fetch_optional(&mut **tx)
+                .await?;
+        let attempts = previous
+            .filter(|(_, after)| *after == 0)
+            .map_or(1, |(n, _)| n + 1);
+        let retry_at = if attempts >= i64::from(self.config.max_inference_attempts) {
+            life.active_ms
+                .saturating_add(self.config.retry_backoff_ms.max(1_000) as i64)
+        } else {
+            0
+        };
+        sqlx::query("INSERT INTO creator_reply_state VALUES (1,?,?) ON CONFLICT(singleton)
+            DO UPDATE SET stale_attempts=excluded.stale_attempts,retry_after_active_ms=excluded.retry_after_active_ms")
+            .bind(attempts).bind(retry_at).execute(&mut **tx).await?;
+        sqlx::query("UPDATE inbox SET job_status='pending',claim_epoch=NULL WHERE receipt_id=?")
+            .bind(&job.receipt_id)
+            .execute(&mut **tx)
+            .await?;
+        event(tx, "creator_reply_superseded", "observer", &job.receipt_id, json!({
+            "saw_through_sequence":through,"newer_creator_sequence":latest,"retry_after_active_ms":retry_at
+        })).await?;
+        Ok(true)
+    }
+
+    pub(super) async fn complete_creator_burst(
+        tx: &mut Transaction<'_, Sqlite>,
+        life: &Life,
+        job: &Job,
+    ) -> Result<Option<i64>> {
+        let Some(through): Option<i64> = sqlx::query_scalar(
+            "SELECT through_seq FROM creator_reply_contexts WHERE reservation_id=?",
+        )
+        .bind(&job.reservation_id)
+        .fetch_optional(&mut **tx)
+        .await?
+        else {
+            return Ok(None);
+        };
+        sqlx::query(
+            "UPDATE inbox SET job_status='done',claim_epoch=NULL WHERE job_status='pending' AND sender_id=?
+             AND receipt_id IN (SELECT e.cause_id FROM events e JOIN unmuted_inbox i ON i.receipt_id=e.cause_id
+               WHERE e.event_kind='message' AND e.audience='participant' AND e.event_seq<=?)",
+        ).bind(&life.creator_id).bind(through).execute(&mut **tx).await?;
+        sqlx::query("DELETE FROM creator_reply_state")
+            .execute(&mut **tx)
+            .await?;
+        Ok(Some(through))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        clock::TestClock,
+        inference::{Provider, Script, ScriptedProvider, fixture_decision},
+        policy::NotebookAction,
+    };
+
+    const SEED: &str = include_str!("../../examples/mara.toml");
+
+    fn owner() -> Principal {
+        Principal {
+            actor_id: "creator".into(),
+            display_name: "Creator".into(),
+            role: Role::Operator,
+            life_scope: "*".into(),
+        }
+    }
+
+    async fn fixture(budget: u32) -> (tempfile::TempDir, Arc<Store>, Arc<TestClock>, String) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("engine.toml"), format!(
+            "context_tokens=16384\nmax_output_tokens=1024\nlife_tokens_per_active_hour={budget}\nhost_tokens_per_wall_hour=4194304\n[basalt]\naddress='127.0.0.1:18080'\nmodel='fixture'\nrevision='fixture-v1'\n"
+        )).unwrap();
+        let clock = Arc::new(TestClock::default());
+        let store = Store::with_clock(dir.path(), clock.clone()).await.unwrap();
+        let id = store
+            .create(&owner(), "life", SEED, "UTC")
+            .await
+            .unwrap()
+            .id;
+        (dir, store, clock, id)
+    }
+
+    async fn say(store: &Store, life: &str, name: &str, body: &str) -> String {
+        store.deliver(&owner(), life, name, body).await.unwrap()["receipt_id"]
+            .as_str()
+            .unwrap()
+            .into()
+    }
+
+    async fn choose(
+        job: &Job,
+        request: crate::inference::Request,
+        action: Action,
+    ) -> crate::inference::Response {
+        let mut decision = fixture_decision(&job.creator_id);
+        decision.action = action;
+        ScriptedProvider::new([Script {
+            life_id: job.life_id.clone(),
+            prompt: request.prompt.clone(),
+            output: serde_json::to_string(&decision).unwrap(),
+            delay: Duration::ZERO,
+        }])
+        .generate(request, tokio_util::sync::CancellationToken::new())
+        .await
+        .unwrap()
+    }
+
+    fn reply(text: &str) -> Action {
+        Action::Send {
+            recipient: "creator".into(),
+            body: text.into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn stale_reply_is_discarded_and_three_messages_get_one_reply() {
+        let (_dir, store, _clock, id) = fixture(4194304).await;
+        say(&store, &id, "one", "FIRST of the burst").await;
+        let old = store.claim().await.unwrap().unwrap();
+        let old_request = store.inference_request(&old).await.unwrap();
+        say(&store, &id, "two", "SECOND of the burst").await;
+        let newest = say(&store, &id, "three", "THIRD of the burst").await;
+        store
+            .finish_response(&old, choose(&old, old_request, reply("Stale reply")).await)
+            .await
+            .unwrap();
+        let next = store.claim().await.unwrap().unwrap();
+        assert_eq!(next.receipt_id, newest);
+        let request = store.inference_request(&next).await.unwrap();
+        assert!(
+            request.prompt.contains("FIRST of the burst")
+                && request.prompt.contains("SECOND of the burst")
+                && request.prompt.contains("THIRD of the burst")
+        );
+        store
+            .finish_response(&next, choose(&next, request, reply("Combined reply")).await)
+            .await
+            .unwrap();
+        assert!(store.claim().await.unwrap().is_none());
+        let events = store.events(&owner(), &id, 0).await.unwrap();
+        let replies: Vec<_> = events
+            .iter()
+            .filter(|e| e.kind == "message" && e.payload["sender_id"] == id)
+            .collect();
+        assert_eq!(replies.len(), 1);
+        assert_eq!(replies[0].payload["body"], "Combined reply");
+        assert_eq!(
+            replies[0].payload["creator_thread_sequence"],
+            events
+                .iter()
+                .find(|e| e.kind == "message" && e.cause == newest)
+                .unwrap()
+                .sequence
+        );
+        assert!(events.iter().any(|e| e.kind == "creator_reply_superseded"));
+    }
+
+    #[tokio::test]
+    async fn restart_during_reply_regeneration_reclaims_the_newest_receipt() {
+        let (dir, store, clock, id) = fixture(4194304).await;
+        say(&store, &id, "one", "Earlier message").await;
+        let old = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&old).await.unwrap();
+        let newest = say(&store, &id, "two", "Newest message").await;
+        store
+            .finish_response(&old, choose(&old, request, reply("Stale reply")).await)
+            .await
+            .unwrap();
+        let unfinished = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&unfinished).await.unwrap();
+        store.close().await;
+        drop(store);
+        let store = Store::with_clock(dir.path(), clock).await.unwrap();
+        let retry = store.claim().await.unwrap().unwrap();
+        assert_eq!(retry.receipt_id, newest);
+        assert_ne!(retry.reservation_id, unfinished.reservation_id);
+        assert!(matches!(
+            store
+                .finish_response(
+                    &unfinished,
+                    choose(&unfinished, request, reply("From old process")).await
+                )
+                .await,
+            Err(Error::Stale)
+        ));
+        let request = store.inference_request(&retry).await.unwrap();
+        assert!(
+            request.prompt.contains("Earlier message") && request.prompt.contains("Newest message")
+        );
+        store
+            .finish_response(
+                &retry,
+                choose(&retry, request, reply("After restart")).await,
+            )
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn budget_exhaustion_preserves_pending_creator_input_after_stale_completion() {
+        let (_dir, store, clock, id) = fixture(16384).await;
+        say(&store, &id, "one", "Before budget exhausted").await;
+        let old = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&old).await.unwrap();
+        let newest = say(&store, &id, "two", "Needs fresh budget").await;
+        store
+            .finish_response(&old, choose(&old, request, reply("Stale reply")).await)
+            .await
+            .unwrap();
+        assert!(store.claim().await.unwrap().is_none());
+        assert_eq!(
+            store.inspect_status(&owner(), &id).await.unwrap()["work_state"],
+            "budget_exhausted"
+        );
+        clock.advance(Duration::from_secs(3601));
+        let job = store.claim().await.unwrap().unwrap();
+        assert_eq!(job.receipt_id, newest);
+        assert!(
+            store
+                .inference_request(&job)
+                .await
+                .unwrap()
+                .prompt
+                .contains("Before budget exhausted")
+        );
+    }
+
+    #[tokio::test]
+    async fn human_input_precedes_next_page_and_queue_wait_differs_from_chosen_silence() {
+        let (_dir, store, clock, id) = fixture(4194304).await;
+        let mut work = crate::reading_demo::story();
+        work.body = "The library page. ".repeat(1500);
+        store
+            .grant_work(&owner(), &id, "long-work", &work)
+            .await
+            .unwrap();
+        let read = Action::Read {
+            work_id: work.work_id.clone(),
+            revision: work.revision(),
+        };
+        let job = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&job).await.unwrap();
+        store
+            .finish_response(&job, choose(&job, request, read.clone()).await)
+            .await
+            .unwrap();
+        let page = store.claim().await.unwrap().unwrap();
+        let page_request = store.inference_request(&page).await.unwrap();
+        let human = say(&store, &id, "during-page", "How is the reading going?").await;
+        clock.advance(Duration::from_secs(7));
+        store
+            .finish_response(&page, choose(&page, page_request, read).await)
+            .await
+            .unwrap();
+        let next = store.claim().await.unwrap().unwrap();
+        assert_eq!(next.receipt_id, human);
+        let request = store.inference_request(&next).await.unwrap();
+        let prompt: Value = serde_json::from_str(&request.prompt).unwrap();
+        assert_eq!(prompt["delivery_context"]["queued_behind_at_delivery"], 1);
+        assert!(
+            prompt["delivery_context"]["queue_wait_ms"]
+                .as_u64()
+                .unwrap()
+                >= 7000
+        );
+        assert!(
+            prompt["delivery_context"]["instructions"]
+                .as_str()
+                .unwrap()
+                .contains("operational")
+        );
+        store
+            .finish_response(&next, choose(&next, request, Action::Wait {}).await)
+            .await
+            .unwrap();
+        let status = store.inspect_status(&owner(), &id).await.unwrap();
+        assert_eq!(status["last_creator_turn"]["action_kind"], "wait");
+        assert!(crate::tui::status::summarize(&status).contains("Chose to wait"));
+    }
+
+    #[tokio::test]
+    async fn commitments_survive_restart_and_elapsed_time_and_close_cleanly() {
+        let (dir, store, clock, id) = fixture(4194304).await;
+        let commitment = say(&store, &id, "commit", "Please tell me when you're blocked.").await;
+        let job = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&job).await.unwrap();
+        let promise = "Tell the creator when an intended action is blocked.";
+        let action = Action::Notebook {
+            operation: NotebookAction::SetCommitment {
+                body: promise.into(),
+            },
+        };
+        store
+            .finish_response(&job, choose(&job, request, action).await)
+            .await
+            .unwrap();
+        store.close().await;
+        drop(store);
+        clock.advance(Duration::from_secs(14 * 24 * 3600));
+        let store = Store::with_clock(dir.path(), clock).await.unwrap();
+        say(&store, &id, "close", "We can close that commitment.").await;
+        let job = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&job).await.unwrap();
+        let prompt: Value = serde_json::from_str(&request.prompt).unwrap();
+        assert_eq!(prompt["commitments"][0]["body"], promise);
+        let action = Action::Notebook {
+            operation: NotebookAction::CloseCommitment {
+                commitment_id: commitment,
+            },
+        };
+        store
+            .finish_response(&job, choose(&job, request, action).await)
+            .await
+            .unwrap();
+        say(&store, &id, "after", "What is still open?").await;
+        let job = store.claim().await.unwrap().unwrap();
+        let prompt: Value =
+            serde_json::from_str(&store.inference_request(&job).await.unwrap().prompt).unwrap();
+        assert_eq!(prompt["commitments"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn creator_tool_list_rechecks_configuration_after_restart_and_live_quota() {
+        let (dir, store, clock, id) = fixture(4194304).await;
+        say(&store, &id, "tools-off", "Can you search?").await;
+        let job = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&job).await.unwrap();
+        let prompt: Value = serde_json::from_str(&request.prompt).unwrap();
+        assert_eq!(
+            prompt["capabilities"]["tools"]["brave_search"]["status"],
+            "unconfigured"
+        );
+        assert_eq!(prompt["web_tools"], json!(["download_reading"]));
+        store
+            .finish_response(&job, choose(&job, request, Action::Wait {}).await)
+            .await
+            .unwrap();
+        store.close().await;
+        drop(store);
+        let path = dir.path().join("engine.toml");
+        let config = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(
+            path,
+            format!("{config}\n[brave_search]\napi_key='fixture-key'\n"),
+        )
+        .unwrap();
+        let store = Store::with_clock(dir.path(), clock).await.unwrap();
+        say(&store, &id, "tools-on", "What tools can you use?").await;
+        let job = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&job).await.unwrap();
+        let prompt: Value = serde_json::from_str(&request.prompt).unwrap();
+        assert_eq!(
+            prompt["capabilities"]["tools"]["brave_search"]["status"],
+            "enabled"
+        );
+        assert_eq!(
+            prompt["capabilities"]["tools"]["openai_fetch"]["status"],
+            "unconfigured"
+        );
+        assert!(!request.prompt.contains("fixture-key"));
+        sqlx::query(
+            "WITH RECURSIVE counts(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM counts WHERE n<60)
+                     INSERT INTO brave_calls SELECT 'quota-'||n,?,0,0,'ok' FROM counts",
+        )
+        .bind(&id)
+        .execute(&store.host)
+        .await
+        .unwrap();
+        let prompt: Value =
+            serde_json::from_str(&store.inference_request(&job).await.unwrap().prompt).unwrap();
+        assert_eq!(
+            prompt["capabilities"]["tools"]["brave_search"]["status"],
+            "over_quota"
+        );
+        assert!(prompt.get("web_tools").is_none());
+    }
+
+    #[tokio::test]
+    async fn question_and_answer_form_a_source_linked_memory_recalled_after_restart() {
+        use crate::policy::ConversationMemory;
+        let (dir, store, clock, id) = fixture(4194304).await;
+        say(&store, &id, "opening", "I have a project.").await;
+        let job = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&job).await.unwrap();
+        store
+            .finish_response(
+                &job,
+                choose(&job, request, reply("Why are you building this system?")).await,
+            )
+            .await
+            .unwrap();
+        say(
+            &store,
+            &id,
+            "answer",
+            "I wanted to see whether a private individual could develop a point of view over time.",
+        )
+        .await;
+        let job = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&job).await.unwrap();
+        store
+            .finish_response(&job, choose(&job, request, Action::Wait {}).await)
+            .await
+            .unwrap();
+
+        let review = store.claim_conversation_review().await.unwrap().unwrap();
+        let request = store.inference_request(&review).await.unwrap();
+        let prompt: Value = serde_json::from_str(&request.prompt).unwrap();
+        let pair = &prompt["exchanges"][1];
+        assert_eq!(pair["replicant_turn"], "Why are you building this system?");
+        assert!(
+            pair["creator_answer"]
+                .as_str()
+                .unwrap()
+                .starts_with("I wanted")
+        );
+        let answer_sequence = pair["answer_sequence"].as_i64().unwrap();
+        let memory = ConversationMemory {
+            answer_sequence,
+            statement: "Creator said they are testing whether a point of view develops over time."
+                .into(),
+            evidence_quote: "private individual could develop a point of view".into(),
+            cues: "motivation purpose experiment creating the project".into(),
+            supersedes: None,
+        };
+        let mut invented = memory.clone();
+        invented.evidence_quote = "I wanted a chatbot for customer support".into();
+        let action = |candidate| Action::RememberConversation {
+            memories: vec![candidate],
+        };
+        assert!(matches!(
+            store
+                .finish_response(
+                    &review,
+                    choose(&review, request.clone(), action(invented)).await
+                )
+                .await,
+            Err(Error::Invalid)
+        ));
+        store
+            .finish_response(&review, choose(&review, request, action(memory)).await)
+            .await
+            .unwrap();
+        assert!(store.claim_conversation_review().await.unwrap().is_none());
+        assert!(
+            !serde_json::to_string(&store.events(&owner(), &id, 0).await.unwrap())
+                .unwrap()
+                .contains("testing whether a point of view")
+        );
+        store.close().await;
+        drop(store);
+        clock.advance(Duration::from_secs(25 * 60));
+        let store = Store::with_clock(dir.path(), clock).await.unwrap();
+        for index in 0..14 {
+            say(
+                &store,
+                &id,
+                &format!("filler-{index}"),
+                "We can discuss the current weather.",
+            )
+            .await;
+            let job = store.claim().await.unwrap().unwrap();
+            let request = store.inference_request(&job).await.unwrap();
+            store
+                .finish_response(&job, choose(&job, request, Action::Wait {}).await)
+                .await
+                .unwrap();
+        }
+        say(
+            &store,
+            &id,
+            "recall",
+            "What is my motivation for starting this experiment?",
+        )
+        .await;
+        let job = store.claim().await.unwrap().unwrap();
+        let prompt: Value =
+            serde_json::from_str(&store.inference_request(&job).await.unwrap().prompt).unwrap();
+        assert!(
+            !prompt["conversation"]
+                .to_string()
+                .contains("private individual")
+        );
+        let recalled = &prompt["recall"]["conversation_memories"][0];
+        assert_eq!(recalled["answer_sequence"], answer_sequence);
+        assert_eq!(
+            recalled["creator_quote"],
+            "private individual could develop a point of view"
+        );
+        assert!(recalled["question_sequence"].is_i64());
+    }
+
+    #[tokio::test]
+    async fn compaction_preserves_a_recent_answer_beyond_the_turn_and_byte_windows() {
+        let (_dir, store, clock, id) = fixture(4194304).await;
+        for index in 0..8 {
+            say(
+                &store,
+                &id,
+                &format!("old-{index}"),
+                "An older unrelated topic.",
+            )
+            .await;
+            let job = store.claim().await.unwrap().unwrap();
+            let request = store.inference_request(&job).await.unwrap();
+            store
+                .finish_response(&job, choose(&job, request, Action::Wait {}).await)
+                .await
+                .unwrap();
+        }
+        clock.advance(Duration::from_secs(21 * 60));
+        let answer = format!("The exact recent answer {} END-OF-ANSWER", "a".repeat(900));
+        for index in 0..16 {
+            let body = if index == 0 {
+                answer.clone()
+            } else {
+                format!("Recent filler {index} {}", "b".repeat(550))
+            };
+            say(&store, &id, &format!("recent-{index}"), &body).await;
+            let job = store.claim().await.unwrap().unwrap();
+            let request = store.inference_request(&job).await.unwrap();
+            store
+                .finish_response(&job, choose(&job, request, Action::Wait {}).await)
+                .await
+                .unwrap();
+        }
+        clock.advance(Duration::from_secs(15 * 60));
+        say(&store, &id, "ask-recent", "What was the recent answer?").await;
+        let job = store.claim().await.unwrap().unwrap();
+        let plan = store.plan_chat_compaction(&job).await.unwrap().unwrap();
+        assert!(!plan.request.prompt.contains("The exact recent answer"));
+        let response = choose(
+            &job,
+            plan.request.clone(),
+            Action::Create {
+                title: "Summary".into(),
+                body: "Earlier unrelated discussion.".into(),
+                inspirations: vec![],
+            },
+        )
+        .await;
+        assert!(
+            store
+                .publish_chat_compaction(&job, &plan, response)
+                .await
+                .unwrap()
+        );
+        let prompt: Value =
+            serde_json::from_str(&store.inference_request(&job).await.unwrap().prompt).unwrap();
+        assert_eq!(prompt["conversation"][0]["text"], answer);
+        assert_eq!(prompt["conversation"].as_array().unwrap().len(), 16);
+    }
+
+    #[tokio::test]
+    async fn schema_31_upgrade_preserves_existing_creator_input() {
+        let (dir, store, clock, id) = fixture(4194304).await;
+        let receipt = say(
+            &store,
+            &id,
+            "before-upgrade",
+            "A creator message from schema 31.",
+        )
+        .await;
+        store.close().await;
+        drop(store);
+        let path = dir.path().join("lives").join(&id).join("life.sqlite");
+        let pool = SqlitePool::connect(&format!("sqlite:{}", path.display()))
+            .await
+            .unwrap();
+        sqlx::raw_sql(
+            "DROP TRIGGER inbox_record_active_time; DROP TABLE inbox_active_time;
+            DROP TABLE creator_reply_contexts; DROP TABLE creator_reply_state;
+            DROP TABLE conversation_memory_review_jobs; DROP TABLE conversation_memory_cursor;
+            DROP TABLE conversation_memories; DROP TABLE conversation_commitments;
+            PRAGMA user_version=31;",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+        let store = Store::with_clock(dir.path(), clock).await.unwrap();
+        let job = store.claim().await.unwrap().unwrap();
+        assert_eq!(job.receipt_id, receipt);
+        let prompt: Value =
+            serde_json::from_str(&store.inference_request(&job).await.unwrap().prompt).unwrap();
+        assert_eq!(prompt["message"], "A creator message from schema 31.");
+        assert!(prompt["delivery_context"]["queue_wait_ms"].is_u64());
+    }
+}

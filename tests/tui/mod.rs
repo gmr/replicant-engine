@@ -100,6 +100,51 @@ fn unicode_editing_and_wrapping_preserve_boundaries_and_strip_terminal_controls(
     c.insert(&"a".repeat(16385));
     assert!(c.text.len() < 16384);
 }
+
+#[test]
+fn vertical_navigation_keeps_the_display_column_across_short_and_wrapped_lines() {
+    let mut composer = Composer::default();
+    composer.insert("ab界cd12\nx\npqrs");
+    composer.cursor = "ab界".len();
+    composer.move_vertical(5, -1);
+    assert_eq!(composer.cursor, "ab界".len());
+    composer.move_vertical(5, 1);
+    assert_eq!(composer.cursor, "ab界cd12".len());
+    composer.move_vertical(5, 1);
+    assert_eq!(composer.cursor, "ab界cd12\nx".len());
+    composer.move_vertical(5, 1);
+    assert_eq!(composer.cursor, composer.text.len());
+    composer.move_vertical(5, -1);
+    composer.move_vertical(5, -1);
+    composer.move_vertical(5, -1);
+    composer.insert("!");
+    assert_eq!(composer.text, "ab界!cd12\nx\npqrs");
+}
+
+#[test]
+fn cursor_at_a_soft_wrap_uses_the_same_row_for_drawing_and_navigation() {
+    use ratatui::{
+        Terminal,
+        backend::{Backend, TestBackend},
+    };
+    let mut chat = chat();
+    let composer = &mut chat.conversations.get_mut(A).unwrap().composer;
+    composer.insert(&"a".repeat(29));
+    composer.left();
+    let mut terminal = Terminal::new(TestBackend::new(48, 14)).unwrap();
+    terminal.draw(|frame| draw(frame, &chat)).unwrap();
+    let wrapped_cursor = terminal.backend_mut().get_cursor_position().unwrap();
+    chat.conversations
+        .get_mut(A)
+        .unwrap()
+        .composer
+        .move_vertical(28, -1);
+    terminal.draw(|frame| draw(frame, &chat)).unwrap();
+    let start = terminal.backend_mut().get_cursor_position().unwrap();
+    assert_eq!(start.x, wrapped_cursor.x);
+    assert_eq!(start.y + 1, wrapped_cursor.y);
+    assert_eq!(chat.conversations[A].composer.cursor, 0);
+}
 #[test]
 fn chat_renders_at_normal_small_and_minimum_terminal_sizes() {
     use ratatui::{Terminal, backend::TestBackend};
@@ -161,4 +206,103 @@ fn list_command_opens_the_picker_without_sending_or_discarding_another_draft() {
         .insert("list the choices");
     assert!(!chat.open_list_command());
     assert_eq!(chat.conversations[A].composer.text, "list the choices");
+}
+
+#[test]
+fn timeline_projects_messages_reflections_and_decisions_without_rendering_arbitrary_payloads() {
+    use ratatui::{Terminal, backend::TestBackend};
+    use replicant_engine::tui::timeline::Timeline;
+
+    let date = "2026-12-14T23:09:17Z";
+    let page = json!({"items":[
+        {"life_id":A,"kind":"message","observed_at":date,"payload":{"sender_id":"creator","body":"Read this, Mara."}},
+        {"life_id":A,"kind":"message","observed_at":date,"payload":{"sender_id":A,"body":"I finished the first page."}},
+        {"life_id":A,"kind":"reflection_recorded","observed_at":date,"payload":{"body":"I noticed an unreliable narrator.","reasoning":"PRIVATE_TRACE"}},
+        {"life_id":A,"kind":"policy_audit","observed_at":date,"payload":{"action_id":B,"verdict":"allow","reason":"within policy and scope","action_kind":"wait","text":"PRIVATE_TRACE"}}
+    ]});
+    let mut view = Timeline::default();
+    view.set_page(&page, Some("creator"));
+    assert_eq!(view.entries[0].actor, "Operator");
+    assert_eq!(view.entries[1].actor, "Replicant");
+    assert_eq!(view.entries[2].content, "I noticed an unreliable narrator.");
+    view.move_selection(isize::MAX);
+    assert_eq!(view.selected().unwrap().action, "Decided to wait");
+    assert_eq!(view.selected().unwrap().decision.unwrap().to_string(), B);
+    assert!(!view.selected().unwrap().content.contains("PRIVATE_TRACE"));
+    view.move_selection(isize::MIN);
+    for width in [48, 110] {
+        let mut terminal = Terminal::new(TestBackend::new(width, 18)).unwrap();
+        terminal
+            .draw(|frame| view.draw(frame, frame.area()))
+            .unwrap();
+        let screen: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        for header in ["Time", "Action", "Actor", "Content"] {
+            assert!(screen.contains(header));
+        }
+        assert!(!screen.contains("PRIVATE_TRACE"));
+        if width == 110 {
+            assert!(screen.contains("Read this, Mara."));
+            assert!(screen.contains("I noticed an unreliable narrator."));
+        }
+    }
+}
+
+#[test]
+fn status_distinguishes_failure_chosen_silence_and_delivery() {
+    use replicant_engine::tui::status::summarize;
+
+    let mut status = json!({
+        "name":"Mara", "work_state":"idle", "lifecycle_status":"running", "active_ms":60_000,
+        "queue":{"pending":0,"processing":0,"delayed":0},
+        "last_creator_turn":{"job_status":"done","replied":false,"observed_at":"2026-12-14T23:09:17Z","error":"invalid structured decision; output withheld"},
+        "next_wake_active_ms":125_000
+    });
+    let failed = summarize(&status);
+    assert!(failed.contains("Mara · Idle"));
+    assert!(failed.contains("Inference failed · invalid structured decision"));
+    assert!(failed.contains("in 1m 5s"));
+    status["last_creator_turn"]["error"] = serde_json::Value::Null;
+    status["last_creator_turn"]["action_kind"] = json!("wait");
+    status["last_creator_turn"]["verdict"] = json!("allow");
+    assert!(summarize(&status).contains("Chose to wait."));
+    status["last_creator_turn"]["action_kind"] = json!("read");
+    assert!(summarize(&status).contains("Read from the library without sending a reply."));
+    status["last_creator_turn"]["replied"] = json!(true);
+    assert!(summarize(&status).contains("Reply delivered."));
+}
+
+#[test]
+fn end_scroll_displays_the_final_wrapped_lines_of_an_open_view() {
+    use ratatui::{Terminal, backend::TestBackend};
+    use replicant_engine::tui::draw_text_view;
+
+    let text = format!("START OF FILE\n{}\nEND OF FILE", "x".repeat(160));
+    let mut terminal = Terminal::new(TestBackend::new(30, 5)).unwrap();
+    let mut scroll = usize::MAX;
+    terminal
+        .draw(|frame| draw_text_view(frame, frame.area(), "File", &text, &mut scroll))
+        .unwrap();
+    let screen = |terminal: &Terminal<TestBackend>| {
+        terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect::<String>()
+    };
+    assert!(screen(&terminal).contains("END OF FILE"));
+    assert!(!screen(&terminal).contains("START OF FILE"));
+    assert!(scroll > 0 && scroll < usize::MAX);
+    scroll = 0;
+    terminal
+        .draw(|frame| draw_text_view(frame, frame.area(), "File", &text, &mut scroll))
+        .unwrap();
+    assert!(screen(&terminal).contains("START OF FILE"));
 }

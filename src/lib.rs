@@ -8,7 +8,9 @@ pub mod probe;
 pub mod seed;
 
 pub mod continuity;
+mod conversation;
 pub mod daemon;
+pub mod transcript;
 pub mod tui;
 
 pub mod reading_demo;

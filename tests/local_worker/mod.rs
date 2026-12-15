@@ -15,7 +15,7 @@ for line in sys.stdin:
     if mode=='oversize': print('X'*70000, flush=True); continue
     if mode=='bad': print('PRIVATE_RAW_CANARY', flush=True); continue
     d={'action':{'kind':'create','title':'Synthetic','body':r['prompt'],'inspirations':[]},'note':'','next_wake_seconds':None}
-    if mode=='daemon':
+    if mode in ('daemon','thinking'):
         d['action']={'kind':'wait'}
         with open(marker + '.requests', 'a') as f:
             f.write(str(os.getpid()) + ':' + r['life_id'] + '\n')
@@ -28,6 +28,12 @@ for line in sys.stdin:
     if mode=='wrong-revision':out['revision']='substitute'
     if mode=='usage':out['output_tokens']=9999
     if mode=='extra':out['reasoning']='PRIVATE_REASONING'
+    if mode=='thinking':
+        if r['life_id']=='startup-warmup':
+            assert not r.get('thinking',False)
+        else:
+            assert r.get('thinking') is True
+            out['reasoning']={'text':'NATIVE_REASONING_CANARY','truncated':False}
     if mode=='environment':out['decision']['action']['body']=str('HOME' in os.environ)
     print(json.dumps(out),flush=True)
 "#;
@@ -63,6 +69,7 @@ fn setup(mode: &str) -> (tempfile::TempDir, LocalWorkerProvider, std::path::Path
         ],
         model: "test-model".into(),
         revision: "test-revision".into(),
+        thinking: false,
     })
     .unwrap();
     (dir, provider, marker)
@@ -255,6 +262,7 @@ async fn configured_daemon_uses_worker_identity_budget_units_and_durable_decisio
             ],
             model: "test-model".into(),
             revision: "test-revision".into(),
+            thinking: false,
         }),
         ..EngineConfig::default()
     };
@@ -353,4 +361,115 @@ async fn configured_daemon_uses_worker_identity_budget_units_and_durable_decisio
     worker.await.unwrap();
     exited(pid).await;
     s.close().await;
+}
+
+#[tokio::test]
+async fn local_thinking_is_encrypted_and_accessible_only_with_reasoning_scope() {
+    use replicant_engine::{
+        clock::TestClock,
+        config::EngineConfig,
+        continuity::{Error, Principal, Role, Store},
+        daemon::App,
+    };
+    let (dir, _, marker) = setup("thinking");
+    let root = dir.path().join("store");
+    std::fs::create_dir(&root).unwrap();
+    let config = EngineConfig {
+        local_worker: Some(WorkerLaunch {
+            executable: "/usr/bin/python3".into(),
+            arguments: vec![
+                dir.path().join("worker.py").to_string_lossy().into(),
+                "thinking".into(),
+                marker.to_string_lossy().into(),
+            ],
+            model: "test-model".into(),
+            revision: "test-revision".into(),
+            thinking: true,
+        }),
+        ..EngineConfig::default()
+    };
+    std::fs::write(root.join("engine.toml"), toml::to_string(&config).unwrap()).unwrap();
+    let store = Store::with_clock(&root, Arc::new(TestClock::default()))
+        .await
+        .unwrap();
+    let owner = Principal {
+        actor_id: "creator".into(),
+        display_name: "Creator".into(),
+        role: Role::Operator,
+        life_scope: "*".into(),
+    };
+    let life = store
+        .create(
+            &owner,
+            "reasoning-life",
+            include_str!("../../examples/mara.toml"),
+            "UTC",
+        )
+        .await
+        .unwrap();
+    let message = store
+        .deliver(&owner, &life.id, "start", "Read this.")
+        .await
+        .unwrap();
+    let decision = message["receipt_id"].as_str().unwrap();
+    let app = App::new(store.clone(), Duration::ZERO);
+    let worker = tokio::spawn(app.clone().worker());
+    let audits = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let audits = store.inspect_decisions(&owner, &life.id, 0).await.unwrap();
+            if !audits.is_empty() {
+                break audits;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(audits[0]["action_kind"], "wait");
+    assert!(
+        !serde_json::to_string(&audits)
+            .unwrap()
+            .contains("NATIVE_REASONING_CANARY")
+    );
+    assert!(matches!(
+        store.read_reasoning(&owner, &life.id, decision).await,
+        Err(Error::Denied)
+    ));
+    let reader = Principal {
+        actor_id: "reviewer".into(),
+        role: Role::Reasoning,
+        life_scope: life.id.clone(),
+        ..owner.clone()
+    };
+    let trace = store
+        .read_reasoning(&reader, &life.id, decision)
+        .await
+        .unwrap();
+    assert_eq!(trace["status"], "complete");
+    assert_eq!(trace["text"], "NATIVE_REASONING_CANARY");
+    let events = store.events(&owner, &life.id, 0).await.unwrap();
+    assert!(events.iter().any(|event| event.kind == "reasoning_access"));
+    assert!(
+        !serde_json::to_string(&events)
+            .unwrap()
+            .contains("NATIVE_REASONING_CANARY")
+    );
+    let path = root.join("lives").join(&life.id).join("life.sqlite");
+    let pool = sqlx::SqlitePool::connect(&format!("sqlite:{}", path.display()))
+        .await
+        .unwrap();
+    let ciphertext: Vec<u8> =
+        sqlx::query_scalar("SELECT ciphertext FROM reasoning WHERE decision_id = ?")
+            .bind(decision)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(
+        !ciphertext
+            .windows("NATIVE_REASONING_CANARY".len())
+            .any(|bytes| bytes == b"NATIVE_REASONING_CANARY")
+    );
+    pool.close().await;
+    app.shutdown.cancel();
+    worker.await.unwrap();
 }

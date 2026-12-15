@@ -201,17 +201,64 @@ impl Store {
         }
     }
 
-    pub(super) fn advertise_research(&self, id: &str, prompt: &mut Value) {
-        let grants = self.research_grants(id);
-        let tools = self.configured_web_tools();
-        if grants.is_empty() && tools.is_empty() {
-            return;
+    pub(super) async fn advertise_research(
+        &self,
+        life: &Life,
+        active_ms: i64,
+        prompt: &mut Value,
+    ) -> Result<()> {
+        let configured = self.configured_web_tools();
+        let quota = if configured.is_empty() {
+            None
+        } else {
+            let (hour, day): (i64,i64) = sqlx::query_as(
+                "SELECT (SELECT COUNT(*) FROM brave_calls WHERE life_id=? AND active_hour=?),
+                        (SELECT COUNT(*) FROM brave_calls WHERE wall_day=MAX(?,COALESCE((SELECT MAX(wall_day) FROM brave_calls),0)))"
+            ).bind(&life.id).bind(active_ms / 3_600_000).bind(self.now() / 86_400_000).fetch_one(&self.host).await?;
+            if hour >= CALLS_PER_LIFE_HOUR {
+                Some("The replicant's active-hour research quota has been reached.")
+            } else if day >= CALLS_PER_STORE_DAY {
+                Some("The shared daily research quota has been reached.")
+            } else {
+                None
+            }
+        };
+        prompt["capabilities"]["tools"] = self.web_tool_status(true, quota);
+        if configured.is_empty() || quota.is_some() {
+            return Ok(());
         }
-        prompt["research_grants"] = json!(grants);
-        prompt["web_tools"] = json!(tools);
+        prompt["research_grants"] = json!(self.research_grants(&life.id));
+        prompt["web_tools"] = json!(configured);
         prompt["research_tool"] = json!(
             r#"You can choose web research whenever it would help, including when nobody has messaged you. brave_search discovers public sources using a short public search query. openai_fetch returns a cited summary of a URL. To actually read a public page, select download_reading when listed: {"kind":"research","grant":"download_reading","input":"https://public.example/article"}. It puts the extracted text in your private library for read or read_page. Use download_reading when the creator asks you to read a link. For other listed web tools use the same action with their tool name and input, or choose a listed research grant by ID without input. Use public inputs without credentials or query strings. Keep private information out of tool inputs. Use an empty note, null next_wake_seconds, and no optional fields."#
         );
+        Ok(())
+    }
+
+    pub(super) fn web_tool_status(&self, allowed: bool, quota: Option<&str>) -> Value {
+        let configured = self.configured_web_tools();
+        let mut tools = json!({});
+        for name in ["brave_search", "openai_fetch", DOWNLOAD_TOOL] {
+            tools[name] = if !configured.contains(&name) {
+                let reason = match name {
+                    "brave_search" => {
+                        "Brave Search needs an API key and enabled persisted answers."
+                    }
+                    "openai_fetch" => {
+                        "OpenAI Fetch needs an API key and enabled persisted answers."
+                    }
+                    _ => "Reading downloads require a configured live model.",
+                };
+                json!({"status":"unconfigured","reason":reason})
+            } else if !allowed {
+                json!({"status":"unavailable","reason":"This decision is an internal or restricted task."})
+            } else if let Some(reason) = quota {
+                json!({"status":"over_quota","reason":reason})
+            } else {
+                json!({"status":"enabled"})
+            };
+        }
+        tools
     }
 
     pub(super) async fn offer_research_wake(
@@ -378,6 +425,14 @@ impl Store {
             for key in ["research_grants", "research_tool", "web_tools"] {
                 object.remove(key);
             }
+        }
+        if let Some(tools) = prompt["capabilities"]["tools"].as_object_mut() {
+            for tool in tools.values_mut() {
+                if tool["status"] == "enabled" {
+                    *tool = json!({"status":"over_quota","reason":"This decision already used its one research call."});
+                }
+            }
+            prompt["capabilities"]["actions"]["research"] = json!({"status":"over_quota","reason":"This decision already used its one research call."});
         }
         prompt["research_instructions"] = if let Some(work) = outcome.get("reading_work") {
             if let Some(catalog) = prompt

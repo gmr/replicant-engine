@@ -25,6 +25,10 @@ daemon data_dir="data/engine" address="127.0.0.1:8080" delay_ms="2000":
 tui url="http://127.0.0.1:8080" token_file="data/operator.token":
     @cargo run --locked -- tui {{quote(url)}} {{quote(token_file)}}
 
+# Print the creator conversation from the running daemon.
+transcript life url="http://127.0.0.1:8080" token_file="data/operator.token":
+    @cargo run --locked -- transcript {{quote(life)}} {{quote(url)}} {{quote(token_file)}}
+
 # Start a separate scripted M2 demo; existing demo directories resume safely.
 demo data_dir="data/reading-demo" address="127.0.0.1:8081":
     @cargo run --locked -- reading-demo {{quote(data_dir)}} {{quote(address)}}

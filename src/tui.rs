@@ -1,19 +1,21 @@
 //! Basic creator/management client. Every operation goes through HTTP.
 pub mod chat;
 pub mod requests;
+pub mod status;
+pub mod timeline;
 
 pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error>> {
     chat::run(url, token_file)
 }
 use crossterm::{
-    event::{self, Event, KeyCode, KeyEventKind},
+    event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
 use ratatui::{
-    Terminal,
+    Frame, Terminal,
     backend::CrosstermBackend,
-    layout::{Constraint, Layout},
+    layout::{Constraint, Layout, Rect},
     style::{Color, Style},
     widgets::{Block, List, ListItem, ListState, Paragraph, Wrap},
 };
@@ -26,6 +28,67 @@ pub fn sanitize(text: &str) -> String {
     text.chars()
         .filter(|c| !c.is_control() || *c == '\n' || *c == '\t')
         .collect()
+}
+fn load_file_for_chat(role: &str, path: &str) -> Result<Value, &'static str> {
+    use std::io::Read;
+    if role != "operator" {
+        return Err("Only the operator can attach a file.");
+    }
+    let path = path.trim();
+    if path.is_empty() {
+        return Err("Use /file <path>.");
+    }
+    let path = if let Some(relative) = path.strip_prefix("~/") {
+        Path::new(&std::env::var_os("HOME").ok_or("Could not find the home directory.")?)
+            .join(relative)
+    } else {
+        Path::new(path).to_owned()
+    };
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("Use a UTF-8 file name.")?;
+    if !path.metadata().is_ok_and(|metadata| metadata.is_file()) {
+        return Err("Choose a readable regular text file.");
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(&path)
+        .map_err(|_| "Could not open the file.")?
+        .take(15 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "Could not read the file.")?;
+    if bytes.len() > 15 * 1024 {
+        return Err("Text files must be at most 15 KiB.");
+    }
+    let text = String::from_utf8(bytes).map_err(|_| "The file must be UTF-8 text.")?;
+    if text.trim().is_empty() {
+        return Err("The text file is empty.");
+    }
+    Ok(json!({"body":text,"file_name":name}))
+}
+
+pub fn draw_text_view(frame: &mut Frame, area: Rect, title: &str, text: &str, scroll: &mut usize) {
+    let block = Block::bordered().title(title);
+    let body = block.inner(area);
+    frame.render_widget(block, area);
+    if body.is_empty() {
+        return;
+    }
+    let text = sanitize(text).replace('\t', "    ");
+    let lines = chat::wrapped(&text, body.width as usize);
+    let height = body.height as usize;
+    *scroll = (*scroll).min(lines.len().saturating_sub(height));
+    frame.render_widget(
+        Paragraph::new(
+            lines[*scroll..]
+                .iter()
+                .take(height)
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+        body,
+    );
 }
 struct TerminalGuard;
 impl Drop for TerminalGuard {
@@ -42,6 +105,15 @@ pub fn run_commands(
     url: &str,
     token_file: &Path,
     initial_selection: &str,
+) -> Result<String, Box<dyn std::error::Error>> {
+    run_commands_view(url, token_file, initial_selection, false)
+}
+
+fn run_commands_view(
+    url: &str,
+    token_file: &Path,
+    initial_selection: &str,
+    open_timeline: bool,
 ) -> Result<String, Box<dyn std::error::Error>> {
     let parsed = reqwest::Url::parse(url)?;
     if parsed.scheme() != "http"
@@ -65,6 +137,11 @@ pub fn run_commands(
         .send()?
         .error_for_status()?
         .json()?;
+    let role = identity["role"].as_str().unwrap_or("unknown").to_owned();
+    let operator = (identity["role"] == "operator")
+        .then(|| identity["actor_id"].as_str())
+        .flatten()
+        .map(str::to_owned);
     let identity = format!(
         "role={} actor={} provider={}",
         identity["role"].as_str().unwrap_or("unknown"),
@@ -75,13 +152,22 @@ pub fn run_commands(
     let _guard = TerminalGuard;
     execute!(io::stdout(), EnterAlternateScreen)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
-    let mut input = String::new();
+    let mut launch_timeline = open_timeline;
+    let mut input = if open_timeline {
+        "timeline".into()
+    } else {
+        String::new()
+    };
     let mut history = requests::RequestHistory::default();
-    let mut scroll = 0u16;
+    let mut scroll = 0;
     let mut next_cursor = String::new();
     let mut page_kind = "timeline";
     let mut selected = initial_selection.to_owned();
     let mut output = "Use list to select by name, or create <seed-path>.".to_string();
+    let mut output_title = "Tools";
+    let mut timeline: Option<timeline::Timeline> = None;
+    let mut detail: Option<(&str, String)> = None;
+    let mut detail_scroll = 0;
     let mut picker: Option<(Vec<chat::Life>, ListState)> = None;
     loop {
         terminal.draw(|frame| {
@@ -94,16 +180,38 @@ pub fn run_commands(
                         .highlight_symbol("› ").highlight_style(Style::default().fg(Color::Cyan)),
                     regions[1], state,
                 );
+            } else if let Some((title, text)) = &detail {
+                draw_text_view(frame, regions[1], title, text, &mut detail_scroll);
+            } else if let Some(view) = &mut timeline {
+                view.draw(frame, regions[1]);
             } else {
-                frame.render_widget(Paragraph::new(sanitize(&output)).wrap(Wrap { trim: false }).scroll((scroll, 0)).block(Block::bordered().title("Authorized API response")), regions[1]);
+                draw_text_view(frame, regions[1], output_title, &output, &mut scroll);
             }
             frame.render_widget(Paragraph::new(sanitize(&input)).block(Block::bordered().title("Advanced command · Esc returns to chat")), regions[2]);
         })?;
-        if !event::poll(Duration::from_millis(250))? {
-            continue;
-        }
-        if let Event::Key(key) = event::read()? {
+        let event = if std::mem::take(&mut launch_timeline) {
+            Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+        } else {
+            if !event::poll(Duration::from_millis(250))? {
+                continue;
+            }
+            event::read()?
+        };
+        if let Event::Key(key) = event {
             if key.kind != KeyEventKind::Press {
+                continue;
+            }
+            if detail.is_some() {
+                match key.code {
+                    KeyCode::Esc => detail = None,
+                    KeyCode::Up => detail_scroll = detail_scroll.saturating_sub(1),
+                    KeyCode::Down => detail_scroll = detail_scroll.saturating_add(1),
+                    KeyCode::PageUp => detail_scroll = detail_scroll.saturating_sub(10),
+                    KeyCode::PageDown => detail_scroll = detail_scroll.saturating_add(10),
+                    KeyCode::Home => detail_scroll = 0,
+                    KeyCode::End => detail_scroll = usize::MAX,
+                    _ => {}
+                }
                 continue;
             }
             if let Some((lives, state)) = picker.as_mut() {
@@ -130,10 +238,48 @@ pub fn run_commands(
                 }
                 continue;
             }
+            if let Some(view) = timeline.as_mut() {
+                match key.code {
+                    KeyCode::Up => {
+                        view.move_selection(-1);
+                        continue;
+                    }
+                    KeyCode::Down => {
+                        view.move_selection(1);
+                        continue;
+                    }
+                    KeyCode::PageUp => {
+                        view.move_selection(-10);
+                        continue;
+                    }
+                    KeyCode::PageDown => {
+                        view.move_selection(10);
+                        continue;
+                    }
+                    KeyCode::Home => {
+                        view.move_selection(isize::MIN);
+                        continue;
+                    }
+                    KeyCode::End => {
+                        view.move_selection(isize::MAX);
+                        continue;
+                    }
+                    KeyCode::Enter if input.is_empty() => {
+                        if let Some(row) = view.selected() {
+                            detail = Some((" Timeline event · Esc closes ", row.detail()));
+                            detail_scroll = 0;
+                        }
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
             match key.code {
                 KeyCode::Esc => break,
                 KeyCode::PageDown => scroll = scroll.saturating_add(10),
                 KeyCode::PageUp => scroll = scroll.saturating_sub(10),
+                KeyCode::Home => scroll = 0,
+                KeyCode::End => scroll = usize::MAX,
                 KeyCode::Backspace => {
                     input.pop();
                 }
@@ -142,6 +288,21 @@ pub fn run_commands(
                     scroll = 0;
                     let line = std::mem::take(&mut input);
                     let (cmd, arg) = line.split_once(' ').unwrap_or((&line, ""));
+                    if cmd == "reasoning" {
+                        let decision = timeline
+                            .as_ref()
+                            .and_then(timeline::Timeline::selected)
+                            .and_then(|entry| entry.decision);
+                        detail = Some((
+                            " Private reasoning · Audited access · Esc closes ",
+                            read_timeline_reasoning(&client, &parsed, &selected, decision, arg),
+                        ));
+                        detail_scroll = 0;
+                        continue;
+                    }
+                    let previous_page = timeline.take();
+                    let recent = cmd == "timeline" && arg.trim() != "all";
+                    output_title = "Tools";
                     if cmd == "quit" {
                         break;
                     }
@@ -158,7 +319,7 @@ pub fn run_commands(
                         continue;
                     }
                     if cmd == "help" {
-                        output = "list | host | create <seed.toml> | select <id>\nsay <text> | timeline | decisions | more | status\nlibrary | import <work.json> | revoke <work-id>\nshare-permissions | approve-share <peer> <work> <revision> | revoke-share <permission>\ngoals | self | graph | contacts | invitations | introduce <other-id> <note> | block | unblock | mute | unmute | drafts | draft <id> | memories | search <words> | search-options <JSON> (scoped recall; use graph <graph_node> on a hit)\ngraph [node-id] | graph-at <sequence> | rebuild-graph\npause | resume | remove | pending | retry <id> | quit\nReads never wake a life. PgUp/PgDn scroll. Provider shown above.".into();
+                        output = "list | host | create <seed.toml> | select <id>\nsay <text> | timeline | decisions | more | status\nTimeline: ↑↓ select, Enter opens the full event. Select a decision, then type reasoning <token-file> for audited reasoning.\nlibrary | import <work.json> | revoke <work-id>\nshare-permissions | approve-share <peer> <work> <revision> | revoke-share <permission>\ngoals | self | graph | contacts | invitations | introduce <other-id> <note> | block | unblock | mute | unmute | drafts | draft <id> | memories | search <words> | search-options <JSON> (scoped recall; use graph <graph_node> on a hit)\ngraph [node-id] | graph-at <sequence> | rebuild-graph\npause | resume | remove | pending | retry <id> | quit\nReads never wake a life. PgUp/PgDn scroll. Provider shown above.".into();
                         continue;
                     }
                     if cmd == "pending" {
@@ -186,6 +347,15 @@ pub fn run_commands(
                                 format!("/v1/threads/{selected}/messages"),
                                 Some(json!({"body":arg})),
                             )),
+                            "/file" | "file" => load_file_for_chat(&role, arg)
+                                .map_err(str::to_owned)
+                                .map(|body| {
+                                    (
+                                        Method::POST,
+                                        format!("/v1/threads/{selected}/messages"),
+                                        Some(body),
+                                    )
+                                }),
                             "share-permissions" => Ok((
                                 Method::GET,
                                 format!("/v1/replicants/{selected}/share-permissions"),
@@ -268,8 +438,16 @@ pub fn run_commands(
                                 format!("/v1/replicants/{selected}/drafts/{arg}"),
                                 None,
                             )),
-                            "timeline" | "status" | "decisions" | "library" | "memories"
-                            | "goals" | "drafts" | "self" => Ok((
+                            "timeline" => Ok((
+                                Method::GET,
+                                format!(
+                                    "/v1/replicants/{selected}/timeline{}",
+                                    if recent { "?recent=true" } else { "" }
+                                ),
+                                None,
+                            )),
+                            "status" | "decisions" | "library" | "memories" | "goals"
+                            | "drafts" | "self" => Ok((
                                 Method::GET,
                                 format!("/v1/replicants/{selected}/{cmd}"),
                                 None,
@@ -357,8 +535,13 @@ pub fn run_commands(
                                     request.key
                                 )
                             };
-                            match req.send() {
-                                Ok(response) => {
+                            let response = if recent {
+                                timeline::request_recent(&client, req)
+                            } else {
+                                req.send().map(|response| (response, false))
+                            };
+                            match response {
+                                Ok((response, is_recent_page)) => {
                                     let status = response.status();
                                     match response.json::<Value>() {
                                         Ok(body) => {
@@ -394,6 +577,36 @@ pub fn run_commands(
                                                     };
                                                 }
                                             }
+                                            if status.is_success()
+                                                && (cmd == "timeline"
+                                                    || (cmd == "more" && page_kind == "timeline"))
+                                            {
+                                                let mut view = timeline::Timeline::default();
+                                                view.set_page(&body, operator.as_deref());
+                                                if is_recent_page {
+                                                    view.move_selection(isize::MAX);
+                                                }
+                                                if cmd == "more"
+                                                    && view.entries.is_empty()
+                                                    && let Some(mut previous) = previous_page
+                                                {
+                                                    previous.no_newer_events = true;
+                                                    view = previous;
+                                                }
+                                                timeline = Some(view);
+                                                continue;
+                                            }
+                                            if cmd == "status" {
+                                                output_title = " Replicant status ";
+                                                output = if status.is_success() {
+                                                    status::summarize(&body)
+                                                } else {
+                                                    format!(
+                                                        "Could not read replicant status ({status})."
+                                                    )
+                                                };
+                                                continue;
+                                            }
                                             let suffix = if status.is_server_error()
                                                 || status == reqwest::StatusCode::REQUEST_TIMEOUT
                                             {
@@ -405,6 +618,9 @@ pub fn run_commands(
                                                 "{status}\n{}{suffix}",
                                                 serde_json::to_string_pretty(&body)?
                                             )
+                                        }
+                                        Err(_) if request.is_read() && !status.is_success() => {
+                                            format!("Read failed ({status}).")
                                         }
                                         Err(_) => uncertain,
                                     }
@@ -419,4 +635,51 @@ pub fn run_commands(
         }
     }
     Ok(selected)
+}
+
+fn read_timeline_reasoning(
+    client: &Client,
+    base: &reqwest::Url,
+    life: &str,
+    decision: Option<Uuid>,
+    token_file: &str,
+) -> String {
+    let (Ok(life), Some(decision)) = (Uuid::parse_str(life), decision) else {
+        return "Select a decision in the timeline first.".into();
+    };
+    if token_file.trim().is_empty() {
+        return "Use reasoning <token-file> with a credential scoped to this replicant.".into();
+    }
+    let Ok(token) = std::fs::read_to_string(token_file.trim()) else {
+        return "Could not read the reasoning credential file.".into();
+    };
+    let Ok(url) = base.join(&format!(
+        "/v1/operator/replicants/{life}/decisions/{decision}/reasoning"
+    )) else {
+        return "Could not build the reasoning request.".into();
+    };
+    let Ok(response) = client.get(url).bearer_auth(token.trim()).send() else {
+        return "Could not load reasoning from the daemon.".into();
+    };
+    match response.status().as_u16() {
+        200 => match response.json::<Value>() {
+            Ok(body) => match body["text"].as_str().filter(|s| !s.is_empty()) {
+                Some(text) if body["status"] == "truncated" => {
+                    format!(
+                        "Retained excerpt · Transcript reached the storage limit.\n\n{}",
+                        sanitize(text)
+                    )
+                }
+                Some(text) => sanitize(text),
+                None if body["status"] == "deleted" => {
+                    "Reasoning for this decision was deleted.".into()
+                }
+                None => "The provider has no retained reasoning for this decision.".into(),
+            },
+            Err(_) => "The daemon returned an unreadable reasoning response.".into(),
+        },
+        401 | 403 => "Use a valid reasoning credential scoped to this replicant.".into(),
+        404 => "No reasoning record was found for this decision.".into(),
+        _ => "Could not load reasoning from the daemon.".into(),
+    }
 }

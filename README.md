@@ -140,7 +140,7 @@ TUI. Its decisions are scripted. The new live provider has a separate synthetic
 transport check; this reading demonstration remains a fixture-based acceptance run. See the [PRD coverage table](doc/m2-testing.md#what-this-covers) for
 implemented behavior and remaining requirements.
 
-Validation: 236 Rust tests, seventeen Python probe tests, fourteen disposable
+Validation: 255 Rust tests, seventeen Python probe tests, fourteen disposable
 `just acceptance` demonstrations, and the earlier daemon/TUI smoke test covering
 crash recovery, search and source revocation. Retained results are linked from
 the [testing guide](doc/m2-testing.md).
@@ -166,11 +166,52 @@ and `just tui <url> <token-file>`.
 Chat opens with the message editor focused. Type directly and press Enter to
 send. Type `list` or press Tab to open the named life picker. Use ↑ and ↓ to
 move, then Enter to open the selected conversation. The advanced `list`
-command also supports selection by name. Use Ctrl+J for a newline, PgUp/PgDn for history and Ctrl+Q to quit.
+command also supports selection by name. Use the arrow keys to move within the
+message editor, Ctrl+J for a newline, PgUp/PgDn for history and Ctrl+Q to quit.
 F2 opens advanced commands such as `create examples/mara.toml`, `timeline`
 and `pause`. Esc returns from advanced commands. F3 opens help.
+F5 opens the recent timeline with time, action, actor, and content columns.
+On an older daemon, F5 opens the timeline from the beginning.
+Use ↑/↓ to select an event and Enter for its full text. Type `more` for the next
+page or `timeline all` to start from the beginning. Authored reflections appear
+as events. To inspect retained model reasoning, select a decision and type
+`reasoning <token-file>` with a separate scoped reasoning credential.
+For the local MLX provider, enable `thinking = true` under `[local_worker]` to
+retain thinking from future decisions. The private detail view audits each read.
+Press Esc to close it. Home and End jump to the top or bottom of an open event,
+file, or status view.
+
+In F2, `status` summarizes the most recent creator message, Mara’s current
+activity, queued work, retry or wake timing, and the latest recorded outcome.
 If delivery is uncertain, Ctrl+R retries the same message with its original ID.
 Unsent drafts and retry IDs last only for this session.
+
+Operators who are also the selected life’s creator can type `/file <path>` in
+chat to send a local UTF-8 text file of up to 15 KiB as quoted material.
+
+Creator chat groups pending messages into one turn. A result is discarded if newer
+creator input arrived before commit, and a fresh generation uses the normal
+inference budget. Human input gets priority, with aging for unattended activity.
+The status view distinguishes queue time from a deliberate wait. The last 20
+active minutes of conversation remain verbatim when older turns are compacted,
+subject to the checkpoint's input capacity.
+
+The live worker reviews completed creator exchanges when idle and can retain
+attributed memories tied to the original question and answer. A separate
+notebook operation records, revises, or closes a standing commitment. Open
+commitments stay available independently of the conversation summary and memory
+decay. Each decision describes current action and research-tool availability.
+
+With the daemon running, export the creator conversation as plain text:
+
+```sh
+just transcript Mara
+just transcript Mara > mara.txt
+```
+
+Use a life UUID with scoped credentials or when names are ambiguous. Each
+message has a timestamp and speaker label. The export includes messages through
+the start of the read, including creator messages awaiting a reply.
 
 F4 shows or hides life activity for operators and observers. “Thinking…” means
 the selected life is processing work, which may be unrelated to your message.

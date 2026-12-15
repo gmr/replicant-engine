@@ -1,7 +1,8 @@
 //! Private, bounded JSON-line transport for a reviewed local inference worker.
 //! This module never dispatches model actions or persists prompts/worker output.
 use crate::inference::{
-    Capabilities, Decision, InferenceError, Profile, Provider, Request, Response, Usage,
+    Capabilities, Decision, InferenceError, Profile, Provider, ReasoningSegment, Request, Response,
+    Usage,
 };
 use crate::private_worker::JsonWorker;
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,8 @@ pub struct WorkerLaunch {
     pub arguments: Vec<String>,
     pub model: String,
     pub revision: String,
+    #[serde(default)]
+    pub thinking: bool,
 }
 impl WorkerLaunch {
     pub fn validate(&self) -> Result<(), InferenceError> {
@@ -44,6 +47,8 @@ struct WireRequest<'a> {
     epoch: u64,
     prompt: &'a str,
     profile: &'a Profile,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    thinking: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -59,6 +64,8 @@ struct WireResponse {
     output_tokens: usize,
     #[serde(default)]
     error: Option<String>,
+    #[serde(default)]
+    reasoning: Option<ReasoningSegment>,
 }
 pub struct LocalWorkerProvider {
     launch: WorkerLaunch,
@@ -72,7 +79,11 @@ impl LocalWorkerProvider {
             launch,
         })
     }
-    async fn exchange(&self, request: Request) -> Result<Response, InferenceError> {
+    async fn exchange(
+        &self,
+        request: Request,
+        thinking: bool,
+    ) -> Result<(Response, Option<ReasoningSegment>), InferenceError> {
         let id = uuid::Uuid::new_v4().to_string();
         let mut bytes = serde_json::to_vec(&WireRequest {
             protocol: 1,
@@ -81,6 +92,7 @@ impl LocalWorkerProvider {
             epoch: request.epoch,
             prompt: &request.prompt,
             profile: &request.profile,
+            thinking,
         })
         .map_err(|_| InferenceError::InvalidRequest)?;
         if bytes.len() >= MAX_REQUEST_BYTES {
@@ -108,6 +120,11 @@ impl LocalWorkerProvider {
                         _ => InferenceError::Unavailable,
                     });
                 }
+                if reply.reasoning.as_ref().is_some_and(|segment| {
+                    !thinking || segment.text.trim().is_empty() || segment.text.len() > 8192
+                }) {
+                    return Err(InferenceError::InvalidDecision);
+                }
                 if reply.input_tokens == 0
                     || reply.input_tokens
                         > request.profile.context_tokens - request.profile.max_output_tokens
@@ -125,15 +142,18 @@ impl LocalWorkerProvider {
                 if !decision.note.is_empty() {
                     return Err(InferenceError::InvalidDecision);
                 }
-                Ok(Response {
-                    life_id: request.life_id,
-                    epoch: request.epoch,
-                    decision,
-                    usage: Usage {
-                        input_tokens: reply.input_tokens,
-                        output_tokens: reply.output_tokens,
+                Ok((
+                    Response {
+                        life_id: request.life_id,
+                        epoch: request.epoch,
+                        decision,
+                        usage: Usage {
+                            input_tokens: reply.input_tokens,
+                            output_tokens: reply.output_tokens,
+                        },
                     },
-                })
+                    reply.reasoning,
+                ))
             })
             .await
     }
@@ -165,6 +185,26 @@ impl LocalWorkerProvider {
     pub async fn shutdown(&self) {
         self.worker.shutdown().await;
     }
+    async fn generate_mode(
+        &self,
+        request: Request,
+        cancellation: CancellationToken,
+        thinking: bool,
+    ) -> Result<(Response, Option<ReasoningSegment>), InferenceError> {
+        request.profile.validate()?;
+        if request.life_id.is_empty()
+            || request.prompt.len() > MAX_REQUEST_BYTES
+            || request.profile.model != self.launch.model
+            || request.profile.revision != self.launch.revision
+        {
+            return Err(InferenceError::InvalidRequest);
+        }
+        let timeout = Duration::from_millis(request.profile.timeout_ms);
+        tokio::select! {biased;
+            _=cancellation.cancelled()=>Err(InferenceError::Cancelled),
+            result=tokio::time::timeout(timeout,self.exchange(request, thinking))=>result.unwrap_or(Err(InferenceError::Timeout))
+        }
+    }
 }
 impl Provider for LocalWorkerProvider {
     fn capabilities(&self) -> Capabilities {
@@ -172,7 +212,7 @@ impl Provider for LocalWorkerProvider {
             text: true,
             images: false,
             structured_decisions: true,
-            separate_reasoning: false,
+            separate_reasoning: self.launch.thinking,
             cancellation: true,
         }
     }
@@ -186,18 +226,16 @@ impl Provider for LocalWorkerProvider {
         request: Request,
         cancellation: CancellationToken,
     ) -> Result<Response, InferenceError> {
-        request.profile.validate()?;
-        if request.life_id.is_empty()
-            || request.prompt.len() > MAX_REQUEST_BYTES
-            || request.profile.model != self.launch.model
-            || request.profile.revision != self.launch.revision
-        {
-            return Err(InferenceError::InvalidRequest);
-        }
-        let timeout = Duration::from_millis(request.profile.timeout_ms);
-        tokio::select! {biased;
-            _=cancellation.cancelled()=>Err(InferenceError::Cancelled),
-            result=tokio::time::timeout(timeout,self.exchange(request))=>result.unwrap_or(Err(InferenceError::Timeout))
-        }
+        self.generate_mode(request, cancellation, false)
+            .await
+            .map(|(response, _)| response)
+    }
+    async fn generate_recorded(
+        &self,
+        request: Request,
+        cancellation: CancellationToken,
+    ) -> Result<(Response, Option<ReasoningSegment>), InferenceError> {
+        self.generate_mode(request, cancellation, self.launch.thinking)
+            .await
     }
 }

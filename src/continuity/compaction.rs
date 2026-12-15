@@ -5,7 +5,7 @@ const RECENT: usize = 12;
 const BATCH: usize = 6;
 const MAX_OLDER_TURNS: i64 = 24;
 const MAX_SUMMARY_BYTES: usize = 4096;
-const PROMPT_BYTES: usize = 8192;
+const VERBATIM_ACTIVE_MS: i64 = 20 * 60 * 1000;
 
 type Message = (i64, String, String);
 
@@ -16,7 +16,7 @@ pub(crate) struct ChatCompaction {
     through: i64,
 }
 
-async fn source_cutoff(tx: &mut Transaction<'_, Sqlite>, receipt: &str) -> Result<i64> {
+pub(super) async fn source_cutoff(tx: &mut Transaction<'_, Sqlite>, receipt: &str) -> Result<i64> {
     sqlx::query_scalar("SELECT event_seq FROM events WHERE event_kind='message' AND audience='participant' AND cause_id=?")
         .bind(receipt).fetch_optional(&mut **tx).await?.ok_or(Error::Stale)
 }
@@ -49,6 +49,32 @@ fn message(life: &Life, row: &Message, limit: usize) -> Value {
     json!({"role":role,"text":body})
 }
 
+async fn recent_boundary(
+    tx: &mut Transaction<'_, Sqlite>,
+    life: &Life,
+    cutoff: i64,
+) -> Result<i64> {
+    let minimum: Option<i64> = sqlx::query_scalar(
+        "WITH previous AS (
+           SELECT e.event_seq,e.active_ms,i.job_status,i.sender_id,
+                  ROW_NUMBER() OVER (ORDER BY e.event_seq DESC) AS newest
+           FROM events e LEFT JOIN unmuted_inbox i ON i.receipt_id=e.cause_id
+           WHERE e.event_kind='message' AND e.audience='participant' AND e.event_seq<?1
+             AND json_extract(e.payload,'$.sender_id') IN (?2,?3)
+         ) SELECT MIN(p.event_seq) FROM previous p
+           WHERE p.newest<=?4 OR (p.job_status='pending' AND p.sender_id=?3)
+              OR p.active_ms>=(SELECT active_ms FROM events WHERE event_seq=?1)-?5",
+    )
+    .bind(cutoff)
+    .bind(&life.id)
+    .bind(&life.creator_id)
+    .bind(RECENT as i64)
+    .bind(VERBATIM_ACTIVE_MS)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(minimum.unwrap_or(cutoff))
+}
+
 impl Store {
     pub(super) async fn compacted_chat_context(
         tx: &mut Transaction<'_, Sqlite>,
@@ -57,40 +83,29 @@ impl Store {
     ) -> Result<(Vec<Value>, String, i64)> {
         let cutoff = source_cutoff(tx, receipt).await?;
         let (through, summary) = current_summary(tx).await?;
-        let (through, summary) = if through < cutoff {
-            (through, summary)
+        let summary = if through < cutoff {
+            summary
         } else {
-            (0, String::new())
+            String::new()
         };
+        let boundary = recent_boundary(tx, life, cutoff).await?;
         let rows: Vec<Message> = sqlx::query_as(
-            "SELECT event_seq, json_extract(payload,'$.sender_id'), json_extract(payload,'$.body')
-             FROM events WHERE event_seq > ? AND event_seq < ? AND event_kind='message'
+            "SELECT event_seq,json_extract(payload,'$.sender_id'),json_extract(payload,'$.body')
+             FROM events WHERE event_seq>=? AND event_seq<? AND event_kind='message'
                AND audience='participant' AND json_extract(payload,'$.sender_id') IN (?,?)
-             ORDER BY event_seq DESC LIMIT ?",
+             ORDER BY event_seq",
         )
-        .bind(through)
+        .bind(boundary)
         .bind(cutoff)
         .bind(&life.id)
         .bind(&life.creator_id)
-        .bind((RECENT + BATCH - 1) as i64)
         .fetch_all(&mut **tx)
         .await?;
-        let mut remaining = PROMPT_BYTES;
-        let mut oldest = cutoff;
-        let mut messages = Vec::new();
-        for row in rows {
-            if remaining == 0 {
-                break;
-            }
-            let length = row.2.floor_char_boundary(remaining);
-            if length == 0 && !row.2.is_empty() {
-                break;
-            }
-            messages.push(message(life, &row, length));
-            oldest = row.0;
-            remaining -= length;
-        }
-        messages.reverse();
+        let oldest = rows.first().map_or(cutoff, |row| row.0);
+        let messages = rows
+            .iter()
+            .map(|row| message(life, row, row.2.len()))
+            .collect();
         Ok((messages, summary, oldest))
     }
 
@@ -106,15 +121,7 @@ impl Store {
         }
         let cutoff = source_cutoff(&mut tx, &job.receipt_id).await?;
         let (before, previous) = current_summary(&mut tx).await?;
-        let recent_boundary: Option<i64> = sqlx::query_scalar(
-            "SELECT event_seq FROM events WHERE event_seq > ? AND event_seq < ? AND event_kind='message'
-               AND audience='participant' AND json_extract(payload,'$.sender_id') IN (?,?)
-             ORDER BY event_seq DESC LIMIT 1 OFFSET ?",
-        ).bind(before).bind(cutoff).bind(&life.id).bind(&life.creator_id)
-        .bind((RECENT-1) as i64).fetch_optional(&mut *tx).await?;
-        let Some(boundary) = recent_boundary else {
-            return Ok(None);
-        };
+        let boundary = recent_boundary(&mut tx, &life, cutoff).await?;
         let rows: Vec<Message> = sqlx::query_as(
             "SELECT event_seq, json_extract(payload,'$.sender_id'), json_extract(payload,'$.body')
              FROM events WHERE event_seq > ? AND event_seq < ? AND event_kind='message'
@@ -148,7 +155,7 @@ impl Store {
             "previous_summary": previous,
             "older_messages": messages,
         });
-        let mut request = self.make_request(job, prompt.to_string());
+        let mut request = self.make_request(job, prompt);
         request.profile.max_output_tokens = request.profile.max_output_tokens.min(512);
         request.profile.timeout_ms = request.profile.timeout_ms.min(30_000);
         Ok(Some(ChatCompaction {
@@ -267,6 +274,7 @@ revision="fixture-v1"
                 .await
                 .unwrap();
         }
+        clock.advance(Duration::from_secs(21 * 60));
         store
             .deliver(&owner, &id, "current", "current question")
             .await

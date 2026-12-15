@@ -29,6 +29,7 @@ impl EmbeddingConfig {
             arguments: self.arguments.clone(),
             model: self.encoder_id.clone(),
             revision: self.revision.clone(),
+            thinking: false,
         }
     }
     pub fn validate(&self) -> Result<(), InferenceError> {

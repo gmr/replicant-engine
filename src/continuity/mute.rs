@@ -79,6 +79,7 @@ impl Store {
         recipient: &str,
         body: &str,
         limit: usize,
+        creator_thread_sequence: Option<i64>,
     ) -> Result<()> {
         let life = state(tx).await?;
         if Self::contact_muted(tx, recipient, &life.id).await? {
@@ -100,14 +101,11 @@ impl Store {
             )
             .await?;
         } else {
-            event(
-                tx,
-                "message",
-                "participant",
-                receipt,
-                json!({"sender_id":life.id,"body":body,"receipt_id":receipt,"scripted":Action::Send { recipient: recipient.into(), body: body.into() } == crate::inference::fixture_decision(&life.creator_id).action}),
-            )
-            .await?;
+            let mut payload = json!({"sender_id":life.id,"body":body,"receipt_id":receipt,"scripted":Action::Send { recipient: recipient.into(), body: body.into() } == crate::inference::fixture_decision(&life.creator_id).action});
+            if let Some(through) = creator_thread_sequence {
+                payload["creator_thread_sequence"] = json!(through);
+            }
+            event(tx, "message", "participant", receipt, payload).await?;
         }
         Ok(())
     }

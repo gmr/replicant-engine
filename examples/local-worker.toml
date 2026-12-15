@@ -5,6 +5,7 @@ max_output_tokens = 512
 timeout_ms = 300000
 
 [local_worker]
+thinking = false
 executable = "/usr/bin/python3"
 arguments = [
   "/ABSOLUTE/replicant-engine/scripts/probes/launch_mlx_worker.py",

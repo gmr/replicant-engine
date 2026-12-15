@@ -50,13 +50,26 @@ async fn generate_decision(
     provider: &impl crate::inference::Provider,
     request: crate::inference::Request,
     cancel: &CancellationToken,
-) -> Result<crate::inference::Response, crate::inference::InferenceError> {
+    recorded: bool,
+) -> Result<
+    (
+        crate::inference::Response,
+        Option<crate::inference::ReasoningSegment>,
+    ),
+    crate::inference::InferenceError,
+> {
     use crate::inference::InferenceError;
     let timeout = Duration::from_millis(request.profile.timeout_ms);
     tokio::select! {
         biased;
         _ = cancel.cancelled() => Err(InferenceError::Cancelled),
-        result = tokio::time::timeout(timeout, provider.generate(request, cancel.clone())) => {
+        result = tokio::time::timeout(timeout, async {
+            if recorded {
+                provider.generate_recorded(request, cancel.clone()).await
+            } else {
+                provider.generate(request, cancel.clone()).await.map(|response| (response, None))
+            }
+        }) => {
             result.unwrap_or(Err(InferenceError::Timeout))
         }
     }
@@ -90,7 +103,13 @@ impl App {
         } else if let Some(config) = self.store.local_worker() {
             // Configuration was validated before opening the store. A failed worker
             // is surfaced through durable inference failures, never a fixture fallback.
+            let thinking = config.thinking;
             if let Ok(provider) = crate::local_worker::LocalWorkerProvider::new(config) {
+                if thinking {
+                    println!(
+                        "replicant-engine: private thinking capture enabled for local decisions"
+                    );
+                }
                 println!("replicant-engine: warming the local model");
                 let start = tokio::time::Instant::now();
                 match provider.warm_up(self.shutdown.child_token()).await {
@@ -137,6 +156,7 @@ impl App {
         });
         let research = self.store.research_clients();
         let mut next_projection = tokio::time::Instant::now();
+        let mut next_memory_review = next_projection;
         loop {
             if self.shutdown.is_cancelled() {
                 break;
@@ -147,7 +167,14 @@ impl App {
                 let _ = self.store.project_graphs().await;
                 next_projection = tokio::time::Instant::now() + Duration::from_secs(1);
             }
-            match self.store.claim().await {
+            let claim = match self.store.claim().await {
+                Ok(None) if tokio::time::Instant::now() >= next_memory_review => {
+                    next_memory_review = tokio::time::Instant::now() + Duration::from_secs(2);
+                    self.store.claim_conversation_review().await
+                }
+                result => result,
+            };
+            match claim {
                 Ok(Some(job)) => {
                     let cancel = self.shutdown.child_token();
                     *self.active.lock().await =
@@ -160,11 +187,15 @@ impl App {
                         self.store.inference_request(&job).await
                     };
                     if let Ok(mut request) = request {
-                        if serde_json::from_str::<Value>(&request.prompt)
-                            .is_ok_and(|prompt| prompt.get("creator_chat").is_some())
+                        let prompt_type = serde_json::from_str::<Value>(&request.prompt);
+                        let memory_review = prompt_type
+                            .as_ref()
+                            .is_ok_and(|prompt| prompt.get("conversation_memory_review").is_some());
+                        if prompt_type.is_ok_and(|prompt| prompt.get("creator_chat").is_some())
                             && let Ok(Some(plan)) = self.store.plan_chat_compaction(&job).await
-                            && let Ok(summary) =
-                                generate_decision(&provider, plan.request.clone(), &cancel).await
+                            && let Ok((summary, _)) =
+                                generate_decision(&provider, plan.request.clone(), &cancel, false)
+                                    .await
                             && !cancel.is_cancelled()
                         {
                             if settle_usage {
@@ -205,10 +236,12 @@ impl App {
                             *self.active.lock().await = None;
                             continue;
                         }
-                        let result = generate_decision(&provider, request.clone(), &cancel).await;
+                        let result =
+                            generate_decision(&provider, request.clone(), &cancel, !memory_review)
+                                .await;
                         if settle_usage
                             && !cancel.is_cancelled()
-                            && let Ok(response) = &result
+                            && let Ok((response, _)) = &result
                         {
                             let _ = self
                                 .store
@@ -216,7 +249,7 @@ impl App {
                                 .await;
                         }
                         let result = match result {
-                            Ok(response)
+                            Ok((response, _))
                                 if matches!(
                                     response.decision.action,
                                     crate::policy::Action::Research { .. }
@@ -235,10 +268,11 @@ impl App {
                                 {
                                     Ok(reservation) => {
                                         let result =
-                                            generate_decision(&provider, request, &cancel).await;
+                                            generate_decision(&provider, request, &cancel, true)
+                                                .await;
                                         if settle_usage
                                             && !cancel.is_cancelled()
-                                            && let Ok(response) = &result
+                                            && let Ok((response, _)) = &result
                                         {
                                             let _ = self
                                                 .store
@@ -257,10 +291,14 @@ impl App {
                             result => result,
                         };
                         match result {
-                            Ok(response) => {
+                            Ok((response, reasoning)) => {
                                 if cancel.is_cancelled() {
                                     let _ = self.store.release(&job).await;
-                                } else if self.store.finish_response(&job, response).await.is_err()
+                                } else if self
+                                    .store
+                                    .finish_recorded_response(&job, response, reasoning)
+                                    .await
+                                    .is_err()
                                 {
                                     let _ = self
                                         .store
@@ -334,11 +372,14 @@ fn utc() -> String {
 #[serde(deny_unknown_fields)]
 struct Message {
     body: String,
+    file_name: Option<String>,
 }
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Page {
     cursor: Option<String>,
+    #[serde(default)]
+    recent: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -452,14 +493,15 @@ async fn deliver(
     Json(body): Json<Message>,
 ) -> Result<impl IntoResponse, ApiError> {
     let p = principal(&app, &headers).await?;
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(
-            app.store
-                .deliver(&p, &id, key(&headers)?, &body.body)
-                .await?,
-        ),
-    ))
+    let key = key(&headers)?;
+    let receipt = if let Some(name) = body.file_name {
+        app.store
+            .deliver_file(&p, &id, key, &name, &body.body)
+            .await?
+    } else {
+        app.store.deliver(&p, &id, key, &body.body).await?
+    };
+    Ok((StatusCode::ACCEPTED, Json(receipt)))
 }
 async fn timeline(
     State(app): State<App>,
@@ -469,7 +511,10 @@ async fn timeline(
 ) -> ApiResult {
     let p = principal(&app, &headers).await?;
     let after = app.store.decode_cursor(&p, &id, page.cursor.as_deref())?;
-    let events = app.store.events(&p, &id, after).await?;
+    let events = app
+        .store
+        .events_page(&p, &id, after, page.recent && page.cursor.is_none())
+        .await?;
     let next = events.last().map_or(after, |e| e.sequence);
     value(json!({"items": events, "next_cursor": app.store.encode_cursor(&p, &id, next)?}))
 }

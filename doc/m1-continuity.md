@@ -137,8 +137,9 @@ capture primitive encrypts explicitly supplied text using AES-256-GCM with a
 random nonce and authenticated life/decision/revision/template/status binding.
 Its private key is outside SQLite in `reasoning.key`; a missing key on an existing
 store fails startup rather than silently replacing it. Tests exercise encrypted
-capture, metadata-tamper rejection, role separation and audit of reads. There is
-no real reasoning-producing adapter connected yet.
+capture, metadata-tamper rejection, role separation and audit of reads. The
+[local MLX adapter](m1-local-worker.md#boundaries-and-protocol) can retain its
+separate reasoning stream when thinking is enabled.
 
 Reasoning reads require the separate grant and append a scoped audit event.
 Logical deletion clears ciphertext and records an audit. It is not secure erasure

@@ -78,6 +78,37 @@ impl Store {
                 "result": serde_json::from_str::<Value>(row.get("payload"))?}))
             })
             .transpose()?;
+        let creator_turn = sqlx::query(
+            "SELECT e.observed_at, i.job_status, json_extract(d.decision, '$.action.kind') AS action_kind,
+                COALESCE(json_extract(e.payload, '$.queued_behind'),0) AS queued_behind,
+                EXISTS(SELECT 1 FROM events reply WHERE reply.cause_id=e.cause_id
+                    AND reply.event_kind='message' AND reply.audience='participant'
+                    AND json_extract(reply.payload, '$.sender_id')=?2) AS replied,
+                (SELECT json_extract(a.payload, '$.verdict') FROM events a
+                    WHERE a.cause_id=e.cause_id AND a.event_kind='policy_audit'
+                    ORDER BY a.event_seq DESC LIMIT 1) AS verdict,
+                (SELECT json_extract(f.payload, '$.error') FROM events f
+                    WHERE f.cause_id=e.cause_id AND f.event_kind='inference_failed'
+                    ORDER BY f.event_seq DESC LIMIT 1) AS error
+             FROM events e JOIN inbox i ON i.receipt_id=e.cause_id
+             LEFT JOIN decisions d ON d.decision_id=e.cause_id
+             WHERE e.event_kind='message' AND e.audience='participant'
+               AND json_extract(e.payload, '$.sender_id')=?1
+             ORDER BY e.event_seq DESC LIMIT 1",
+        )
+        .bind(&life.creator_id)
+        .bind(&life.id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .map(|r| json!({
+            "observed_at": r.get::<String,_>("observed_at"),
+            "job_status": r.get::<String,_>("job_status"),
+            "action_kind": r.get::<Option<String>,_>("action_kind"),
+            "replied": r.get::<bool,_>("replied"),
+            "verdict": r.get::<Option<String>,_>("verdict"),
+            "error": r.get::<Option<String>,_>("error"),
+            "queued_behind": r.get::<i64,_>("queued_behind"),
+        }));
         let contact_waiting = Self::contact_waiting(&mut tx).await?;
         let relationships = Self::relationship_records(&mut tx, active_ms).await?;
         let contacts = Self::contact_context(&mut tx, &life).await?;
@@ -99,7 +130,7 @@ impl Store {
                 "reserved": reserved, "remaining": remaining, "reservation_per_attempt": self.config.reservation(),
                 "active_hour": active_hour, "next_window_active_ms": (active_hour + 1) * 3_600_000},
             "inference_limits": {"context_tokens": self.config.context_tokens, "max_output_tokens": self.config.max_output_tokens, "timeout_ms": self.config.timeout_ms, "max_inference_attempts": self.config.max_inference_attempts, "retry_backoff_ms": self.config.retry_backoff_ms, "max_pending_inputs": self.config.max_pending_inputs},
-            "latest_outcome": latest_outcome}),
+            "latest_outcome": latest_outcome, "last_creator_turn": creator_turn}),
         )
     }
 

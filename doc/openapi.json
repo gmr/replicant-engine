@@ -418,6 +418,15 @@
               "type": "string"
             },
             "description": "Opaque cursor bound to actor, role, scope and life."
+          },
+          {
+            "name": "recent",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "Without a cursor, return the most recent page in chronological order."
           }
         ],
         "responses": {
@@ -474,6 +483,15 @@
               "type": "string"
             },
             "description": "Opaque cursor bound to actor, role, scope and life."
+          },
+          {
+            "name": "recent",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "Without a cursor, return the most recent page in chronological order."
           }
         ],
         "responses": {
@@ -2088,6 +2106,11 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 16384
+          },
+          "file_name": {
+            "type": "string",
+            "maxLength": 255,
+            "description": "Optional base name for a UTF-8 text attachment. Requires the scoped operator who owns the creator conversation. With this field, body is file text limited to 15 KiB in UTF-8."
           }
         }
       },
@@ -2178,7 +2201,8 @@
             "type": "string"
           },
           "payload": {
-            "type": "object"
+            "type": "object",
+            "description": "Event-specific fields. Policy audit events include action_kind when the decision is available. Creator replies include creator_thread_sequence, the highest sequence covered by the decision."
           }
         }
       },
@@ -2220,6 +2244,7 @@
             "enum": [
               "unavailable",
               "complete",
+              "truncated",
               "deleted"
             ]
           },
@@ -2374,6 +2399,19 @@
                 "type": "integer",
                 "minimum": 0
               }
+            }
+          },
+          "last_creator_turn": {
+            "type": ["object", "null"],
+            "description": "Latest creator message outcome. Contains no message body or private reasoning.",
+            "properties": {
+              "observed_at": { "type": "string", "format": "date-time" },
+              "job_status": { "type": "string" },
+              "queued_behind": { "type": "integer", "minimum": 0, "description": "Tasks pending or processing when the message arrived." },
+              "action_kind": { "type": ["string", "null"] },
+              "replied": { "type": "boolean" },
+              "verdict": { "type": ["string", "null"] },
+              "error": { "type": ["string", "null"] }
             }
           },
           "latest_outcome": {

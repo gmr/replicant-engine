@@ -8,7 +8,7 @@ use crossterm::{
 use ratatui::{
     Frame, Terminal,
     backend::CrosstermBackend,
-    layout::{Constraint, Layout},
+    layout::{Constraint, Layout, Rect},
     style::{Color, Modifier, Style},
     text::Line,
     widgets::{Block, List, ListItem, ListState, Paragraph},
@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     io,
+    ops::Range,
     path::Path,
     sync::mpsc,
     time::{Duration, Instant},
@@ -28,24 +29,62 @@ use uuid::Uuid;
 pub struct Composer {
     pub text: String,
     pub cursor: usize,
+    preferred_column: Option<(usize, usize)>,
 }
 impl Composer {
     pub fn insert(&mut self, text: &str) {
         let text = sanitize(text);
         if self.text.len() + text.len() <= 16384 {
             self.text.insert_str(self.cursor, &text);
-            self.cursor += text.len();
+            self.move_to(self.cursor + text.len());
         }
     }
     pub fn left(&mut self) {
-        self.cursor = self.text[..self.cursor]
-            .char_indices()
-            .next_back()
-            .map_or(0, |(i, _)| i);
+        self.move_to(
+            self.text[..self.cursor]
+                .char_indices()
+                .next_back()
+                .map_or(0, |(i, _)| i),
+        );
     }
     pub fn right(&mut self) {
         if let Some(c) = self.text[self.cursor..].chars().next() {
-            self.cursor += c.len_utf8();
+            self.move_to(self.cursor + c.len_utf8());
+        }
+    }
+    fn move_to(&mut self, cursor: usize) {
+        self.cursor = cursor;
+        self.preferred_column = None;
+    }
+    pub fn move_vertical(&mut self, width: usize, direction: isize) {
+        let rows = wrapped_ranges(&self.text, width);
+        let row = cursor_row(&rows, self.cursor);
+        let Some(target) = row
+            .checked_add_signed(direction)
+            .filter(|i| *i < rows.len())
+        else {
+            return;
+        };
+        let column = self
+            .preferred_column
+            .filter(|(previous_width, _)| *previous_width == width)
+            .map_or_else(
+                || display_columns(&self.text[rows[row].start..self.cursor]),
+                |(_, column)| column,
+            );
+        self.preferred_column = Some((width, column));
+
+        let line = &rows[target];
+        let mut actual = 0;
+        self.cursor = line.start;
+        for (offset, ch) in self.text[line.clone()].char_indices() {
+            actual += character_columns(ch);
+            let end = line.start + offset + ch.len_utf8();
+            // At a soft wrap, the boundary belongs to the following row.
+            if actual > column || rows.get(target + 1).is_some_and(|next| next.start == end) {
+                break;
+            }
+            self.cursor = end;
         }
     }
     pub fn backspace(&mut self) {
@@ -92,6 +131,7 @@ pub struct Conversation {
     pub sending: bool,
     pub polling: bool,
     pub activity: Option<&'static str>,
+    pub queue_notice: Option<String>,
     pub last_action: Option<&'static str>,
     pub scroll: usize,
 }
@@ -160,38 +200,21 @@ impl Chat {
                     _ => conversation.last_action,
                 };
             }
-            // An operator's timeline can contain other conversations and private events.
-            // The chat surface displays only participant-visible messages in this pair.
-            if event["life_id"] != id
-                || event["kind"] != "message"
-                || event["audience"] != "participant"
+            if life.creator == self.actor
+                && let Some(message) =
+                    crate::conversation::creator_message(event, id, &life.creator)
             {
-                continue;
-            }
-            let payload = &event["payload"];
-            let sender = payload["sender_id"].as_str().unwrap_or("");
-            if life.creator != self.actor || (sender != self.actor && sender != id) {
-                continue;
-            }
-            if payload["recipient_id"]
-                .as_str()
-                .is_some_and(|r| r != id && r != self.actor)
-            {
-                continue;
-            }
-            if let (Some(seq), Some(body)) = (event["sequence"].as_i64(), payload["body"].as_str())
-            {
-                let who = if sender == self.actor {
+                let who = if message.from_creator {
                     "You"
                 } else {
                     &life.name
                 };
                 conversation.messages.insert(
-                    seq,
+                    message.sequence,
                     (
                         who.into(),
-                        sanitize(event["observed_at"].as_str().unwrap_or("")),
-                        sanitize(body),
+                        sanitize(message.observed_at),
+                        sanitize(message.body),
                     ),
                 );
             }
@@ -207,6 +230,7 @@ impl Chat {
         self.hide_thinking = !self.hide_thinking;
         for c in self.conversations.values_mut() {
             c.activity = None;
+            c.queue_notice = None;
         }
     }
     pub fn update_activity(&mut self, id: &str, status: &Value) {
@@ -214,6 +238,18 @@ impl Chat {
             return;
         }
         if let Some(c) = self.conversations.get_mut(id) {
+            let turn = &status["last_creator_turn"];
+            c.queue_notice = (turn["job_status"] == "pending").then(|| {
+                let ahead = turn["queued_behind"].as_u64().unwrap_or(0);
+                if ahead == 0 {
+                    "Your message is queued.".into()
+                } else {
+                    format!(
+                        "Your message joined the queue behind {ahead} task{}.",
+                        if ahead == 1 { "" } else { "s" }
+                    )
+                }
+            });
             c.activity = match status["work_state"].as_str() {
                 Some("processing") => Some("Thinking…"),
                 Some("queued") => Some("Queued"),
@@ -263,10 +299,19 @@ impl Chat {
             if conversation.composer.text.trim().is_empty() {
                 return Err("Write a message first.");
             }
+            let text = conversation.composer.text.as_str();
+            let body = if let Some(path) = text
+                .strip_prefix("/file ")
+                .or_else(|| (text == "/file").then_some(""))
+            {
+                super::load_file_for_chat(&self.role, path)?
+            } else {
+                json!({"body":text})
+            };
             Mutation {
                 method: Method::POST,
                 path: format!("/v1/threads/{}/messages", life.id),
-                body: Some(json!({"body":conversation.composer.text})),
+                body: Some(body),
                 key: Uuid::new_v4().to_string(),
             }
         };
@@ -380,30 +425,53 @@ fn worker(
 }
 /// Prewrap using terminal display widths, preserving explicit newlines and Unicode.
 pub fn wrapped(text: &str, width: usize) -> Vec<String> {
+    wrapped_ranges(text, width)
+        .into_iter()
+        .map(|line| text[line].to_owned())
+        .collect()
+}
+fn character_columns(ch: char) -> usize {
+    if ch.is_ascii() {
+        1
+    } else {
+        Line::from(ch.to_string()).width()
+    }
+}
+fn display_columns(text: &str) -> usize {
+    text.chars().map(character_columns).sum()
+}
+fn wrapped_ranges(text: &str, width: usize) -> Vec<Range<usize>> {
     let width = width.max(1);
     let mut lines = vec![];
-    let mut line = String::new();
+    let mut start = 0;
     let mut columns = 0;
-    for c in text.chars() {
-        if c == '\n' {
-            lines.push(std::mem::take(&mut line));
+    for (index, ch) in text.char_indices() {
+        if ch == '\n' {
+            lines.push(start..index);
+            start = index + 1;
             columns = 0;
             continue;
         }
-        let size = if c.is_ascii() {
-            1
-        } else {
-            Line::from(c.to_string()).width()
-        };
-        if columns + size > width && !line.is_empty() {
-            lines.push(std::mem::take(&mut line));
+        let size = character_columns(ch);
+        if columns + size > width && start < index {
+            lines.push(start..index);
+            start = index;
             columns = 0;
         }
-        line.push(c);
         columns += size;
     }
-    lines.push(line);
+    lines.push(start..text.len());
     lines
+}
+fn cursor_row(rows: &[Range<usize>], cursor: usize) -> usize {
+    rows.partition_point(|line| line.start <= cursor) - 1
+}
+fn chat_columns(area: Rect) -> [Rect; 2] {
+    Layout::horizontal([
+        Constraint::Length(if area.width < 80 { 18 } else { 25 }),
+        Constraint::Min(20),
+    ])
+    .areas(area)
 }
 pub fn draw(frame: &mut Frame, chat: &Chat) {
     let area = frame.area();
@@ -433,7 +501,7 @@ pub fn draw(frame: &mut Frame, chat: &Chat) {
     );
     frame.render_widget(
         Paragraph::new(format!(
-            "F2 Tools   F3 Help   F4 Thinking {thinking}   Ctrl+Q Quit"
+            "F2 Tools   F3 Help   F4 Thinking {thinking}   F5 Timeline   Ctrl+Q Quit"
         ))
         .block(
             Block::bordered()
@@ -442,11 +510,7 @@ pub fn draw(frame: &mut Frame, chat: &Chat) {
         ),
         rows[0],
     );
-    let columns = Layout::horizontal([
-        Constraint::Length(if area.width < 80 { 18 } else { 25 }),
-        Constraint::Min(20),
-    ])
-    .split(rows[1]);
+    let columns = chat_columns(rows[1]);
     let items: Vec<_> = chat
         .lives
         .iter()
@@ -488,7 +552,7 @@ pub fn draw(frame: &mut Frame, chat: &Chat) {
     let mut lines = Vec::<Line>::new();
     let hint = if chat.help {
         Some(
-            "F3 closes help. F2 opens advanced commands.\nType list or press Tab to open the life picker. ↑ ↓ moves, Enter selects.\nEnter sends. Ctrl+J inserts a new line.\n/search <public topic> and /fetch <public HTTPS URL> use enabled web tools.\nPgUp / PgDn scroll. Ctrl+R retries an uncertain send.\nF4 toggles activity for operators and observers. Private reasoning is excluded.\nCtrl+Q exits.",
+            "F3 closes help. F2 opens advanced commands. F5 opens the timeline.\nType list or press Tab to open the life picker. ↑ ↓ moves, Enter selects.\nArrow keys move in the message box. Ctrl+J inserts a new line. Enter sends.\n/search <public topic> and /fetch <public HTTPS URL> use enabled web tools.\nPgUp / PgDn scroll. Ctrl+R retries an uncertain send.\nF4 toggles activity for operators and observers.\nCtrl+Q exits.",
         )
     } else if life.is_none() {
         Some("Use F2 and type create examples/mara.toml to get started.")
@@ -543,16 +607,17 @@ pub fn draw(frame: &mut Frame, chat: &Chat) {
     let composer = conversation.map(|c| &c.composer);
     let text = composer.map_or("", |c| c.text.as_str());
     let width = right[1].width.saturating_sub(2) as usize;
-    let input = wrapped(text, width);
-    let prefix = wrapped(composer.map_or("", |c| &c.text[..c.cursor]), width);
-    let cursor_row = prefix.len().saturating_sub(1);
+    let input = wrapped_ranges(text, width);
+    let cursor = composer.map_or(0, |c| c.cursor);
+    let cursor_row = cursor_row(&input, cursor);
     let first = cursor_row.saturating_sub(2);
     frame.render_widget(
         Paragraph::new(
             input
-                .into_iter()
+                .iter()
                 .skip(first)
                 .take(3)
+                .map(|line| &text[line.clone()])
                 .collect::<Vec<_>>()
                 .join("\n"),
         )
@@ -568,10 +633,8 @@ pub fn draw(frame: &mut Frame, chat: &Chat) {
         right[1],
     );
     if !chat.sidebar && conversation.is_some_and(|c| c.pending.is_none()) {
-        let x = prefix
-            .last()
-            .map_or(0, |s| Line::from(s.as_str()).width())
-            .min(width.saturating_sub(1));
+        let x =
+            display_columns(&text[input[cursor_row].start..cursor]).min(width.saturating_sub(1));
         frame.set_cursor_position((
             right[1].x + 1 + x as u16,
             right[1].y + 1 + (cursor_row - first) as u16,
@@ -580,6 +643,10 @@ pub fn draw(frame: &mut Frame, chat: &Chat) {
     frame.render_widget(
         Paragraph::new(sanitize(&conversation.map_or_else(String::new, |c| {
             if !chat.hide_thinking
+                && let Some(queue) = &c.queue_notice
+            {
+                format!("{queue}\n{}", c.notice)
+            } else if !chat.hide_thinking
                 && chat_activity_allowed(&chat.role)
                 && let Some(activity) = c.activity
             {
@@ -652,7 +719,7 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
             event::EnableBracketedPaste
         )?;
         let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
-        let advanced = loop {
+        let open_timeline = loop {
             while let Ok(reply) = replies.try_recv() {
                 match reply.kind {
                     Kind::Lives | Kind::ScopedLives(_) => {
@@ -747,7 +814,7 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
                     }
                 }
             }
-            terminal.draw(|f| draw(f, &chat))?;
+            let area = terminal.draw(|f| draw(f, &chat))?.area;
             if !event::poll(Duration::from_millis(50))? {
                 continue;
             }
@@ -766,14 +833,20 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
             let Event::Key(key) = event else {
                 continue;
             };
-            if key.kind != KeyEventKind::Press {
+            if key.kind != KeyEventKind::Press
+                && !(key.kind == KeyEventKind::Repeat
+                    && matches!(
+                        key.code,
+                        KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down
+                    ))
+            {
                 continue;
             }
             if key.code == KeyCode::Char('q') && key.modifiers.contains(KeyModifiers::CONTROL) {
-                break false;
+                break None;
             }
             match key.code {
-                KeyCode::F(2) => break true,
+                KeyCode::F(2) => break Some(false),
                 KeyCode::F(1) => chat.help = false,
                 KeyCode::F(3) => {
                     chat.help = !chat.help;
@@ -785,6 +858,7 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
                     chat.toggle_thinking();
                     next_page = Instant::now();
                 }
+                KeyCode::F(5) => break Some(true),
                 _ if chat.help
                     && !matches!(key.code, KeyCode::Esc | KeyCode::PageUp | KeyCode::PageDown) =>
                 {
@@ -845,8 +919,12 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
                                 KeyCode::Backspace => c.composer.backspace(),
                                 KeyCode::Left => c.composer.left(),
                                 KeyCode::Right => c.composer.right(),
-                                KeyCode::Home => c.composer.cursor = 0,
-                                KeyCode::End => c.composer.cursor = c.composer.text.len(),
+                                KeyCode::Up | KeyCode::Down => c.composer.move_vertical(
+                                    chat_columns(area)[1].width.saturating_sub(2) as usize,
+                                    if key.code == KeyCode::Up { -1 } else { 1 },
+                                ),
+                                KeyCode::Home => c.composer.move_to(0),
+                                KeyCode::End => c.composer.move_to(c.composer.text.len()),
                                 _ => {}
                             }
                         }
@@ -857,13 +935,14 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
         };
         drop(terminal);
         drop(guard);
-        if !advanced {
+        let Some(open_timeline) = open_timeline else {
             return Ok(());
-        }
-        let selected = super::run_commands(
+        };
+        let selected = super::run_commands_view(
             &url,
             token_file,
             chat.selected_id().as_deref().unwrap_or(""),
+            open_timeline,
         )?;
         if !selected.is_empty() {
             if let Some(index) = chat.lives.iter().position(|life| life.id == selected) {

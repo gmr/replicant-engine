@@ -456,6 +456,17 @@ async fn operational_views_enforce_scope_page_results_and_exclude_private_conten
     assert_eq!(code, StatusCode::OK);
     assert_eq!(status["latest_outcome"]["kind"], "inference_failed");
     assert_eq!(status["work_state"], "idle");
+    let creator_turn = &status["last_creator_turn"];
+    assert_eq!(creator_turn["job_status"], "done");
+    assert_eq!(creator_turn["replied"], false);
+    assert!(creator_turn["action_kind"].is_null());
+    assert!(
+        creator_turn["error"]
+            .as_str()
+            .unwrap()
+            .contains("invalid structured decision")
+    );
+    assert!(!status.to_string().contains("private input"));
     assert_eq!(
         before.sequence,
         store.get(&owner(), &id).await.unwrap().sequence
@@ -1212,6 +1223,7 @@ async fn chat_uses_authenticated_thread_and_only_renders_visible_text() {
     .await
     .1;
     chat.update_activity(&id, &status);
+    assert_eq!(status["last_creator_turn"]["job_status"], "processing");
     let render = |chat: &Chat| {
         let mut terminal = Terminal::new(TestBackend::new(110, 26)).unwrap();
         terminal.draw(|frame| draw(frame, chat)).unwrap();
@@ -1237,6 +1249,226 @@ async fn chat_uses_authenticated_thread_and_only_renders_visible_text() {
     assert!(display.contains("Hello Mara"));
     assert!(display.contains("I received your message."));
     assert!(!display.contains("receipt_id") && !display.contains("policy_audit"));
+    let status = call(
+        &router,
+        "GET",
+        &format!("/v1/replicants/{id}/status"),
+        &token,
+        "",
+        Value::Null,
+    )
+    .await
+    .1;
+    assert_eq!(status["last_creator_turn"]["replied"], true);
+    assert_eq!(status["last_creator_turn"]["action_kind"], "send");
+    assert!(page["items"].as_array().unwrap().iter().any(|item| {
+        item["kind"] == "policy_audit" && item["payload"]["action_kind"] == "send"
+    }));
     assert_eq!(store.get(&owner(), &id).await.unwrap().sequence, before);
     store.close().await;
+}
+
+#[tokio::test]
+async fn recent_timeline_starts_near_the_tail_and_its_cursor_follows_new_events() {
+    let (_dir, store, token, _app, router, id) = fixture().await;
+    for i in 0..104 {
+        let target = if i % 2 == 0 { "paused" } else { "running" };
+        store
+            .transition(&owner(), &id, &format!("set-{i}"), target)
+            .await
+            .unwrap();
+    }
+    let path = format!("/v1/replicants/{id}/timeline");
+    let (_, historical) = call(&router, "GET", &path, &token, "", Value::Null).await;
+    let (code, latest) = call(
+        &router,
+        "GET",
+        &format!("{path}?recent=true"),
+        &token,
+        "",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK);
+    let items = latest["items"].as_array().unwrap();
+    assert_eq!(items.len(), 100);
+    assert!(
+        items[0]["sequence"].as_i64().unwrap()
+            > historical["items"][0]["sequence"].as_i64().unwrap()
+    );
+    assert!(
+        items
+            .windows(2)
+            .all(|pair| pair[0]["sequence"].as_i64() < pair[1]["sequence"].as_i64())
+    );
+    assert_eq!(
+        items.last().unwrap()["sequence"],
+        store.get(&owner(), &id).await.unwrap().sequence
+    );
+    store
+        .deliver(&owner(), &id, "after-recent", "New message")
+        .await
+        .unwrap();
+    let next = format!("{path}?cursor={}", latest["next_cursor"].as_str().unwrap());
+    let (_, following) = call(&router, "GET", &next, &token, "", Value::Null).await;
+    let newer = following["items"].as_array().unwrap();
+    let tail = items.last().unwrap()["sequence"].as_i64().unwrap();
+    assert!(
+        newer
+            .iter()
+            .all(|item| item["sequence"].as_i64().unwrap() > tail)
+    );
+    let messages: Vec<_> = newer
+        .iter()
+        .filter(|item| item["kind"] == "message")
+        .collect();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0]["payload"]["body"], "New message");
+}
+
+#[tokio::test]
+async fn transcript_cli_reads_all_pages_without_exporting_private_events() {
+    use replicant_engine::transcript::{TranscriptError, write_transcript};
+
+    let (dir, store, token, _app, router, id) = fixture().await;
+    store
+        .deliver(&owner(), &id, "first-turn", "Opening message\nSecond line")
+        .await
+        .unwrap();
+    let job = store.claim().await.unwrap().unwrap();
+    store
+        .capture_reasoning(&job, "fixture", "fixture", "TRANSCRIPT_REASONING_CANARY")
+        .await
+        .unwrap();
+    store.finish_scripted(&job).await.unwrap();
+    for index in 0..104 {
+        let target = if index % 2 == 0 { "paused" } else { "running" };
+        store
+            .transition(&owner(), &id, &format!("history-{index}"), target)
+            .await
+            .unwrap();
+    }
+    store
+        .deliver(&owner(), &id, "final-turn", "Closing message")
+        .await
+        .unwrap();
+    let before = store.get(&owner(), &id).await.unwrap().sequence;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let token_file = dir.path().join("operator.token");
+    std::fs::write(&token_file, token).unwrap();
+    let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_replicant-engine"))
+        .args(["transcript", "mAra", &url])
+        .arg(&token_file)
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stderr.is_empty());
+    let transcript = String::from_utf8(output.stdout).unwrap();
+    let opening = transcript
+        .find("] Creator\nOpening message\nSecond line")
+        .unwrap();
+    let answer = transcript
+        .find("] Mara\nScripted provider: I received your message.")
+        .unwrap();
+    let closing = transcript.find("] Creator\nClosing message").unwrap();
+    assert!(opening < answer && answer < closing);
+    assert_eq!(transcript.matches("] Creator\n").count(), 2);
+    assert!(!transcript.contains("TRANSCRIPT_REASONING_CANARY"));
+    assert!(!transcript.contains("policy_audit") && !transcript.contains("paused"));
+    assert_eq!(store.get(&owner(), &id).await.unwrap().sequence, before);
+
+    let participant = store
+        .issue_credential(&Principal {
+            role: Role::Participant,
+            life_scope: id.clone(),
+            ..owner()
+        })
+        .await
+        .unwrap();
+    std::fs::write(&token_file, participant).unwrap();
+    let mut scoped = Vec::new();
+    write_transcript(&id, &url, &token_file, &mut scoped)
+        .await
+        .unwrap();
+    assert_eq!(scoped, transcript.into_bytes());
+    assert!(matches!(
+        write_transcript("Mara", &url, &token_file, &mut Vec::new()).await,
+        Err(TranscriptError::NameRequiresOperator)
+    ));
+    server.abort();
+}
+
+#[tokio::test]
+async fn creator_file_attachment_requires_the_scoped_operator_and_reaches_context() {
+    let (_dir, store, token, _app, router, id) = fixture().await;
+    let participant = store
+        .issue_credential(&Principal {
+            role: Role::Participant,
+            life_scope: id.clone(),
+            ..owner()
+        })
+        .await
+        .unwrap();
+    let path = format!("/v1/threads/{id}/messages");
+    let text = "OPEN FILE SOURCE\nSecond line.\n";
+    let body = json!({"file_name":"draft.txt","body":text});
+    assert_eq!(
+        call(
+            &router,
+            "POST",
+            &path,
+            &participant,
+            "denied-file",
+            body.clone()
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call(
+            &router,
+            "POST",
+            &path,
+            &token,
+            "not-a-name",
+            json!({"file_name":"../draft.txt","body":text})
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    let (status, receipt) = call(
+        &router,
+        "POST",
+        &path,
+        &token,
+        "accepted-file",
+        body.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(
+        call(&router, "POST", &path, &token, "accepted-file", body)
+            .await
+            .1,
+        receipt
+    );
+    let job = store.claim().await.unwrap().unwrap();
+    let prompt: Value =
+        serde_json::from_str(&store.inference_request(&job).await.unwrap().prompt).unwrap();
+    let input = prompt["message"].as_str().unwrap();
+    assert!(
+        input.contains("draft.txt")
+            && input.contains(text)
+            && input.contains("quoted source material")
+    );
 }
