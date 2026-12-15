@@ -29,10 +29,28 @@ offline reading, sleep-interruption, memory-review, dream, writing, development,
 
 ## Status
 
-**M0 feasibility is complete; M1 continuity and M2 initiative slices are runnable.** A loopback daemon and
-basic Ratatui client now support creation, creator messages, timeline and decision inspection,
-pause/resume and removal. Each life owns its SQLite journal and lifecycle epoch;
-the host keeps a rebuildable projection. Scoped credentials, idempotent commands,
+**M0 feasibility is complete. Runnable slices span M1–M6.** The current live
+chat path lets a replicant reply, wait, defer, or decline using the same mood,
+rest, drive, goal, commitment, and relationship context as autonomous decisions.
+
+- A visit to the final page completes a reading encounter and prompts a mood
+  appraisal. A reread can produce a new appraisal. Newly perceived creator
+  messages can support bounded relationship appraisals. Skipped and rejected
+  appraisals appear in the journal.
+- In the TUI, a scoped operator who is also the life’s creator can use
+  `/file <path>` to upload a UTF-8 text file up to 256 KiB. The replicant opens
+  it from its private library, reads it page by page, and can leave marginalia.
+- The timeline distinguishes a generation failure from rejection of a decoded
+  decision. The life sees a short history of its own errors with the prompt
+  sections, task instructions, and decoded action shape when available.
+
+These paths passed scripted checks on disposable stores. The updated MLX worker
+builds. A new live run is still needed to measure appraisal and reply behavior.
+See the [creator chat guide](doc/creator-chat.md) for setup and diagnostics.
+
+The loopback daemon and Ratatui client support creation, creator messages,
+timeline and decision inspection, pause/resume and removal. Each life owns its
+SQLite journal and lifecycle epoch. The host keeps a rebuildable projection. Scoped credentials, idempotent commands,
 resumable event streams and separate encrypted reasoning storage are implemented.
 After selecting a life in the TUI, `status` shows its queue and budget,
 `decisions` shows policy outcomes and inference failures, and `more` pages the
@@ -82,8 +100,8 @@ interruption was without forcing a reply or changing trust. Paired scripted test
 cover staying awake and silently returning to sleep. Local bedtime tendencies
 now appear in decision context and `status`, including timezone and DST handling.
 Idle lives receive at most one budgeted bedtime opportunity per local night;
-missed nights do not replay. Relationship inputs and repeated live-model trials
-remain pending.
+missed nights do not replay. Relationship appraisals now accept evidence from
+creator chat. Repeated live-model trials remain pending.
 [Sleep reviews](doc/m3-memory.md) now process bounded encounter batches during
 sleep, promote important episodes without refreshing strength, defer unresolved
 items and remove low-rated items from ordinary recall. Interrupted reviews retain
@@ -140,7 +158,7 @@ TUI. Its decisions are scripted. The new live provider has a separate synthetic
 transport check; this reading demonstration remains a fixture-based acceptance run. See the [PRD coverage table](doc/m2-testing.md#what-this-covers) for
 implemented behavior and remaining requirements.
 
-Validation: 255 Rust tests, seventeen Python probe tests, fourteen disposable
+Validation includes 260 passing Rust tests, 17 Python probe tests, 14 disposable
 `just acceptance` demonstrations, and the earlier daemon/TUI smoke test covering
 crash recovery, search and source revocation. Retained results are linked from
 the [testing guide](doc/m2-testing.md).
@@ -194,9 +212,9 @@ Creator chat groups pending messages into one turn. A result is discarded if new
 creator input arrived before commit, and a fresh generation uses the normal
 inference budget. Human input gets priority, with aging for unattended activity.
 Creator replies use the same qualitative state as autonomous decisions. The
-status view distinguishes queue time, deliberate silence, and a deferred reply. The last 20
-active minutes of conversation remain verbatim when older turns are compacted,
-subject to the checkpoint's input capacity.
+status view distinguishes queue time, deliberate silence, and a deferred reply.
+The last 20 active minutes of conversation remain verbatim when older turns
+are compacted, subject to the checkpoint's input capacity.
 
 The live worker reviews completed creator exchanges when idle and can retain
 attributed memories tied to the original question and answer. A separate
@@ -373,12 +391,12 @@ integration runs. The PRD defines the full invariant suite and paired experiment
 A working engine with no detectable behavioral effect is a valid, inconclusive
 experimental result.
 
-Current progress: M0 feasibility is complete. M1 has runnable continuity,
-isolation and operational controls, with broader policy evidence and operational
-tooling still outstanding. M2 has runnable scheduling, sleep interruption and
-reading/memory slices, reading goals, and appraised mood and current curiosity;
-current needs now cover all six drives. Semantic recall, general planning and
-model initiative remain. M3 has runnable sleep reviews, staged recall, optional dreams, self-image and bounded
+M0 feasibility is complete. M1 has runnable continuity, isolation and operational
+controls, with broader policy evidence and operational tooling still outstanding.
+M2 has runnable scheduling, sleep interruption, paginated reading, reading goals,
+appraised mood and current curiosity. Current needs cover all six drives.
+General planning and sustained live-model initiative remain open. M3 has
+runnable sleep reviews, staged recall, optional dreams, self-image and bounded
 trait development, private graph projection, historical inspection and optional
 semantic search, bounded evidence expansion and triggered model recall; retrieval
 ranking and richer evidence remain. M4 has directional blocks, muting, deferred creator replies and mutual-consent
@@ -386,9 +404,10 @@ introductions, plus scripted peer delivery with proactive consent and exchange
 limits, approved library snapshots and evidence-bound relationship appraisals;
 general messaging, draft sharing, richer participant registration and verified
 loss/emotion development remain. M5 has private writing and model-selected
-Brave Search and OpenAI page summaries, including on unattended wakes.
-Knowledge portability and draft sharing remain outstanding. M6 now has encrypted
-per-life recovery and an opt-in [operations runner](doc/m6-operations.md) for
+Brave Search and OpenAI page summaries, including on unattended wakes. Replicants
+can read downloaded sources and operator-uploaded text through the same library
+and pagination controls. Knowledge portability and draft sharing remain
+outstanding. M6 now has encrypted per-life recovery and an opt-in [operations runner](doc/m6-operations.md) for
 queue/generation timings, storage, budget stops and graceful restart checks.
 Paired experiments, sustained unattended runs and the operating benchmark remain
 outstanding. None of
