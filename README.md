@@ -40,7 +40,8 @@ experimental defaults, release gates and open decisions.
   streams, token budgets, [encrypted backup and restore](doc/m6-recovery.md) and
   an [operations runner](doc/m6-operations.md).
 - **Inference.** A scripted provider by default, or a
-  [local MLX worker](doc/m1-local-worker.md) or [Basalt](doc/basalt.md) server.
+  [local MLX worker](doc/m1-local-worker.md), a [Basalt](doc/basalt.md) server or an
+  [Ollama](doc/ollama.md) server.
 
 ## Try the unattended reading demo
 
@@ -140,7 +141,7 @@ the life journal. The oldest turns compact first, with later updates batched.
 Creator chat also searches for matching older messages and eligible reading
 memories when the current topic supplies a query. It uses lexical search and,
 when configured, the local embedding model for memory matching. Recall stays
-within the selected life. The scripted provider acknowledges messages. Configure MLX or Basalt to enable direct
+within the selected life. The scripted provider acknowledges messages. Configure MLX, Basalt or Ollama to enable direct
 model-written replies to the creator.
 [Live creator chat setup](doc/creator-chat.md)
 
@@ -150,7 +151,7 @@ their own. `brave_search` finds public sources and `openai_fetch` returns a
 cited summary for an exact public URL. For full text, paste a public HTTPS URL
 into chat or say “Read this: <URL>.” `download_reading` extracts the text of
 public HTML or UTF-8 plain text into the life’s private library. It works with
-MLX or Basalt and requires no search API key. The daemon prints the available
+MLX, Basalt or Ollama and requires no search API key. The daemon prints the available
 web tools at startup. Use `/read <URL>` to request a full-text download directly,
 or `/search` and `/fetch` for search and summary.
 
@@ -265,31 +266,6 @@ Separately emitted local-model reasoning has a dedicated encrypted, audited,
 human-operator-only log. It is excluded from memory, subsequent prompts, ordinary
 logs, participant and observer views, exports and tool inputs. Authored reflections
 and explicit decision records are separate from that channel.
-
-## Delivery plan
-
-| Milestone                     | Scope                                                                                                                                                                          |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| M0 · Feasibility              | Small async Rust workspace, immutable policy tests, validated seeds, test clock, scripted inference, isolated Grafeo persistence/vector probes and an opt-in checkpoint probe. |
-| M1 · Continuity               | Daemon, lifecycle controls, policy enforcement, isolated journals, scoped HTTP/events and basic TUI.                                                                           |
-| M2 · Initiative               | Unattended decisions, subjective time, sleep interruption, mood, drives, fading recall and goals. First useful product.                                                        |
-| M3 · Identity and graph       | Sleep reviews, dreams, self-image, graph projection, hybrid retrieval and historical inspection.                                                                               |
-| M4 · Social life              | Snapshot sharing, attachment, introductions, agent participants, proactive contact and boundaries.                                                                             |
-| M5 · Exploration and creation | OKF, Brave Search, source controls, creative revisions and capability requests.                                                                                                |
-| M6 · Evaluation               | Replay, paired experiments, unattended runs, backup/restore and an operating report.                                                                                           |
-
-The experimental release includes M0–M6. Each milestone needs a runnable
-demonstration, automated checks and measured results. CI must run without Apple
-hardware, model weights or live API keys; real inference and search are opt-in
-integration runs. The PRD defines the full invariant suite and paired experiment.
-A working engine with no detectable behavioral effect is a valid, inconclusive
-experimental result.
-
-Multi-host scheduling, public network access, training, arbitrary plugins,
-external messaging, self-installing tools and a graphical desktop client are
-outside the first release. Creative output starts with text; visual appreciation
-depends on validated image input. Retention, mortality awareness and eventual
-purge semantics remain open decisions in the PRD.
 
 ## Structure
 
