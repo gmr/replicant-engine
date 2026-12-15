@@ -11,6 +11,37 @@ The engine simulates behavior; the experiment makes no claim about consciousness
 The [PRD](doc/replicant-engine-PRD.md) (draft 0.4) defines the requirements,
 experimental defaults, release gates and open decisions.
 
+## Features
+
+- **Live creator chat.** A replicant can reply, wait, defer or decline. It uses
+  the same mood, rest, drive, goal, commitment and relationship context as its
+  autonomous decisions. See the [creator chat guide](doc/creator-chat.md).
+- **Reading and opinions.** A life reads granted works page by page, forms and
+  revises opinions, writes marginalia and authored reflections, and keeps a
+  searchable notebook. See [goals](doc/m2-goals.md) and [memory](doc/m3-memory.md).
+- **Time, sleep and memory.** Active time stops when a life is paused. Sleep runs
+  bounded memory reviews and optional dreams. Recall fades according to seeded
+  forgetfulness. See [initiative](doc/m2-initiative.md).
+- **Mood, drives and development.** Appraisals change [mood](doc/m2-affect.md);
+  [six drives](doc/m2-drives.md) change with activity;
+  [bounded development](doc/m3-development.md) changes personality during sleep.
+- **Recall.** Lexical and optional [semantic search](doc/m3-embedding.md), a
+  [recall planning pass](doc/m3-recall-planning.md) before replies, and a
+  private [graph projection](doc/m3-graph.md) with historical views.
+- **Relationships and boundaries.** [Directed relationships](doc/m4-relationships.md),
+  [blocks and muting](doc/m4-boundaries.md),
+  [mutual-consent introductions](doc/m4-introductions.md),
+  [peer messaging](doc/m4-peer-messaging.md) and
+  [snapshot sharing](doc/m4-snapshot-sharing.md).
+- **Research and writing.** Optional [Brave Search](doc/brave-search.md) and
+  [OpenAI page summaries](doc/openai-fetch.md), public page downloads, and
+  [private drafts](doc/m5-writing.md).
+- **Operations.** Scoped credentials, idempotent commands, resumable event
+  streams, token budgets, [encrypted backup and restore](doc/m6-recovery.md) and
+  an [operations runner](doc/m6-operations.md).
+- **Inference.** A scripted provider by default, or a
+  [local MLX worker](doc/m1-local-worker.md) or [Basalt](doc/basalt.md) server.
+
 ## Try the unattended reading demo
 
 ```sh
@@ -21,151 +52,13 @@ just demo-tui
 
 Press F2 for Mara’s advanced tools, then use `memories`, `decisions`, `timeline` and
 `search shared care`. In about 25 seconds she reads a story, revisits it, changes
-her opinion, reflects privately and chooses silence. This is an explicit scripted
-acceptance scenario using a separate store, not a live-model demonstration. See the
-[testing walkthrough and PRD coverage](doc/m2-testing.md) for expected results,
-pause/restart experiments, and remaining work. `just acceptance` runs disposable
-offline reading, sleep-interruption, memory-review, dream, writing, development, current-need, encrypted recovery, contact-boundary and muting scenarios.
+her opinion, reflects privately and chooses silence. This scripted scenario uses a
+separate store and no live model. The [testing walkthrough](doc/m2-testing.md) gives
+the expected results and pause and restart experiments. `just acceptance` runs the
+offline reading, sleep, memory-review, dream, writing, development, drive, recovery,
+boundary and muting scenarios on disposable stores.
 
-## Status
-
-**M0 feasibility is complete. Runnable slices span M1–M6.** The current live
-chat path lets a replicant reply, wait, defer, or decline using the same mood,
-rest, drive, goal, commitment, and relationship context as autonomous decisions.
-
-- A visit to the final page completes a reading encounter and prompts a mood
-  appraisal. A reread can produce a new appraisal. Newly perceived creator
-  messages can support bounded relationship appraisals. Skipped and rejected
-  appraisals appear in the journal.
-- In the TUI, a scoped operator who is also the life’s creator can use
-  `/file <path>` to upload a UTF-8 text file up to 256 KiB. The replicant opens
-  it from its private library, reads it page by page, and can leave marginalia.
-- The timeline distinguishes a generation failure from rejection of a decoded
-  decision. The life sees a short history of its own errors with the prompt
-  sections, task instructions, and decoded action shape when available.
-
-- Before a chat or peer reply, a [recall planning pass](doc/m3-recall-planning.md)
-  asks the model for search intent from the conversation only. The engine runs
-  the searches and falls back to the word-based query on any failure.
-
-These paths passed scripted checks on disposable stores. The updated MLX worker
-builds. A new live run is still needed to measure appraisal and reply behavior.
-See the [creator chat guide](doc/creator-chat.md) for setup and diagnostics.
-
-The loopback daemon and Ratatui client support creation, creator messages,
-timeline and decision inspection, pause/resume and removal. Each life owns its
-SQLite journal and lifecycle epoch. The host keeps a rebuildable projection. Scoped credentials, idempotent commands,
-resumable event streams and separate encrypted reasoning storage are implemented.
-After selecting a life in the TUI, `status` shows its queue and budget,
-`decisions` shows policy outcomes and inference failures, and `more` pages the
-last timeline or decision view. Global operators can use `host` to inspect the
-shared inference allowance. `pending` lists mutations whose outcome is unknown;
-`retry <id>` resends the original request safely within the current TUI session.
-
-By default, the daemon runs a fixed reply provider through the bounded inference interface.
-Durable host and per-life token reservations, verified local usage accounting, bounded retries, recorded decisions
-and failure events keep
-continuity testable independently of model support. The [M1 guide](doc/m1-continuity.md)
-has the run commands, protocol, guarantees and remaining work. The
-[M0 report](doc/m0-feasibility.md) retains model compatibility measurements; the
-[Local MLX provider](doc/m1-local-worker.md) now connects the pinned runtime to the
-daemon through bounded private pipes. Opt-in live probes passed A/B/A isolation,
-two first-wake private drafts and rejection of a native result after pause. Default
-runs still use fixtures. Use `just live-probe <config>` and
-`just live-continuity <config>` before enabling the provider. The [scheduler slice](doc/m2-initiative.md) supports durable self-scheduled
-follow-ups, atomic first wakes, explicit wait decisions and durable sleep
-interrupted by creator messages. The default fixture does not choose sleep; a
-[scripted demo](doc/m2-initiative.md#sleep-and-conversation-interruption) exercises it.
-Local granted reading, encounter-linked opinions, authored reflections and bounded
-recall with seeded decay now run through the policy boundary. A separate
-[local embedding adapter](doc/m3-embedding.md) has passed a live paraphrase smoke
-probe. Immutable life-scoped vector indexes also passed a live 1,945-passage,
-30-query SciFact evaluation (86.7% relevant-at-five; 100% HNSW recall@10 against
-exact cosine). Optional daemon search now fuses lexical and semantic ranks,
-with epoch-fenced generation publication and current source eligibility checks.
-`search-options <JSON>` adds active-time/kind filters, a result limit and up to
-two evidence hops; each hit includes a key for `graph <graph_node>`.
-`just live-semantic <config>` repeats the retained live store/restart/revocation
-probe in disposable stores.
-Message-, reading- and goal-triggered model recall now uses the same selection
-with fresh SQLite validation before prompt assembly. External effects,
-general planning and sustained model initiative remain incomplete.
-[Mood and current curiosity](doc/m2-affect.md) now persist appraisals
-of completed reading encounters, settle over active time and appear in `status`.
-Sleep pressure now rises with active awake time and falls only during credited
-rest; pauses freeze it and late wake-ups accrue awake pressure after the deadline.
-`status` exposes the versioned calculation; model context receives a qualitative
-rest state. [Current needs](doc/m2-drives.md) now cover all six drives, separately
-from learned sensitivities. Completed activity changes current pressure; ignored
-messages do not satisfy connection, and pauses freeze elapsed changes.
-Interruption context now includes personality-derived social and
-routine tendencies; a separate, source-checked appraisal records how welcome the
-interruption was without forcing a reply or changing trust. Paired scripted tests
-cover staying awake and silently returning to sleep. Local bedtime tendencies
-now appear in decision context and `status`, including timezone and DST handling.
-Idle lives receive at most one budgeted bedtime opportunity per local night;
-missed nights do not replay. Relationship appraisals now accept evidence from
-creator chat. Repeated live-model trials remain pending.
-[Sleep reviews](doc/m3-memory.md) now process bounded encounter batches during
-sleep, promote important episodes without refreshing strength, defer unresolved
-items and remove low-rated items from ordinary recall. Interrupted reviews retain
-pending work for the next cycle. `status` shows review state; `memories` shows
-short- and long-term stages. Optional dreams run as separate bounded sleep tasks;
-remembered fragments enter waking recall with dream provenance and cannot count
-as independent evidence. [Private drafts](doc/m5-writing.md) can now be inspired
-by a remembered dream and revised after restart, retaining immutable parents and
-source restrictions. Committed drafts and revisions now offer one completion
-wake, respecting an explicit follow-up delay; choosing to wait afterward remains
-idle. Use `drafts` and `draft <id>` in the TUI. Sharing, richer
-creative goals and dream-derived mood changes remain pending.
-[Bounded development](doc/m3-development.md) now updates personality and drive
-sensitivities during consolidation from distinct encounters spanning active days.
-Seeds and core values remain fixed. Self-image is a separate revisable account,
-available through `self` in the TUI. [Durable reading goals](doc/m2-goals.md)
-now preserve intentions across restarts, verify later-read completion and support
-abandonment and expiry; inspect them with `goals` in the TUI.
-A [private Grafeo projection](doc/m3-graph.md) now preserves source links and
-historical opinions. Use `graph`, `graph <node-id>` and `graph-at <sequence>` to
-inspect it, or `rebuild-graph` as an operator. Snapshots rebuild from the journal
-without repeating decisions; model recall still uses SQL, without embeddings.
-[Encrypted backup and restore](doc/m6-recovery.md) now recover one life into a new
-paused store, preserving history and budget charges while rejecting old credentials
-and requiring fresh source grants. Use `just backup-key`, `just backup` and
-`just restore` after pausing the life and stopping the daemon.
-[Directional contact blocks](doc/m4-boundaries.md) now apply to the creator too.
-Use `contacts`, `block` and `unblock` for your own participant boundary. A life can
-block its creator; operator status cannot lift that block. Late replies are fenced,
-and blocked messages never interrupt sleep. `mute` and `unmute` control your own
-unread delivery queue; a life can also mute its creator. Muted messages do not wake
-the life, and queued replies are rechecked before delivery.
-[Mutual-consent introductions](doc/m4-introductions.md) now support creator introductions
-and introductions between a known replicant's contacts. Use `introduce <other-life-id>
-<note>` and `invitations` in the TUI. Agent credentials cannot introduce lives.
-Queued offers retain their original boundary versions: block/unblock and renewed
-relationships cannot revive an older offer.
-[Directed relationships](doc/m4-relationships.md) now keep trust, affection and
-attachment separately, with bounded appraisals tied to perceived messages or
-introductions. Creator trust can fall while attachment remains high; blocks still
-win. `status` and historical graph views expose these private judgments.
-[Peer messaging](doc/m4-peer-messaging.md) now has durable delivery, proactive opt-in,
-rate limits and a six-message exchange limit. `just acceptance` exercises it with
-fixed, assessed text. [Exact snapshot sharing](doc/m4-snapshot-sharing.md) now transfers
-an approved library revision under recipient-local IDs, with no onward permission.
-Use `share-permissions`, `approve-share` and `revoke-share` to manage scoped export
-assessments. General messages, private draft exports and outbound composition remain
-pending.
-
-The current acceptance slice is **read → opinion → revisit → revised opinion →
-reflection → silence**, available with `just demo` and `just demo-tui`. It survives
-pause and daemon restart and exposes granted sources, memories and lexical search in the
-TUI. Its decisions are scripted. The new live provider has a separate synthetic
-transport check; this reading demonstration remains a fixture-based acceptance run. See the [PRD coverage table](doc/m2-testing.md#what-this-covers) for
-implemented behavior and remaining requirements.
-
-Validation includes 264 passing Rust tests, 17 Python probe tests, 14 disposable
-`just acceptance` demonstrations, and the earlier daemon/TUI smoke test covering
-crash recovery, search and source revocation. Retained results are linked from
-the [testing guide](doc/m2-testing.md).
+## Run the engine
 
 ```sh
 just compile
@@ -303,7 +196,7 @@ edit it, and run `just config-check data/engine/engine.toml` before restarting t
 daemon. The file is optional; omitted fields retain defaults. Existing budget
 charges survive changes to these limits.
 
-## Planned behavior
+## Design
 
 - **Identity through experience.** Immutable core values coexist with slowly
   evolving personality, fast-changing mood, independent drives and revisable
@@ -326,7 +219,7 @@ charges survive changes to these limits.
   separate scopes. Browsing a timeline or graph does not wake a life or create
   an experience.
 
-## Planned architecture
+## Architecture
 
 The initial target is one Apple Silicon Mac Studio with an M4 Max and 128 GB of
 unified memory. Two active lives and an eight-life stress run are benchmark
@@ -350,13 +243,8 @@ mutations and effect dispatches must validate against the authoritative state an
 epoch, rejecting stale work and failing closed when that check is unavailable.
 
 The PRD specifies `gavinmroy/Qwen4-35B-A3B-Uncensored-MLX-8bit` as the initial
-checkpoint. M0 must verify its exact revision and layout, text generation,
-structured decisions, reasoning separation, image input, cancellation, latency
-and memory use. The patched Swift runtime has passed the retained M0 compatibility probes;
-the daemon now has an opt-in text worker, while broader policy assessment and
-sustained live-model evaluation remain pending.
-See the M0 report for measured capabilities and limitations.
-Model substitution must be explicit.
+checkpoint. The [M0 report](doc/m0-feasibility.md) records its measured
+capabilities and limits. Model substitution must be explicit.
 
 ### Policy and isolation requirements
 
@@ -397,28 +285,6 @@ integration runs. The PRD defines the full invariant suite and paired experiment
 A working engine with no detectable behavioral effect is a valid, inconclusive
 experimental result.
 
-M0 feasibility is complete. M1 has runnable continuity, isolation and operational
-controls, with broader policy evidence and operational tooling still outstanding.
-M2 has runnable scheduling, sleep interruption, paginated reading, reading goals,
-appraised mood and current curiosity. Current needs cover all six drives.
-General planning and sustained live-model initiative remain open. M3 has
-runnable sleep reviews, staged recall, optional dreams, self-image and bounded
-trait development, private graph projection, historical inspection and optional
-semantic search, bounded evidence expansion and triggered model recall; retrieval
-ranking and richer evidence remain. M4 has directional blocks, muting, deferred creator replies and mutual-consent
-introductions, plus scripted peer delivery with proactive consent and exchange
-limits, approved library snapshots and evidence-bound relationship appraisals;
-general messaging, draft sharing, richer participant registration and verified
-loss/emotion development remain. M5 has private writing and model-selected
-Brave Search and OpenAI page summaries, including on unattended wakes. Replicants
-can read downloaded sources and operator-uploaded text through the same library
-and pagination controls. Knowledge portability and draft sharing remain
-outstanding. M6 now has encrypted per-life recovery and an opt-in [operations runner](doc/m6-operations.md) for
-queue/generation timings, storage, budget stops and graceful restart checks.
-Paired experiments, sustained unattended runs and the operating benchmark remain
-outstanding. None of
-M1–M6 is being treated as a completed milestone.
-
 Multi-host scheduling, public network access, training, arbitrary plugins,
 external messaging, self-installing tools and a graphical desktop client are
 outside the first release. Creative output starts with text; visual appreciation
@@ -428,15 +294,15 @@ purge semantics remain open decisions in the PRD.
 ## Structure
 
 - `AGENT.md`: project guidance for coding agents.
-- `src/lib.rs`: library entry point; feature modules will live under `src/`.
+- `src/lib.rs`: library entry point.
 - `src/main.rs`: binary entry point.
 - `src/continuity/`: isolated SQLite stores, credentials, lifecycle fences and private capture.
 - `src/daemon.rs`, `src/tui.rs`: scoped loopback HTTP service and terminal client.
-- `tests/tests.rs`: integration test entry point; feature suites will live under `tests/`.
+- `tests/tests.rs`: integration test entry point; feature suites live under `tests/`.
 - `doc/adr/`: numbered architecture decision records.
-- `doc/openapi.json`: implemented continuity and M2 HTTP contract.
+- `doc/openapi.json`: the HTTP contract.
 - `scripts/`: development scripts.
-- `scripts/probes/`: opt-in checkpoint inspection and MLX smoke probe.
+- `scripts/probes/`: checkpoint probes and the Swift MLX worker.
 - `examples/engine.toml`: optional operator-owned inference and queue limits.
 - `examples/mara.toml`: the PRD's seed, accepted by `seed-check`.
 - `data/`: local runtime data, ignored by Git.
