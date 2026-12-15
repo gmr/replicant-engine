@@ -66,6 +66,7 @@ impl Provider for ReadingProvider {
             action: Action::Wait {},
             note: String::new(),
             next_wake_seconds: None,
+            relationship_dropped: None,
         };
         if context.get("message").is_some() {
             decision = inference::fixture_decision(

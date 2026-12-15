@@ -78,9 +78,12 @@ impl Store {
             )
             .await?;
         } else if decision.relationship.is_some()
+            || decision.relationship_dropped.is_some()
             || social.as_array().is_some_and(|items| !items.is_empty())
         {
-            let reason = if !allowed {
+            let reason = if decision.relationship_dropped.is_some() {
+                Some("invalid_appraisal_shape")
+            } else if !allowed {
                 Some("action_denied_by_policy")
             } else if abort {
                 Some("decision_rejected")
@@ -95,7 +98,7 @@ impl Store {
                     "relationship_appraisal_skipped",
                     "observer",
                     receipt,
-                    json!({"reason":reason}),
+                    json!({"reason":reason, "decode_reason":decision.relationship_dropped}),
                 )
                 .await?;
             }

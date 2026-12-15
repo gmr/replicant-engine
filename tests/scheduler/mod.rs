@@ -31,6 +31,7 @@ fn response(job: &Job, seconds: Option<u64>) -> Response {
             action: Action::Wait {},
             note: "private note".into(),
             next_wake_seconds: seconds,
+            relationship_dropped: None,
         },
         usage: Usage {
             input_tokens: 1,

@@ -23,6 +23,7 @@ fn response(job: &Job, action: Action) -> Response {
             action,
             note: "SECRET_PROVIDER_NOTE".into(),
             next_wake_seconds: None,
+            relationship_dropped: None,
             goal: None,
             appraisal: None,
             interruption: None,

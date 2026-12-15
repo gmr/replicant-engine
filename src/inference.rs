@@ -253,6 +253,10 @@ pub struct Decision {
     pub action: Action,
     pub note: String,
     pub next_wake_seconds: Option<u64>,
+    /// The safe decode code of an optional relationship appraisal that was
+    /// dropped because its shape was invalid. Never serialized.
+    #[serde(skip)]
+    pub relationship_dropped: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -427,9 +431,25 @@ pub fn decode_decision(text: &str) -> Result<Decision, InferenceError> {
 }
 
 /// Decode a JSON value into a decision, naming the failing schema path.
-pub fn decision_from_value(value: serde_json::Value) -> Result<Decision, InferenceError> {
-    let decision: Decision = serde_path_to_error::deserialize(value)
-        .map_err(|error| InferenceError::DecodeFailed(schema_reason(&error)))?;
+pub fn decision_from_value(mut value: serde_json::Value) -> Result<Decision, InferenceError> {
+    let decode = |value: &serde_json::Value| {
+        serde_path_to_error::deserialize::<_, Decision>(value)
+            .map_err(|error| schema_reason(&error))
+    };
+    let decision = match decode(&value) {
+        Ok(decision) => decision,
+        // A malformed optional relationship appraisal must not discard the
+        // rest of the decision. Drop it, keep the safe code, decode again.
+        Err(code) if code.contains(":decision.relationship") => {
+            if let Some(object) = value.as_object_mut() {
+                object.remove("relationship");
+            }
+            let mut decision = decode(&value).map_err(InferenceError::DecodeFailed)?;
+            decision.relationship_dropped = Some(code);
+            decision
+        }
+        Err(code) => return Err(InferenceError::DecodeFailed(code)),
+    };
     if !decision.note.is_empty() {
         return Err(InferenceError::DecodeFailed("note_not_empty".into()));
     }
@@ -625,6 +645,7 @@ pub fn fixture_decision(recipient: &str) -> Decision {
         },
         note: String::new(),
         next_wake_seconds: None,
+        relationship_dropped: None,
     }
 }
 
@@ -680,6 +701,7 @@ impl Provider for FixtureProvider {
                 action: Action::Wait {},
                 note: String::new(),
                 next_wake_seconds: None,
+                relationship_dropped: None,
             }
         } else {
             fixture_decision(creator)
@@ -739,6 +761,37 @@ mod tests {
         assert!(long.truncated);
     }
 
+    #[test]
+    fn malformed_relationship_appraisal_is_dropped_not_fatal() {
+        let decision = decode_decision(
+            r#"{"relationship":{"participant_id":"p","trust_delta":0,"affection_delta":0,"attachment_delta":0,"reason":"SECRET"},"action":{"kind":"wait"},"note":"","next_wake_seconds":null}"#,
+        )
+        .unwrap();
+        assert!(decision.relationship.is_none());
+        assert_eq!(
+            decision.relationship_dropped.as_deref(),
+            Some("missing_field:decision.relationship.evidence")
+        );
+        assert!(
+            !serde_json::to_string(&decision)
+                .unwrap()
+                .contains("dropped")
+        );
+        let unknown = decode_decision(
+            r#"{"relationship":{"participant_id":"p","evidence":{"kind":"message","receipt_id":"r","secret_x":1},"trust_delta":0,"affection_delta":0,"attachment_delta":0,"reason":"r"},"action":{"kind":"wait"},"note":"","next_wake_seconds":null}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            unknown.relationship_dropped.as_deref(),
+            Some("unknown_field:decision.relationship.evidence")
+        );
+        // Other fields still fail the whole decision.
+        assert_eq!(
+            code(r#"{"relationship":{},"action":{"kind":"wait"},"next_wake_seconds":null}"#),
+            "missing_field:decision.note"
+        );
+    }
+
     fn code(text: &str) -> String {
         match decode_decision(text) {
             Err(InferenceError::DecodeFailed(code)) => code,
@@ -766,10 +819,6 @@ mod tests {
             (
                 r#"{"appraisal":{"encounter_id":"e","valence_impulse":0,"arousal_impulse":0,"curiosity_delta":0,"secret_why":"x"},"action":{"kind":"wait"},"note":"","next_wake_seconds":null}"#,
                 "unknown_field:decision.appraisal",
-            ),
-            (
-                r#"{"relationship":{"participant_id":"p","evidence":{"kind":"message","receipt_id":"r","secret_x":1},"trust_delta":0,"affection_delta":0,"attachment_delta":0,"reason":"r"},"action":{"kind":"wait"},"note":"","next_wake_seconds":null}"#,
-                "unknown_field:decision.relationship.evidence",
             ),
             (
                 r#"{"action":{"kind":"wait"}}"#,

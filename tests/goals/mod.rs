@@ -42,6 +42,7 @@ fn response(job: &Job, action: Action, goal: Option<GoalChange>, wake: Option<u6
             dream: None,
             note: String::new(),
             next_wake_seconds: wake,
+            relationship_dropped: None,
         },
         usage: Usage {
             input_tokens: 1,

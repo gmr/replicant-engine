@@ -211,9 +211,10 @@ impl TimelineEntry {
             ),
             "inference_failed" => {
                 // Reason codes name engine fields only, never model output.
+                // The error text already names a decode code; do not repeat it.
                 let code = [text("rejection_code"), text("decode_reason")]
                     .into_iter()
-                    .find(|code| !code.is_empty())
+                    .find(|code| !code.is_empty() && !text("error").contains(code))
                     .map(|code| match text("rejection_field") {
                         "" => format!(" [{code}]"),
                         field => format!(" [{code} at {field}]"),
@@ -572,7 +573,8 @@ mod tests {
                 "decode_reason":"code_fence","retry_scheduled":true,"task":"waking_decision"}}),
             None,
         );
-        assert!(undecodable.content.contains("[code_fence]"));
+        assert!(undecodable.content.contains("(code_fence)"));
+        assert!(!undecodable.content.contains("[code_fence]"));
         assert!(undecodable.content.ends_with("Retry scheduled"));
         assert!(undecodable.attempt.is_none() && undecodable.decision.is_none());
         let stored = TimelineEntry::from_event(

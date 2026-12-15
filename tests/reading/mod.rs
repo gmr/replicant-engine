@@ -43,6 +43,7 @@ fn response(job: &Job, action: Action) -> Response {
             action,
             note: "PRIVATE_PROVIDER_NOTE".into(),
             next_wake_seconds: None,
+            relationship_dropped: None,
         },
         usage: Usage {
             input_tokens: 1,

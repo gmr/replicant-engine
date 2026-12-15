@@ -35,6 +35,7 @@ fn response(job: &Job, action: Action, appraisal: Option<Appraisal>) -> Response
             dream: None,
             note: String::new(),
             next_wake_seconds: None,
+            relationship_dropped: None,
         },
         usage: Usage {
             input_tokens: 1,

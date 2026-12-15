@@ -29,6 +29,7 @@ fn response(job: &Job, action: Action) -> Response {
             action,
             note: String::new(),
             next_wake_seconds: None,
+            relationship_dropped: None,
         },
         usage: Usage {
             input_tokens: 1,
