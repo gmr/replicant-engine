@@ -95,6 +95,20 @@ impl App {
             if let Ok(provider) = crate::basalt::Basalt::new(config) {
                 self.worker_with_provider(provider).await;
             }
+        } else if let Some(config) = self.store.ollama() {
+            let Ok(provider) = crate::ollama::Ollama::new(config) else {
+                return;
+            };
+            // A missing model or changed digest is a configuration error: never
+            // fall back to the fixture or to another model.
+            if provider.verify().await.is_err() {
+                println!(
+                    "replicant-engine: ollama model or digest not found on the server; no inference will run"
+                );
+                return;
+            }
+            println!("replicant-engine: ollama model verified");
+            self.worker_with_provider(provider).await;
         } else if let Some(config) = self.store.local_worker() {
             // Configuration was validated before opening the store. A failed worker
             // is surfaced through durable inference failures, never a fixture fallback.

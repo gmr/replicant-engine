@@ -40,7 +40,8 @@
                         "scripted-fixture",
                         "scripted-reading-demo",
                         "local-worker",
-                        "basalt"
+                        "basalt",
+                        "ollama"
                       ]
                     }
                   }

@@ -288,6 +288,12 @@ pub struct RejectedOutput {
 }
 
 impl ReasoningSegment {
+    pub(crate) fn new(text: &str, truncated: bool) -> Self {
+        Self {
+            text: text.to_owned(),
+            truncated,
+        }
+    }
     pub fn text(&self) -> &str {
         &self.text
     }
@@ -374,6 +380,32 @@ pub fn strip_code_fence(text: &str) -> &str {
         return text;
     }
     inner.trim()
+}
+
+/// Decode an HTTP provider's answer. On failure, fill `rejected` (present
+/// only when the engine asked for capture) with the raw answer and reasoning.
+pub(crate) fn decode_answer(
+    content: &str,
+    reasoning: Option<&ReasoningSegment>,
+    rejected: Option<&mut Option<RejectedOutput>>,
+) -> Result<Decision, InferenceError> {
+    decode_decision(content)
+        .and_then(|decision| {
+            let text =
+                serde_json::to_string(&decision).map_err(|_| InferenceError::InvalidDecision)?;
+            if text.contains("<think>") || text.contains("</think>") {
+                return Err(InferenceError::DecodeFailed("think_tag".into()));
+            }
+            Ok(decision)
+        })
+        .inspect_err(|_| {
+            if let Some(slot) = rejected {
+                *slot = Some(RejectedOutput {
+                    answer: capped_output(content, false),
+                    reasoning: reasoning.cloned(),
+                });
+            }
+        })
 }
 
 /// Decode model text into a decision, with a safe reason on failure.

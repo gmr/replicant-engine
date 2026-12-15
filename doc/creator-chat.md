@@ -2,8 +2,8 @@
 
 Configure one generation provider in the store's `engine.toml`.
 For local Qwen4, use the example worker configuration with absolute paths.
-For remote generation, configure Basalt instead.
-[Local worker setup](m1-local-worker.md) · [Basalt setup](basalt.md)
+For a remote or separately managed server, configure Basalt or Ollama instead.
+[Local worker setup](m1-local-worker.md) · [Basalt setup](basalt.md) · [Ollama setup](ollama.md)
 
 Validate with `just config-check data/engine/engine.toml`. Restart `just daemon`
 and open `just tui` with the creator credential. Type directly in the composer

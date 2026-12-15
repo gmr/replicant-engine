@@ -761,7 +761,12 @@ impl Store {
         self.config.reasoning.capture_rejected_decision
     }
     fn creator_chat_enabled(&self) -> bool {
-        self.config.local_worker.is_some() || self.config.basalt.is_some()
+        self.config.local_worker.is_some()
+            || self.config.basalt.is_some()
+            || self.config.ollama.is_some()
+    }
+    pub fn ollama(&self) -> Option<crate::ollama::OllamaConfig> {
+        self.config.ollama.clone()
     }
     pub fn basalt(&self) -> Option<crate::basalt::BasaltConfig> {
         self.config.basalt.clone()
@@ -769,6 +774,8 @@ impl Store {
     pub fn provider_name(&self) -> &'static str {
         if self.config.basalt.is_some() {
             "basalt"
+        } else if self.config.ollama.is_some() {
+            "ollama"
         } else if self.config.local_worker.is_some() {
             "local-worker"
         } else {
@@ -778,6 +785,8 @@ impl Store {
     fn inference_identity(&self) -> (&str, &str, &str) {
         if let Some(b) = &self.config.basalt {
             (&b.model, &b.revision, crate::basalt::TEMPLATE_VERSION)
+        } else if let Some(o) = &self.config.ollama {
+            (&o.model, &o.revision, crate::ollama::TEMPLATE_VERSION)
         } else if let Some(w) = &self.config.local_worker {
             (&w.model, &w.revision, crate::local_worker::TEMPLATE_VERSION)
         } else {
@@ -785,7 +794,7 @@ impl Store {
         }
     }
     pub(super) fn token_unit(&self) -> &'static str {
-        if self.config.basalt.is_some() {
+        if self.config.basalt.is_some() || self.config.ollama.is_some() {
             "server_reported_tokens"
         } else if self.config.local_worker.is_some() {
             "checkpoint_tokens"

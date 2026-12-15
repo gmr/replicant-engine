@@ -25,6 +25,7 @@ pub mod vector_index;
 pub mod evaluation;
 
 pub mod basalt;
+pub mod ollama;
 
 mod brave;
 

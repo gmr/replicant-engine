@@ -1,0 +1,16 @@
+context_tokens = 16384
+max_output_tokens = 512
+timeout_ms = 120000
+
+[ollama]
+address = "127.0.0.1:11434"
+# Use the NAME and a prefix of the ID (12 or more hex digits) from `ollama list`.
+model = "your-model:tag"
+revision = "0123456789ab"
+# Ask a thinking model to think; the engine keeps it as private reasoning.
+# thinking = true
+
+# Operator opt-in: keep encrypted, audited model output of attempts that
+# did not commit. Read only with the reasoning grant. Off by default.
+# [reasoning]
+# capture_rejected_decision = true

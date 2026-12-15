@@ -41,3 +41,4 @@ mod evaluation;
 mod tui;
 
 mod basalt;
+mod ollama;

@@ -53,22 +53,8 @@ impl Basalt {
         let (content, usage) = self
             .complete(body, profile.context_tokens, profile.max_output_tokens)
             .await?;
-        let decision = crate::inference::decode_decision(&content)
-            .and_then(|decision| {
-                let text = serde_json::to_string(&decision).map_err(|_| Error::InvalidDecision)?;
-                if text.contains("<think>") || text.contains("</think>") {
-                    return Err(Error::DecodeFailed("think_tag".into()));
-                }
-                Ok(decision)
-            })
-            .inspect_err(|_| {
-                if let Some(slot) = rejected {
-                    *slot = Some(RejectedOutput {
-                        answer: crate::inference::capped_output(&content, false),
-                        reasoning: None,
-                    });
-                }
-            })?;
+        let decision = crate::inference::decode_answer(&content, None, rejected)?;
+
         Ok(Response {
             life_id: r.life_id,
             epoch: r.epoch,

@@ -17,6 +17,7 @@ pub struct EngineConfig {
     #[serde(skip_serializing, deserialize_with = "ignore_retired_review")]
     pub creator_chat_review: (),
     pub basalt: Option<crate::basalt::BasaltConfig>,
+    pub ollama: Option<crate::ollama::OllamaConfig>,
     pub local_worker: Option<crate::local_worker::WorkerLaunch>,
     pub context_tokens: usize,
     pub max_output_tokens: usize,
@@ -128,6 +129,7 @@ impl Default for EngineConfig {
             reasoning: ReasoningConfig::default(),
             creator_chat_review: (),
             basalt: None,
+            ollama: None,
             local_worker: None,
             context_tokens: 32768,
             max_output_tokens: 1024,
@@ -164,6 +166,10 @@ pub enum ConfigError {
         "basalt requires a loopback socket, model and revision and cannot coexist with local_worker"
     )]
     Basalt,
+    #[error(
+        "ollama requires a loopback socket, model and a 12 to 64 digit hex digest revision and cannot coexist with basalt or local_worker"
+    )]
+    Ollama,
     #[error("invalid local embedding worker configuration")]
     Embedding,
     #[error("timeout_ms must be between 1 and 300000")]
@@ -257,6 +263,11 @@ impl EngineConfig {
             && (self.local_worker.is_some() || !config.valid())
         {
             return Err(ConfigError::Basalt);
+        }
+        if let Some(config) = &self.ollama
+            && (self.local_worker.is_some() || self.basalt.is_some() || !config.valid())
+        {
+            return Err(ConfigError::Ollama);
         }
         if self
             .embedding
