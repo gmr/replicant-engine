@@ -1006,7 +1006,7 @@ mod tests {
         }
         // Idle, but no turn is due yet.
         assert!(store.claim().await.unwrap().is_none());
-        clock.advance(Duration::from_secs(600));
+        clock.advance(Duration::from_secs(120));
         let wake = store.claim().await.unwrap().unwrap();
         let request = store.inference_request(&wake).await.unwrap();
         let prompt: Value = serde_json::from_str(&request.prompt).unwrap();
@@ -1027,10 +1027,19 @@ mod tests {
             .finish_response(&wake, choose(&wake, request, close).await)
             .await
             .unwrap();
-        // The low one waits for its own 4 hour interval.
-        clock.advance(Duration::from_secs(3600));
-        assert!(store.claim().await.unwrap().is_none());
-        clock.advance(Duration::from_secs(4 * 3600));
+        // The low one waits for its own 1 hour interval. Meanwhile the life is
+        // not left idle: an idle wake comes after 5 minutes without input.
+        clock.advance(Duration::from_secs(1800));
+        let idle = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&idle).await.unwrap();
+        let prompt: Value = serde_json::from_str(&request.prompt).unwrap();
+        assert_eq!(prompt["wake"]["kind"], "idle");
+        assert!(prompt.get("agenda_focus").is_none());
+        store
+            .finish_response(&idle, choose(&idle, request, Action::Wait {}).await)
+            .await
+            .unwrap();
+        clock.advance(Duration::from_secs(1800));
         let wake = store.claim().await.unwrap().unwrap();
         let prompt: Value =
             serde_json::from_str(&store.inference_request(&wake).await.unwrap().prompt).unwrap();

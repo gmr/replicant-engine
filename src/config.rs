@@ -27,6 +27,9 @@ pub struct EngineConfig {
     pub max_pending_inputs: usize,
     pub life_tokens_per_active_hour: i64,
     pub host_tokens_per_wall_hour: i64,
+    /// Wake an awake, idle life after this much active time without any
+    /// queued work. 0 turns idle wakes off.
+    pub idle_wake_seconds: u64,
 }
 /// Limits for the conversation-memory review task. Omitted values use the
 /// main generation profile.
@@ -147,6 +150,7 @@ impl Default for EngineConfig {
             max_pending_inputs: 64,
             life_tokens_per_active_hour: 262144,
             host_tokens_per_wall_hour: 524288,
+            idle_wake_seconds: 300,
         }
     }
 }

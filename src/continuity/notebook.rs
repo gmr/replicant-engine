@@ -133,7 +133,7 @@ impl Store {
     /// Weighted time slicing over open commitments. When the life is awake
     /// and idle, wake it for the commitment whose turn is due first. A turn is
     /// due one interval after the commitment was last attended or created:
-    /// 10 minutes for high priority, 1 hour for normal and 4 hours for low.
+    /// 2 minutes for high priority, 30 minutes for normal and 1 hour for low.
     pub(super) async fn offer_agenda_wake(
         tx: &mut Transaction<'_, Sqlite>,
         life: &Life,
@@ -151,8 +151,8 @@ impl Store {
             "SELECT commitment_id, priority FROM (
                  SELECT c.commitment_id, c.rowid AS seq, COALESCE(a.priority,'normal') AS priority,
                         COALESCE(a.attended_active_ms, c.created_active_ms)
-                        + CASE COALESCE(a.priority,'normal') WHEN 'high' THEN 600000
-                              WHEN 'low' THEN 14400000 ELSE 3600000 END AS due_at
+                        + CASE COALESCE(a.priority,'normal') WHEN 'high' THEN 120000
+                              WHEN 'low' THEN 3600000 ELSE 1800000 END AS due_at
                  FROM conversation_commitments c LEFT JOIN commitment_agenda a USING (commitment_id)
                  WHERE c.closed_active_ms IS NULL)
              WHERE due_at <= ? ORDER BY due_at, seq LIMIT 1",
@@ -184,6 +184,34 @@ impl Store {
         Ok(true)
     }
 
+    /// Keep an awake life from sitting idle: when nothing is queued or
+    /// scheduled and no input arrived for `idle_ms` of active time, wake it.
+    pub(super) async fn offer_idle_wake(
+        tx: &mut Transaction<'_, Sqlite>,
+        life: &Life,
+        idle_ms: i64,
+    ) -> Result<bool> {
+        if idle_ms == 0 {
+            return Ok(false);
+        }
+        let idle: bool = sqlx::query_scalar(
+            "SELECT NOT EXISTS (SELECT 1 FROM unmuted_inbox WHERE job_status IN ('pending','processing'))
+                AND NOT EXISTS (SELECT 1 FROM scheduled_wakes)
+                AND COALESCE((SELECT MAX(enqueued_active_ms) FROM inbox_active_time), 0) + ? <= ?",
+        )
+        .bind(idle_ms)
+        .bind(life.active_ms)
+        .fetch_one(&mut **tx)
+        .await?;
+        if !idle {
+            return Ok(false);
+        }
+        let cause = Uuid::new_v4().to_string();
+        event(tx, "idle_offered", "observer", &cause, json!({})).await?;
+        Self::schedule_wake(tx, &cause, 0).await?;
+        Ok(true)
+    }
+
     /// The commitment an agenda wake is for, if it is still open.
     pub(super) async fn agenda_focus(
         tx: &mut Transaction<'_, Sqlite>,
@@ -204,7 +232,7 @@ impl Store {
             "commitment_id": id,
             "body": excerpt(&body, 512),
             "priority": priority,
-            "instructions": "This turn is for this open commitment. Take one concrete step toward it now, for example with notebook, read, create or reflect. If it is done or no longer wanted, close it with close_commitment. Change how often it gets a turn with revise_commitment and priority high (every 10 minutes), normal (hourly) or low (every 4 hours). Set next_wake_seconds to continue soon."
+            "instructions": "This turn is for this open commitment. Take one concrete step toward it now, for example with notebook, read, create or reflect. If it is done or no longer wanted, close it with close_commitment. Change how often it gets a turn with revise_commitment and priority high (every 2 minutes), normal (every 30 minutes) or low (hourly). Set next_wake_seconds to continue soon."
         })))
     }
 

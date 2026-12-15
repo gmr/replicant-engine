@@ -865,7 +865,14 @@ impl Store {
             if !asleep
                 && (self.offer_research_wake(&mut tx, &life).await?
                     || self.offer_creator_approach(&mut tx, &life).await?
-                    || Self::offer_agenda_wake(&mut tx, &life).await?)
+                    || Self::offer_agenda_wake(&mut tx, &life).await?
+                    || (self.creator_chat_enabled()
+                        && Self::offer_idle_wake(
+                            &mut tx,
+                            &life,
+                            (self.config.idle_wake_seconds * 1000) as i64,
+                        )
+                        .await?))
             {
                 tx.commit().await?;
                 tx = pool.begin().await?;

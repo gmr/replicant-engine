@@ -73,6 +73,15 @@ impl Store {
         if agenda {
             return Ok("agenda");
         }
+        let idle: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM events WHERE event_kind = 'idle_offered' AND cause_id = ?)",
+        )
+        .bind(cause)
+        .fetch_one(&mut **tx)
+        .await?;
+        if idle {
+            return Ok("idle");
+        }
         let sleep: Option<String> =
             sqlx::query_scalar("SELECT wake_reason FROM sleep_cycles WHERE cycle_id = ?")
                 .bind(cause)

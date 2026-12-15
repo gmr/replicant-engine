@@ -124,8 +124,10 @@ notebook operation records, revises, or closes a standing commitment. Open
 commitments stay available independently of the conversation summary and memory
 decay. Each commitment has a priority: high, normal (the default) or low. When
 the life is awake and idle, an agenda wake gives the commitment whose turn is
-due one turn of work. A turn is due 10 minutes (high), 1 hour (normal) or
-4 hours (low) after its last turn. Each decision describes current action and research-tool availability.
+due one turn of work. A turn is due 2 minutes (high), 30 minutes (normal) or
+1 hour (low) after its last turn. With a real model configured, an awake life
+is never left idle: after `idle_wake_seconds` (default 300) of active time with
+no input, it gets an idle wake. Set it to 0 to turn idle wakes off. Each decision describes current action and research-tool availability.
 
 With the daemon running, export the creator conversation as plain text:
 
