@@ -36,8 +36,9 @@ resume
 ```
 
 The selected role and actor appear in the header. Page Up/Down scroll the
-response. `timeline` starts from the beginning; `more` fetches the next bounded
-timeline or decision page. `remove` tombstones the selected life immediately;
+response. `timeline` and F5 open the live timeline. End follows new entries after
+scrolling back. Use `timeline all` to start at the beginning and `more` to fetch
+the next bounded history or decision page. `remove` tombstones the selected life immediately;
 it cannot be resumed.
 Escape or `quit` closes the client without stopping the daemon. Ctrl-C stops the
 daemon. The data directory lock prevents a second writer process.

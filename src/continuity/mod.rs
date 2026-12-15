@@ -1220,7 +1220,7 @@ impl Store {
             },
         }
     }
-    /// Retry transient failures with durable active-time backoff; withhold raw output.
+    /// Retry transient failures and give malformed creator replies one recovery attempt.
     pub async fn fail_inference(
         &self,
         job: &Job,
@@ -1255,7 +1255,14 @@ impl Store {
             crate::inference::InferenceError::Timeout
                 | crate::inference::InferenceError::Unavailable
         );
-        let retry = (transient || review.is_some())
+        let retry_creator_decision = failures == 1
+            && matches!(error, crate::inference::InferenceError::InvalidDecision)
+            && self.creator_chat_enabled()
+            && (chat::creator_turn(&mut tx, &life, &job.receipt_id).await?
+                || Self::deferred_creator_source(&mut tx, &job.receipt_id)
+                    .await?
+                    .is_some());
+        let retry = (transient || review.is_some() || retry_creator_decision)
             && failures < i64::from(self.config.max_inference_attempts);
         if !retry && let Some((_, through)) = review {
             Self::advance_conversation_review(&mut tx, through).await?;

@@ -574,6 +574,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn malformed_creator_generation_gets_one_retry_with_failure_context() {
+        use crate::inference::InferenceError;
+        let (_dir, store, clock, id) = fixture(4194304).await;
+        let receipt = say(&store, &id, "malformed", "Could you answer my question?").await;
+        let first = store.claim().await.unwrap().unwrap();
+        assert_eq!(first.receipt_id, receipt);
+        store
+            .fail_inference(&first, &InferenceError::InvalidDecision)
+            .await
+            .unwrap();
+        assert!(store.claim().await.unwrap().is_none());
+        clock.advance(Duration::from_secs(10));
+        let retry = store.claim().await.unwrap().unwrap();
+        assert_eq!(retry.receipt_id, receipt);
+        let prompt: Value =
+            serde_json::from_str(&store.inference_request(&retry).await.unwrap().prompt).unwrap();
+        assert_eq!(prompt["message"], "Could you answer my question?");
+        assert_eq!(
+            prompt["recent_inference_errors"][0]["retry_scheduled"],
+            true
+        );
+        store
+            .fail_inference(&retry, &InferenceError::InvalidDecision)
+            .await
+            .unwrap();
+        clock.advance(Duration::from_secs(60));
+        assert!(store.claim().await.unwrap().is_none());
+        let events = store.events(&owner(), &id, 0).await.unwrap();
+        let failures: Vec<_> = events
+            .iter()
+            .filter(|event| event.kind == "inference_failed")
+            .collect();
+        assert_eq!(failures.len(), 2);
+        assert_eq!(failures[1].payload["retry_scheduled"], false);
+    }
+
+    #[tokio::test]
     async fn stale_reply_is_discarded_and_three_messages_get_one_reply() {
         let (_dir, store, _clock, id) = fixture(4194304).await;
         say(&store, &id, "one", "FIRST of the burst").await;

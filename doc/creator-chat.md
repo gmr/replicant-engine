@@ -40,8 +40,9 @@ The client sends the basename and text. The daemon never opens a client path.
 Timeline and decision history distinguish generation failures from a decoded
 proposal that the engine rejected. They show the task, safe validation reason,
 prompt sections and task instructions when available, the decoded action shape,
-and retry status. The life receives a short recent error history in its own
-waking context. The history excludes raw context values, raw model output and
+and retry status. Malformed creator replies get one automatic retry, using the same receipt and
+the recorded failure as context. The life receives a short recent error
+history in its own waking context. The history excludes raw context values, raw model output and
 private reasoning. A conversation-memory review can keep valid entries from a
 batch and records why each invalid candidate was rejected.
 

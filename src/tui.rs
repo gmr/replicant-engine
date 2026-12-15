@@ -166,10 +166,27 @@ fn run_commands_view(
     let mut output = "Use list to select by name, or create <seed-path>.".to_string();
     let mut output_title = "Tools";
     let mut timeline: Option<timeline::Timeline> = None;
+    let mut live_feed: Option<timeline::LiveFeed> = None;
     let mut detail: Option<(&str, String)> = None;
     let mut detail_scroll = 0;
     let mut picker: Option<(Vec<chat::Life>, ListState)> = None;
     loop {
+        if let Some(update) = live_feed.as_ref().and_then(timeline::LiveFeed::take_update) {
+            match update {
+                timeline::Update::Unavailable => {
+                    live_feed = None;
+                    timeline = None;
+                    detail = None;
+                    next_cursor.clear();
+                    output = "Live timeline unavailable. Run timeline to open it again.".into();
+                }
+                update => {
+                    if let Some(view) = &mut timeline {
+                        view.apply_update(update, operator.as_deref(), detail.is_some());
+                    }
+                }
+            }
+        }
         terminal.draw(|frame| {
             let regions = Layout::vertical([Constraint::Length(6), Constraint::Min(2), Constraint::Length(3)]).split(frame.area());
             frame.render_widget(Paragraph::new(format!("replicant-engine · {identity}\nSelected: {}\nlist | select <id> | say <text> | timeline | status | decisions | library | goals | self | graph | contacts | invitations | introduce <other-id> <note> | block | unblock | mute | unmute | drafts | memories | search <text> | help | quit · PgUp/PgDn", sanitize(&selected))).wrap(Wrap { trim: true }).block(Block::bordered()), regions[0]);
@@ -300,6 +317,10 @@ fn run_commands_view(
                         detail_scroll = 0;
                         continue;
                     }
+                    if cmd == "more" && live_feed.is_some() {
+                        continue;
+                    }
+                    live_feed = None;
                     let previous_page = timeline.take();
                     let recent = cmd == "timeline" && arg.trim() != "all";
                     output_title = "Tools";
@@ -319,7 +340,7 @@ fn run_commands_view(
                         continue;
                     }
                     if cmd == "help" {
-                        output = "list | host | create <seed.toml> | select <id>\nsay <text> | timeline | decisions | more | status\nTimeline: ↑↓ select, Enter opens the full event. Select a decision, then type reasoning <token-file> for audited reasoning.\nlibrary | import <work.json> | revoke <work-id>\nshare-permissions | approve-share <peer> <work> <revision> | revoke-share <permission>\ngoals | self | graph | contacts | invitations | introduce <other-id> <note> | block | unblock | mute | unmute | drafts | draft <id> | memories | search <words> | search-options <JSON> (scoped recall; use graph <graph_node> on a hit)\ngraph [node-id] | graph-at <sequence> | rebuild-graph\npause | resume | remove | pending | retry <id> | quit\nReads never wake a life. PgUp/PgDn scroll. Provider shown above.".into();
+                        output = "list | host | create <seed.toml> | select <id>\nsay <text> | timeline | decisions | more | status\nTimeline: ↑↓ select, Enter opens the full event, End follows the latest. Use timeline all and more to page through history. Select a decision, then type reasoning <token-file> for audited reasoning.\nlibrary | import <work.json> | revoke <work-id>\nshare-permissions | approve-share <peer> <work> <revision> | revoke-share <permission>\ngoals | self | graph | contacts | invitations | introduce <other-id> <note> | block | unblock | mute | unmute | drafts | draft <id> | memories | search <words> | search-options <JSON> (scoped recall; use graph <graph_node> on a hit)\ngraph [node-id] | graph-at <sequence> | rebuild-graph\npause | resume | remove | pending | retry <id> | quit\nReads never wake a life. PgUp/PgDn scroll. Provider shown above.".into();
                         continue;
                     }
                     if cmd == "pending" {
@@ -583,7 +604,21 @@ fn run_commands_view(
                                             {
                                                 let mut view = timeline::Timeline::default();
                                                 view.set_page(&body, operator.as_deref());
-                                                if is_recent_page {
+                                                if recent
+                                                    && let Some(cursor) =
+                                                        body["next_cursor"].as_str()
+                                                {
+                                                    view.start_live();
+                                                    live_feed = Some(timeline::LiveFeed::start(
+                                                        client.clone(),
+                                                        reqwest::Url::parse(&format!(
+                                                            "{}/v1/replicants/{selected}/timeline",
+                                                            url.trim_end_matches('/')
+                                                        ))?,
+                                                        token.trim().to_owned(),
+                                                        cursor.to_owned(),
+                                                    ));
+                                                } else if is_recent_page {
                                                     view.move_selection(isize::MAX);
                                                 }
                                                 if cmd == "more"

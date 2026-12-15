@@ -158,7 +158,7 @@ TUI. Its decisions are scripted. The new live provider has a separate synthetic
 transport check; this reading demonstration remains a fixture-based acceptance run. See the [PRD coverage table](doc/m2-testing.md#what-this-covers) for
 implemented behavior and remaining requirements.
 
-Validation includes 260 passing Rust tests, 17 Python probe tests, 14 disposable
+Validation includes 262 passing Rust tests, 17 Python probe tests, 14 disposable
 `just acceptance` demonstrations, and the earlier daemon/TUI smoke test covering
 crash recovery, search and source revocation. Retained results are linked from
 the [testing guide](doc/m2-testing.md).
@@ -188,10 +188,10 @@ command also supports selection by name. Use the arrow keys to move within the
 message editor, Ctrl+J for a newline, PgUp/PgDn for history and Ctrl+Q to quit.
 F2 opens advanced commands such as `create examples/mara.toml`, `timeline`
 and `pause`. Esc returns from advanced commands. F3 opens help.
-F5 opens the recent timeline with time, action, actor, and content columns.
-On an older daemon, F5 opens the timeline from the beginning.
-Use ↑/↓ to select an event and Enter for its full text. Type `more` for the next
-page or `timeline all` to start from the beginning. Authored reflections appear
+F5 opens the live timeline with time, action, actor, and content columns. New
+events appear automatically. Use ↑/↓ to inspect older entries, Enter for the
+full text, and End to return to the latest event and follow new entries. Type
+`timeline all` to browse from the beginning, then `more` to page forward. Authored reflections appear
 as events. To inspect retained model reasoning, select a decision and type
 `reasoning <token-file>` with a separate scoped reasoning credential.
 For the local MLX provider, enable `thinking = true` under `[local_worker]` to

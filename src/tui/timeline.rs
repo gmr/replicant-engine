@@ -7,11 +7,107 @@ use ratatui::{
     widgets::{Block, Paragraph, Row, Table, TableState},
 };
 use reqwest::{
-    StatusCode,
+    StatusCode, Url,
     blocking::{Client, RequestBuilder, Response},
 };
 use serde_json::Value;
-use std::sync::OnceLock;
+use std::{
+    sync::{OnceLock, mpsc},
+    time::Duration,
+};
+
+const LIVE_ROWS: usize = 500;
+const POLL_INTERVAL: Duration = Duration::from_millis(500);
+
+pub(super) enum Update {
+    Page(Value),
+    Retrying,
+    Unavailable,
+}
+
+pub(super) struct LiveFeed {
+    stop: mpsc::Sender<()>,
+    updates: mpsc::Receiver<Update>,
+}
+
+impl LiveFeed {
+    pub(super) fn start(client: Client, url: Url, token: String, mut cursor: String) -> Self {
+        let (stop, stopped) = mpsc::channel();
+        let (send, updates) = mpsc::sync_channel(1);
+        std::thread::spawn(move || {
+            let mut retrying = false;
+            loop {
+                let result = client
+                    .get(url.clone())
+                    .bearer_auth(&token)
+                    .query(&[("cursor", &cursor)])
+                    .send()
+                    .and_then(Response::error_for_status)
+                    .and_then(|response| response.json::<Value>())
+                    .map(|page| {
+                        let count = page["items"].as_array()?.len();
+                        let next = page["next_cursor"].as_str()?.to_owned();
+                        Some((page, next, count))
+                    });
+                let mut full_page = false;
+                match result {
+                    Ok(Some((page, next, count))) => {
+                        full_page = count == 100;
+                        if count > 0 {
+                            cursor = next;
+                        }
+                        if (count > 0 || retrying) && send.send(Update::Page(page)).is_err() {
+                            break;
+                        }
+                        retrying = false;
+                    }
+                    Err(ref error)
+                        if matches!(
+                            error.status(),
+                            Some(
+                                StatusCode::BAD_REQUEST
+                                    | StatusCode::UNAUTHORIZED
+                                    | StatusCode::FORBIDDEN
+                                    | StatusCode::NOT_FOUND
+                            )
+                        ) =>
+                    {
+                        let _ = send.send(Update::Unavailable);
+                        break;
+                    }
+                    _ => {
+                        if !retrying && send.send(Update::Retrying).is_err() {
+                            break;
+                        }
+                        retrying = true;
+                    }
+                }
+                let delay = if full_page {
+                    Duration::ZERO
+                } else {
+                    POLL_INTERVAL
+                };
+                if !matches!(
+                    stopped.recv_timeout(delay),
+                    Err(mpsc::RecvTimeoutError::Timeout)
+                ) {
+                    break;
+                }
+            }
+        });
+        Self { stop, updates }
+    }
+
+    pub(super) fn take_update(&self) -> Option<Update> {
+        self.updates.try_recv().ok()
+    }
+}
+
+impl Drop for LiveFeed {
+    fn drop(&mut self) {
+        let _ = self.stop.send(());
+    }
+}
 
 pub(super) fn request_recent(
     client: &Client,
@@ -207,6 +303,9 @@ pub struct Timeline {
     pub entries: Vec<TimelineEntry>,
     pub(super) no_newer_events: bool,
     state: TableState,
+    latest_sequence: Option<i64>,
+    live: bool,
+    retrying: bool,
 }
 
 impl Timeline {
@@ -217,7 +316,58 @@ impl Timeline {
             .flatten()
             .map(|event| TimelineEntry::from_event(event, operator))
             .collect();
+        self.latest_sequence = page["items"]
+            .as_array()
+            .and_then(|items| items.last())
+            .and_then(|event| event["sequence"].as_i64());
         self.state = TableState::default().with_selected((!self.entries.is_empty()).then_some(0));
+    }
+
+    pub(super) fn start_live(&mut self) {
+        self.live = true;
+        self.move_selection(isize::MAX);
+    }
+
+    pub(super) fn apply_update(
+        &mut self,
+        update: Update,
+        operator: Option<&str>,
+        details_open: bool,
+    ) {
+        let page = match update {
+            Update::Page(page) => page,
+            Update::Retrying => {
+                self.retrying = true;
+                return;
+            }
+            Update::Unavailable => return,
+        };
+        self.retrying = false;
+        let following = !details_open && self.following_latest();
+        for event in page["items"].as_array().into_iter().flatten() {
+            if let Some(sequence) = event["sequence"].as_i64()
+                && self.latest_sequence.is_none_or(|latest| sequence > latest)
+            {
+                self.entries
+                    .push(TimelineEntry::from_event(event, operator));
+                self.latest_sequence = Some(sequence);
+            }
+        }
+        let removed = self.entries.len().saturating_sub(LIVE_ROWS);
+        self.entries.drain(..removed);
+        *self.state.offset_mut() = self.state.offset().saturating_sub(removed);
+        let selected = if following || self.state.selected().is_none() {
+            self.entries.len().checked_sub(1)
+        } else {
+            self.state
+                .selected()
+                .map(|index| index.saturating_sub(removed))
+        };
+        self.state.select(selected);
+    }
+
+    fn following_latest(&self) -> bool {
+        self.state.selected() == self.entries.len().checked_sub(1)
     }
 
     pub fn selected(&self) -> Option<&TimelineEntry> {
@@ -237,14 +387,22 @@ impl Timeline {
     }
 
     pub fn draw(&mut self, frame: &mut Frame, area: Rect) {
-        let title = if self.no_newer_events {
+        let title = if self.retrying {
+            " Timeline · Reconnecting… · ↑↓ select · Enter details "
+        } else if self.live && self.following_latest() {
+            " Timeline · Live · Following latest · ↑↓ select · Enter details "
+        } else if self.live {
+            " Timeline · Live · End follows latest · ↑↓ select · Enter details "
+        } else if self.no_newer_events {
             " Timeline · No newer events · ↑↓ select · Enter details "
         } else {
             " Timeline · ↑↓ select · Enter details · more loads next page "
         };
         let block = Block::bordered().title(title);
         if self.entries.is_empty() || area.width < 44 || area.height < 4 {
-            let message = if self.entries.is_empty() {
+            let message = if self.live && self.entries.is_empty() {
+                "Waiting for events."
+            } else if self.entries.is_empty() {
                 "No events on this page."
             } else {
                 "Enlarge the terminal to read the timeline."
@@ -259,16 +417,30 @@ impl Timeline {
         };
         let width = (area.width - 5 - date - action - actor) as usize;
         let rows = self.entries.iter().map(|entry| {
-            let lines = wrapped(&entry.content, width);
+            let end = entry.content.floor_char_boundary(width * 12);
+            let lines = wrapped(&entry.content[..end], width);
             let last = lines.len().min(3);
-            let content = if lines.len() <= last {
-                lines.join("\n")
-            } else {
+            let content = if lines.len() > last {
                 [lines[0].as_str(), lines[1].as_str(), "…"].join("\n")
+            } else if end < entry.content.len() {
+                lines
+                    .iter()
+                    .take(2)
+                    .map(String::as_str)
+                    .chain(["…"])
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            } else {
+                lines.join("\n")
             };
             let actions = wrapped(&entry.action, action as usize);
             let actors = wrapped(&entry.actor, actor as usize);
-            let height = last.max(actions.len()).max(actors.len());
+            let height = content
+                .lines()
+                .count()
+                .max(1)
+                .max(actions.len())
+                .max(actors.len());
             Row::new([
                 time(&entry.observed_at, pattern),
                 actions.join("\n"),
@@ -306,6 +478,7 @@ impl Timeline {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::{
         io::{BufRead, BufReader, Write},
         net::TcpListener,
@@ -367,6 +540,96 @@ mod tests {
         assert!(!recent);
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.json::<Value>().unwrap()["next_cursor"], "legacy");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn live_feed_resumes_from_its_cursor_and_keeps_the_selected_event() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = Url::parse(&format!(
+            "http://{}/timeline",
+            listener.local_addr().unwrap()
+        ))
+        .unwrap();
+        let page = |sequence, next| {
+            json!({
+                "next_cursor": next,
+                "items": [{"sequence":sequence,"kind":"message","payload":{"body":format!("Row {sequence}")}}]
+            })
+        };
+        let head = page(1, "one");
+        let second = page(2, "two");
+        let third = page(3, "three");
+        let server = thread::spawn(move || {
+            for (cursor, status, body) in [
+                (
+                    "one",
+                    "200 OK",
+                    json!({"items":[],"next_cursor":"same_position"}),
+                ),
+                ("one", "503 Service Unavailable", json!({})),
+                ("one", "200 OK", second),
+                ("two", "200 OK", third),
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(4)))
+                    .unwrap();
+                let mut request = BufReader::new(&stream);
+                let mut line = String::new();
+                request.read_line(&mut line).unwrap();
+                assert_eq!(
+                    line.trim_end(),
+                    format!("GET /timeline?cursor={cursor} HTTP/1.1")
+                );
+                loop {
+                    line.clear();
+                    assert_ne!(request.read_line(&mut line).unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                let body = body.to_string();
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        let client = Client::builder()
+            .timeout(Duration::from_secs(4))
+            .build()
+            .unwrap();
+        let feed = LiveFeed::start(client, url, "fixture".into(), "one".into());
+        let mut view = Timeline::default();
+        view.set_page(&head, None);
+        view.start_live();
+        let update = feed.updates.recv_timeout(Duration::from_secs(4)).unwrap();
+        assert!(matches!(update, Update::Retrying));
+        view.apply_update(update, None, false);
+        assert_eq!(view.selected().unwrap().content, "Row 1");
+        view.apply_update(
+            feed.updates.recv_timeout(Duration::from_secs(4)).unwrap(),
+            None,
+            false,
+        );
+        assert_eq!(view.selected().unwrap().content, "Row 2");
+        assert!(!view.retrying);
+        view.move_selection(-1);
+        view.apply_update(
+            feed.updates.recv_timeout(Duration::from_secs(4)).unwrap(),
+            None,
+            false,
+        );
+        assert_eq!(view.entries.len(), 3);
+        assert_eq!(view.selected().unwrap().content, "Row 1");
+        view.move_selection(isize::MAX);
+        view.apply_update(Update::Page(page(4, "four")), None, false);
+        assert_eq!(view.selected().unwrap().content, "Row 4");
+        view.apply_update(Update::Page(page(4, "four")), None, false);
+        assert_eq!(view.entries.len(), 4);
         server.join().unwrap();
     }
 }
