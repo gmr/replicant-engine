@@ -347,6 +347,12 @@ Capture any reasoning text the configured local model explicitly emits on its re
 
 Only a human operator with explicit reasoning access may open this view. Audit reads and apply separate retention and deletion controls. Keep this channel out of chat, ordinary logs, event streams, observer views, subsequent prompts, memory consolidation, embeddings, exports and tool inputs. Buffer output until the adapter can separate private and outward content. Quarantine ambiguous output and fail the turn safely. Test delimiters split across chunks, truncation, malformed output and providers with no reasoning channel.
 
+Store reasoning per provider attempt, so a retry never replaces the record of an earlier attempt under the same receipt.
+
+#### Rejected decision capture (operator opt-in)
+
+The reasoning-only retention rule above keeps no model answer. An operator can go further with `[reasoning] capture_rejected_decision = true`. It is off by default. When it is on, the engine also keeps the model output of each attempt that did not commit. For a decode failure, this is the raw answer text, cut at 48,000 bytes and marked as truncated when cut. For a rejected decision, it is the decoded decision JSON with its validation reason code. This is encrypted, audited storage, not logging. It uses its own ciphertext, nonce and AAD, and has the same grant, audit, retention and deletion as reasoning. Deleting an attempt clears both. Rejected output follows the same exclusions as reasoning, including `recent_inference_errors` and retry prompts. Outside the grant, an operator sees only the safe reason code and field path. Providers do not return partial output on timeout or cancellation, so those attempts keep nothing.
+
 ## 7. Runtime and persistence
 
 ### Deployment
@@ -462,7 +468,7 @@ Use versioned HTTP with JSON commands, an OpenAPI contract and Server Sent Event
 | Inspection | `GET /replicants/{id}/timeline`, `/decisions`, `/graph`, `/works`, `/sleep`, `/memory-reviews`, `/relationships` under the same life prefix, plus `GET /operations/{view}` and `GET /health` |
 | Capabilities | `GET /tool-requests`, `POST /tool-requests/{id}/resolve` |
 | Sharing | `POST /shares`, `GET /shares/{id}`, `POST /shares/{id}/revoke`. Require named recipient and immutable revision. |
-| Operator | `GET /operator/replicants/{id}/decisions/{decision_id}/reasoning` with dedicated authorization and audited access. |
+| Operator | `GET /operator/replicants/{id}/decisions/{decision_id}/reasoning` (the committed attempt) and `GET /operator/replicants/{id}/decisions/{decision_id}/attempts/{attempt_id}`, with dedicated authorization and audited access. |
 
 Require idempotency keys on mutating requests. Reuse with different content is a conflict. Accept messages with HTTP 202 and a receipt ID independent of any eventual response. Deliver only committed messages to clients. Use opaque audience scoped cursors, bounded pages, a resync path for expired cursors and explicit errors for invalid state, denied access and overload. A slow stream must not stall a life. Strip terminal control sequences from untrusted display text. Expose no arbitrary SQL or graph mutations.
 

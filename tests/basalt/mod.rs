@@ -78,6 +78,20 @@ async fn completions_bind_local_scope_and_reject_invalid_results() {
                 | InferenceError::Budget)
         ));
     }
+    // Raw text is returned only when the engine asks for it.
+    let (result, captured) = provider
+        .generate_attempt(request("bad"), CancellationToken::new(), true)
+        .await;
+    assert!(matches!(result, Err(InferenceError::DecodeFailed(_))));
+    let captured = captured.unwrap();
+    assert_eq!(
+        (captured.answer.text(), captured.answer.truncated()),
+        ("not JSON", false)
+    );
+    let (_, captured) = provider
+        .generate_attempt(request("bad"), CancellationToken::new(), false)
+        .await;
+    assert!(captured.is_none());
     let cancel = CancellationToken::new();
     cancel.cancel();
     assert!(matches!(

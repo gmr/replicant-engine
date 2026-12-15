@@ -1,14 +1,14 @@
 //! Private, bounded JSON-line transport for a reviewed local inference worker.
 //! This module never dispatches model actions or persists prompts/worker output.
 use crate::inference::{
-    Capabilities, Decision, InferenceError, Profile, Provider, ReasoningSegment, Request, Response,
-    Usage,
+    Attempt, Capabilities, Decision, InferenceError, Profile, Provider, ReasoningSegment,
+    RejectedOutput, Request, Response, Usage,
 };
 use crate::private_worker::JsonWorker;
 use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, time::Duration};
 use tokio_util::sync::CancellationToken;
-pub const TEMPLATE_VERSION: &str = "visible-event-v25+mlx-worker-v7";
+pub const TEMPLATE_VERSION: &str = "visible-event-v25+mlx-worker-v8";
 const MAX_REQUEST_BYTES: usize = 1_048_576;
 const MAX_RESPONSE_BYTES: usize = 65_536;
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -49,6 +49,10 @@ struct WireRequest<'a> {
     profile: &'a Profile,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     thinking: bool,
+    /// Ask for the raw answer text on `invalid_decision`. Sent only when the
+    /// operator enables `[reasoning] capture_rejected_decision`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    capture_rejected: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -69,6 +73,9 @@ struct WireResponse {
     decode_reason: Option<String>,
     #[serde(default)]
     reasoning: Option<ReasoningSegment>,
+    /// The raw answer of an invalid decision, only when the request asked.
+    #[serde(default)]
+    raw_output: Option<ReasoningSegment>,
 }
 pub struct LocalWorkerProvider {
     launch: WorkerLaunch,
@@ -82,10 +89,13 @@ impl LocalWorkerProvider {
             launch,
         })
     }
+    /// With `capture`, a decode failure fills `rejected` with the raw answer.
     async fn exchange(
         &self,
         request: Request,
         thinking: bool,
+        capture: bool,
+        rejected: &mut Option<RejectedOutput>,
     ) -> Result<(Response, Option<ReasoningSegment>), InferenceError> {
         let id = uuid::Uuid::new_v4().to_string();
         let mut bytes = serde_json::to_vec(&WireRequest {
@@ -96,12 +106,16 @@ impl LocalWorkerProvider {
             prompt: &request.prompt,
             profile: &request.profile,
             thinking,
+            capture_rejected: capture,
         })
         .map_err(|_| InferenceError::InvalidRequest)?;
         if bytes.len() >= MAX_REQUEST_BYTES {
             return Err(InferenceError::Budget);
         }
         bytes.push(b'\n');
+        let valid_reasoning = |segment: &ReasoningSegment| {
+            thinking && !segment.text.trim().is_empty() && segment.text.len() <= 8192
+        };
         self.worker
             .exchange(bytes, MAX_RESPONSE_BYTES, |result| {
                 let reply: WireResponse =
@@ -115,7 +129,19 @@ impl LocalWorkerProvider {
                 {
                     return Err(InferenceError::InvalidDecision);
                 }
+                if reply.raw_output.is_some()
+                    && (!capture || reply.error.as_deref() != Some("invalid_decision"))
+                {
+                    return Err(InferenceError::InvalidDecision);
+                }
                 if let Some(error) = reply.error {
+                    if let Some(answer) = reply.raw_output {
+                        let reasoning = reply.reasoning.filter(valid_reasoning);
+                        *rejected = Some(RejectedOutput {
+                            answer: crate::inference::capped_output(&answer.text, answer.truncated),
+                            reasoning,
+                        });
+                    }
                     return Err(match error.as_str() {
                         "budget" => InferenceError::Budget,
                         "invalid_request" => InferenceError::InvalidRequest,
@@ -128,9 +154,11 @@ impl LocalWorkerProvider {
                         _ => InferenceError::Unavailable,
                     });
                 }
-                if reply.reasoning.as_ref().is_some_and(|segment| {
-                    !thinking || segment.text.trim().is_empty() || segment.text.len() > 8192
-                }) {
+                if reply
+                    .reasoning
+                    .as_ref()
+                    .is_some_and(|segment| !valid_reasoning(segment))
+                {
                     return Err(InferenceError::InvalidDecision);
                 }
                 if reply.input_tokens == 0
@@ -194,20 +222,26 @@ impl LocalWorkerProvider {
         request: Request,
         cancellation: CancellationToken,
         thinking: bool,
-    ) -> Result<(Response, Option<ReasoningSegment>), InferenceError> {
-        request.profile.validate()?;
-        if request.life_id.is_empty()
-            || request.prompt.len() > MAX_REQUEST_BYTES
-            || request.profile.model != self.launch.model
-            || request.profile.revision != self.launch.revision
-        {
-            return Err(InferenceError::InvalidRequest);
+        capture: bool,
+    ) -> Attempt {
+        let mut rejected = None;
+        let result = async {
+            request.profile.validate()?;
+            if request.life_id.is_empty()
+                || request.prompt.len() > MAX_REQUEST_BYTES
+                || request.profile.model != self.launch.model
+                || request.profile.revision != self.launch.revision
+            {
+                return Err(InferenceError::InvalidRequest);
+            }
+            let timeout = Duration::from_millis(request.profile.timeout_ms);
+            tokio::select! {biased;
+                _=cancellation.cancelled()=>Err(InferenceError::Cancelled),
+                result=tokio::time::timeout(timeout,self.exchange(request, thinking, capture, &mut rejected))=>result.unwrap_or(Err(InferenceError::Timeout))
+            }
         }
-        let timeout = Duration::from_millis(request.profile.timeout_ms);
-        tokio::select! {biased;
-            _=cancellation.cancelled()=>Err(InferenceError::Cancelled),
-            result=tokio::time::timeout(timeout,self.exchange(request, thinking))=>result.unwrap_or(Err(InferenceError::Timeout))
-        }
+        .await;
+        (result, rejected)
     }
 }
 impl Provider for LocalWorkerProvider {
@@ -231,16 +265,18 @@ impl Provider for LocalWorkerProvider {
         request: Request,
         cancellation: CancellationToken,
     ) -> Result<Response, InferenceError> {
-        self.generate_mode(request, cancellation, false)
+        self.generate_mode(request, cancellation, false, false)
             .await
+            .0
             .map(|(response, _)| response)
     }
-    async fn generate_recorded(
+    async fn generate_attempt(
         &self,
         request: Request,
         cancellation: CancellationToken,
-    ) -> Result<(Response, Option<ReasoningSegment>), InferenceError> {
-        self.generate_mode(request, cancellation, self.launch.thinking)
+        capture: bool,
+    ) -> Attempt {
+        self.generate_mode(request, cancellation, self.launch.thinking, capture)
             .await
     }
 }

@@ -51,26 +51,21 @@ async fn generate_decision(
     request: crate::inference::Request,
     cancel: &CancellationToken,
     recorded: bool,
-) -> Result<
-    (
-        crate::inference::Response,
-        Option<crate::inference::ReasoningSegment>,
-    ),
-    crate::inference::InferenceError,
-> {
+    capture: bool,
+) -> crate::inference::Attempt {
     use crate::inference::InferenceError;
     let timeout = Duration::from_millis(request.profile.timeout_ms);
     tokio::select! {
         biased;
-        _ = cancel.cancelled() => Err(InferenceError::Cancelled),
+        _ = cancel.cancelled() => (Err(InferenceError::Cancelled), None),
         result = tokio::time::timeout(timeout, async {
             if recorded {
-                provider.generate_recorded(request, cancel.clone()).await
+                provider.generate_attempt(request, cancel.clone(), capture).await
             } else {
-                provider.generate(request, cancel.clone()).await.map(|response| (response, None))
+                (provider.generate(request, cancel.clone()).await.map(|response| (response, None)), None)
             }
         }) => {
-            result.unwrap_or(Err(InferenceError::Timeout))
+            result.unwrap_or((Err(InferenceError::Timeout), None))
         }
     }
 }
@@ -195,9 +190,14 @@ impl App {
                             .is_ok_and(|prompt| prompt.get("conversation_memory_review").is_some());
                         if prompt_type.is_ok_and(|prompt| prompt.get("creator_chat").is_some())
                             && let Ok(Some(plan)) = self.store.plan_chat_compaction(&job).await
-                            && let Ok((summary, _)) =
-                                generate_decision(&provider, plan.request.clone(), &cancel, false)
-                                    .await
+                            && let (Ok((summary, _)), _) = generate_decision(
+                                &provider,
+                                plan.request.clone(),
+                                &cancel,
+                                false,
+                                false,
+                            )
+                            .await
                             && !cancel.is_cancelled()
                         {
                             if settle_usage {
@@ -239,9 +239,15 @@ impl App {
                             continue;
                         }
                         let mut prompt_shape = inference_feedback::prompt_shape(&request);
-                        let result =
-                            generate_decision(&provider, request.clone(), &cancel, !memory_review)
-                                .await;
+                        let capture = self.store.capture_rejected_decision();
+                        let (result, mut captured) = generate_decision(
+                            &provider,
+                            request.clone(),
+                            &cancel,
+                            !memory_review,
+                            capture,
+                        )
+                        .await;
                         if settle_usage
                             && !cancel.is_cancelled()
                             && let Ok((response, _)) = &result
@@ -271,9 +277,11 @@ impl App {
                                 {
                                     Ok(reservation) => {
                                         prompt_shape = inference_feedback::prompt_shape(&request);
-                                        let result =
-                                            generate_decision(&provider, request, &cancel, true)
-                                                .await;
+                                        let result;
+                                        (result, captured) = generate_decision(
+                                            &provider, request, &cancel, true, capture,
+                                        )
+                                        .await;
                                         if settle_usage
                                             && !cancel.is_cancelled()
                                             && let Ok((response, _)) = &result
@@ -301,6 +309,15 @@ impl App {
                                 } else {
                                     let output =
                                         inference_feedback::decision_shape(&response.decision);
+                                    // Kept before commit so a rejection can store it.
+                                    let kept = capture.then(|| crate::inference::RejectedOutput {
+                                        answer: crate::inference::capped_output(
+                                            &serde_json::to_string(&response.decision)
+                                                .unwrap_or_default(),
+                                            false,
+                                        ),
+                                        reasoning: reasoning.clone(),
+                                    });
                                     if let Err(error) = self
                                         .store
                                         .finish_recorded_response(&job, response, reasoning)
@@ -333,6 +350,7 @@ impl App {
                                                 &error,
                                                 prompt_shape,
                                                 output,
+                                                kept,
                                             )
                                             .await;
                                     }
@@ -349,6 +367,7 @@ impl App {
                                         &error,
                                         prompt_shape,
                                         Value::Null,
+                                        captured,
                                     )
                                     .await;
                             }
@@ -381,8 +400,9 @@ impl App {
             return;
         };
         let started = tokio::time::Instant::now();
-        let result = generate_decision(provider, call.request.clone(), cancel, false)
+        let result = generate_decision(provider, call.request.clone(), cancel, false, false)
             .await
+            .0
             .map(|(response, _)| response);
         if settle_usage
             && !cancel.is_cancelled()
@@ -497,6 +517,10 @@ pub fn router(app: App) -> Router {
         .route(
             "/v1/operator/replicants/{id}/decisions/{decision}/reasoning",
             get(reasoning).delete(delete_reasoning),
+        )
+        .route(
+            "/v1/operator/replicants/{id}/decisions/{decision}/attempts/{attempt}",
+            get(attempt).delete(delete_attempt),
         )
         .layer(DefaultBodyLimit::max(96 * 1024))
         .with_state(app)
@@ -629,6 +653,26 @@ async fn reasoning(
     value(
         app.store
             .read_reasoning(&principal(&app, &headers).await?, &id, &decision)
+            .await?,
+    )
+}
+async fn attempt(
+    State(app): State<App>,
+    Path((id, decision, attempt)): Path<(String, String, String)>,
+    headers: HeaderMap,
+) -> ApiResult {
+    let p = principal(&app, &headers).await?;
+    value(app.store.read_attempt(&p, &id, &decision, &attempt).await?)
+}
+async fn delete_attempt(
+    State(app): State<App>,
+    Path((id, decision, attempt)): Path<(String, String, String)>,
+    headers: HeaderMap,
+) -> ApiResult {
+    let p = principal(&app, &headers).await?;
+    value(
+        app.store
+            .delete_attempt(&p, &id, &decision, &attempt, key(&headers)?)
             .await?,
     )
 }

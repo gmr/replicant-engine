@@ -306,13 +306,14 @@ fn run_commands_view(
                     let line = std::mem::take(&mut input);
                     let (cmd, arg) = line.split_once(' ').unwrap_or((&line, ""));
                     if cmd == "reasoning" {
-                        let decision = timeline
-                            .as_ref()
-                            .and_then(timeline::Timeline::selected)
-                            .and_then(|entry| entry.decision);
+                        let entry = timeline.as_ref().and_then(timeline::Timeline::selected);
+                        let decision = entry.and_then(|entry| entry.decision);
+                        let attempt = entry.and_then(|entry| entry.attempt);
                         detail = Some((
                             " Private reasoning · Audited access · Esc closes ",
-                            read_timeline_reasoning(&client, &parsed, &selected, decision, arg),
+                            read_timeline_reasoning(
+                                &client, &parsed, &selected, decision, attempt, arg,
+                            ),
                         ));
                         detail_scroll = 0;
                         continue;
@@ -677,6 +678,7 @@ fn read_timeline_reasoning(
     base: &reqwest::Url,
     life: &str,
     decision: Option<Uuid>,
+    attempt: Option<Uuid>,
     token_file: &str,
 ) -> String {
     let (Ok(life), Some(decision)) = (Uuid::parse_str(life), decision) else {
@@ -688,8 +690,12 @@ fn read_timeline_reasoning(
     let Ok(token) = std::fs::read_to_string(token_file.trim()) else {
         return "Could not read the reasoning credential file.".into();
     };
+    let path = match attempt {
+        Some(attempt) => format!("attempts/{attempt}"),
+        None => "reasoning".into(),
+    };
     let Ok(url) = base.join(&format!(
-        "/v1/operator/replicants/{life}/decisions/{decision}/reasoning"
+        "/v1/operator/replicants/{life}/decisions/{decision}/{path}"
     )) else {
         return "Could not build the reasoning request.".into();
     };
@@ -698,23 +704,67 @@ fn read_timeline_reasoning(
     };
     match response.status().as_u16() {
         200 => match response.json::<Value>() {
-            Ok(body) => match body["text"].as_str().filter(|s| !s.is_empty()) {
-                Some(text) if body["status"] == "truncated" => {
-                    format!(
-                        "Retained excerpt · Transcript reached the storage limit.\n\n{}",
-                        sanitize(text)
-                    )
-                }
-                Some(text) => sanitize(text),
-                None if body["status"] == "deleted" => {
-                    "Reasoning for this decision was deleted.".into()
-                }
-                None => "The provider has no retained reasoning for this decision.".into(),
-            },
+            Ok(body) => render_reasoning(&body),
             Err(_) => "The daemon returned an unreadable reasoning response.".into(),
         },
         401 | 403 => "Use a valid reasoning credential scoped to this replicant.".into(),
         404 => "No reasoning record was found for this decision.".into(),
         _ => "Could not load reasoning from the daemon.".into(),
+    }
+}
+
+/// Reasoning first, then any rejected output in its own labelled section.
+fn render_reasoning(body: &Value) -> String {
+    let mut text = match body["text"].as_str().filter(|s| !s.is_empty()) {
+        Some(text) if body["status"] == "truncated" => format!(
+            "Retained excerpt · Transcript reached the storage limit.\n\n{}",
+            sanitize(text)
+        ),
+        Some(text) => sanitize(text),
+        None if body["status"] == "deleted" => "Reasoning for this decision was deleted.".into(),
+        None => "The provider has no retained reasoning for this decision.".into(),
+    };
+    let rejected = &body["rejected_output"];
+    if rejected.is_object() {
+        let reason = [&body["failure_code"], &body["failure_field"]]
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect::<Vec<_>>()
+            .join(" at ");
+        text.push_str("\n\n── Model output the engine did not accept ──");
+        if !reason.is_empty() {
+            text.push_str(&format!("\nReason: {}", sanitize(&reason)));
+        }
+        text.push_str(&match rejected["text"].as_str() {
+            Some(output) if rejected["status"] == "truncated" => format!(
+                "\nCut at the 48,000-byte storage limit.\n\n{}",
+                sanitize(output)
+            ),
+            Some(output) => format!("\n\n{}", sanitize(output)),
+            None => "\nThe rejected output was deleted.".into(),
+        });
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejected_output_has_its_own_labelled_section() {
+        let body = serde_json::json!({"status":"complete","text":"Thinking.",
+            "failure_code":"trailing_text","failure_field":null,
+            "rejected_output":{"status":"truncated","text":"{} and prose"}});
+        let text = render_reasoning(&body);
+        let (reasoning, rejected) = text
+            .split_once("Model output the engine did not accept")
+            .unwrap();
+        assert_eq!(reasoning.trim_end_matches(['\n', '─', ' ']), "Thinking.");
+        assert!(rejected.contains("Reason: trailing_text"));
+        assert!(rejected.contains("storage limit"));
+        assert!(rejected.ends_with("{} and prose"));
+        let plain = render_reasoning(&serde_json::json!({"status":"complete","text":"Only this."}));
+        assert_eq!(plain, "Only this.");
     }
 }

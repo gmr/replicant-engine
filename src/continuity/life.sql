@@ -42,15 +42,28 @@ CREATE TABLE IF NOT EXISTS inbox (
     claim_epoch INTEGER,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
-CREATE TABLE IF NOT EXISTS reasoning (
-    decision_id TEXT PRIMARY KEY,
+-- One row per provider attempt for a receipt, in capture order. Reasoning and
+-- rejected output are encrypted separately. aad_version 1 rows came from the
+-- retired one-row-per-receipt `reasoning` table and keep their original AAD.
+CREATE TABLE IF NOT EXISTS reasoning_attempts (
+    attempt_id TEXT PRIMARY KEY,
+    decision_id TEXT NOT NULL,
+    outcome TEXT NOT NULL,
     captured_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     checkpoint_revision TEXT NOT NULL,
     template_version TEXT NOT NULL,
+    aad_version INTEGER NOT NULL,
     segment_status TEXT NOT NULL,
     nonce BLOB,
-    ciphertext BLOB
+    ciphertext BLOB,
+    failure_code TEXT,
+    failure_field TEXT,
+    rejected_status TEXT,
+    rejected_nonce BLOB,
+    rejected_ciphertext BLOB
 );
+CREATE UNIQUE INDEX IF NOT EXISTS reasoning_attempts_committed
+    ON reasoning_attempts (decision_id) WHERE outcome = 'committed';
 
 CREATE TABLE IF NOT EXISTS work_reservations (
     reservation_id TEXT PRIMARY KEY,
@@ -534,4 +547,4 @@ CREATE TABLE IF NOT EXISTS conversation_review_backoff (
     deadline_failures INTEGER NOT NULL,
     retry_after_active_ms INTEGER NOT NULL
 );
-PRAGMA user_version = 34;
+PRAGMA user_version = 35;

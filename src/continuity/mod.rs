@@ -21,6 +21,7 @@ mod introductions;
 mod mute;
 mod notebook;
 mod peers;
+mod reasoning;
 mod recall_planning;
 pub use peers::PEER_FIXTURE_MESSAGE;
 mod reading;
@@ -109,7 +110,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub(crate) fn reject(code: &'static str, field: &'static str) -> Error {
     Error::Rejected(crate::inference::Rejection { code, field })
 }
-const LIFE_SCHEMA_VERSION: i64 = 34;
+const LIFE_SCHEMA_VERSION: i64 = 35;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -220,7 +221,16 @@ fn command_id(p: &Principal, key: &str) -> Result<String> {
     valid_key(key)?;
     Ok(digest(&format!("{}:{key}", p.actor_id)))
 }
-async fn connect(path: &Path, schema: &'static str, supported_version: i64) -> Result<SqlitePool> {
+/// Data moves for a life store created below each version. They run once,
+/// after the idempotent schema, in the same transaction.
+const LIFE_MIGRATIONS: &[(i64, &str)] = &[(35, include_str!("migrate_35.sql"))];
+
+async fn connect(
+    path: &Path,
+    schema: &'static str,
+    supported_version: i64,
+    migrations: &[(i64, &str)],
+) -> Result<SqlitePool> {
     let pool = SqlitePoolOptions::new()
         .max_connections(1)
         .connect_with(
@@ -241,6 +251,12 @@ async fn connect(path: &Path, schema: &'static str, supported_version: i64) -> R
     }
     let mut tx = pool.begin().await?;
     sqlx::Executor::execute(&mut *tx, sqlx::raw_sql(schema)).await?;
+    // A new store (version 0) has nothing to move.
+    for (target, sql) in migrations {
+        if version != 0 && version < *target {
+            sqlx::Executor::execute(&mut *tx, sqlx::raw_sql(sql)).await?;
+        }
+    }
     tx.commit().await?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     Ok(pool)
@@ -283,7 +299,7 @@ impl Store {
             file.sync_all()?;
             bytes
         };
-        let host = connect(&root.join("host.sqlite"), include_str!("host.sql"), 3).await?;
+        let host = connect(&root.join("host.sqlite"), include_str!("host.sql"), 3, &[]).await?;
         let mut lives = BTreeMap::new();
         for entry in std::fs::read_dir(root.join("lives"))? {
             let entry = entry?;
@@ -295,6 +311,7 @@ impl Store {
                 &entry.path().join("life.sqlite"),
                 include_str!("life.sql"),
                 LIFE_SCHEMA_VERSION,
+                LIFE_MIGRATIONS,
             )
             .await?;
             let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM identity")
@@ -504,6 +521,7 @@ impl Store {
             &dir.join("life.sqlite"),
             include_str!("life.sql"),
             LIFE_SCHEMA_VERSION,
+            LIFE_MIGRATIONS,
         )
         .await?;
         let creator = Creator {
@@ -738,6 +756,9 @@ impl Store {
     }
     pub fn local_worker(&self) -> Option<crate::local_worker::WorkerLaunch> {
         self.config.local_worker.clone()
+    }
+    pub fn capture_rejected_decision(&self) -> bool {
+        self.config.reasoning.capture_rejected_decision
     }
     fn creator_chat_enabled(&self) -> bool {
         self.config.local_worker.is_some() || self.config.basalt.is_some()
@@ -1252,16 +1273,18 @@ impl Store {
         job: &Job,
         error: &crate::inference::InferenceError,
     ) -> Result<()> {
-        self.fail_inference_with_details(job, error, Value::Null, Value::Null)
+        self.fail_inference_with_details(job, error, Value::Null, Value::Null, None)
             .await
     }
 
+    /// `captured` is stored, encrypted, only with `capture_rejected_decision`.
     pub(crate) async fn fail_inference_with_details(
         &self,
         job: &Job,
         error: &crate::inference::InferenceError,
         prompt: Value,
         output: Value,
+        captured: Option<crate::inference::RejectedOutput>,
     ) -> Result<()> {
         let pool = self.pool(&job.life_id).await?;
         let mut tx = pool.begin().await?;
@@ -1316,6 +1339,9 @@ impl Store {
             .bind(&job.receipt_id)
             .execute(&mut *tx)
             .await?;
+        let attempt = self
+            .record_failed_attempt(&mut tx, job, error, captured)
+            .await?;
         let stage = if output.is_null() {
             "generation"
         } else {
@@ -1339,6 +1365,7 @@ impl Store {
                     crate::inference::InferenceError::RejectedDecision { rejection: Some(r), .. } => Some(r.field),
                     _ => None,
                 },
+                "attempt_id": attempt,
                 "task": if review.is_some() {"conversation_memory_review"} else {"waking_decision"},
                 "prompt":prompt, "output":output, "failure_count": failures, "retry_scheduled": retry,
                 "retry_after_active_ms": if retry { Some(next) } else { None }}),
@@ -1910,18 +1937,15 @@ impl Store {
         .execute(&mut *tx)
         .await?;
         let (_, revision, template) = self.inference_identity();
-        if let Some(segment) = reasoning {
-            let status = if segment.truncated {
-                "truncated"
-            } else {
-                "complete"
-            };
-            self.record_reasoning(&mut tx, job, revision, template, status, &segment.text)
-                .await?;
-        } else {
-            sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status) VALUES (?, ?, ?, 'unavailable') ON CONFLICT(decision_id) DO NOTHING")
-                .bind(&job.receipt_id).bind(revision).bind(template).execute(&mut *tx).await?;
-        }
+        let attempt = reasoning::AttemptRecord {
+            outcome: "committed",
+            revision,
+            template,
+            reasoning: reasoning.as_ref(),
+            rejected: None,
+            failure: (None, None),
+        };
+        self.record_attempt(&mut tx, job, attempt).await?;
         sqlx::query("UPDATE inbox SET job_status = 'done' WHERE receipt_id = ?")
             .bind(&job.receipt_id)
             .execute(&mut *tx)
@@ -2006,149 +2030,6 @@ impl Store {
                 })
             })
             .collect()
-    }
-    /// A separate grant is required even for the owner/operator. Reads are audited.
-    pub async fn read_reasoning(&self, p: &Principal, id: &str, decision: &str) -> Result<Value> {
-        p.allows(id, &[Role::Reasoning])?;
-        let pool = self.pool(id).await?;
-        let mut tx = pool.begin().await?;
-        let life = state(&mut tx).await?;
-        if life.status == "removed" {
-            return Err(Error::NotFound);
-        }
-        let row = sqlx::query("SELECT * FROM reasoning WHERE decision_id = ?")
-            .bind(decision)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or(Error::NotFound)?;
-        let revision: String = row.get("checkpoint_revision");
-        let template: String = row.get("template_version");
-        let status: String = row.get("segment_status");
-        let nonce: Option<Vec<u8>> = row.get("nonce");
-        let ciphertext: Option<Vec<u8>> = row.get("ciphertext");
-        let text = match (nonce, ciphertext) {
-            (Some(nonce), Some(ciphertext)) if nonce.len() == 12 => {
-                let cipher = Aes256Gcm::new_from_slice(&self.key).map_err(|_| Error::Crypto)?;
-                let aad = format!("{id}:{decision}:{revision}:{template}:{status}");
-                let bytes = cipher
-                    .decrypt(
-                        Nonce::from_slice(&nonce),
-                        Payload {
-                            msg: &ciphertext,
-                            aad: aad.as_bytes(),
-                        },
-                    )
-                    .map_err(|_| Error::Crypto)?;
-                Some(String::from_utf8(bytes).map_err(|_| Error::Crypto)?)
-            }
-            (None, None) if status == "unavailable" || status == "deleted" => None,
-            _ => return Err(Error::Crypto),
-        };
-        event(
-            &mut tx,
-            "reasoning_access",
-            "observer",
-            decision,
-            json!({"actor_id": p.actor_id}),
-        )
-        .await?;
-        tx.commit().await?;
-        Ok(
-            json!({"status": status, "text": text, "checkpoint_revision": revision, "template_version": template}),
-        )
-    }
-    pub async fn delete_reasoning(
-        &self,
-        p: &Principal,
-        id: &str,
-        decision: &str,
-        key: &str,
-    ) -> Result<Value> {
-        p.allows(id, &[Role::Reasoning])?;
-        let pool = self.pool(id).await?;
-        let mut tx = pool.begin().await?;
-        if state(&mut tx).await?.status == "removed" {
-            return Err(Error::NotFound);
-        }
-        let cid = command_id(p, key)?;
-        let hash = digest(&format!("delete-reasoning:{decision}"));
-        if let Some(value) = replay(&mut tx, &cid, &hash).await? {
-            return Ok(value);
-        }
-        let rows = sqlx::query("UPDATE reasoning SET ciphertext = NULL, nonce = NULL, segment_status = 'deleted' WHERE decision_id = ?").bind(decision).execute(&mut *tx).await?.rows_affected();
-        if rows == 0 {
-            return Err(Error::NotFound);
-        }
-        event(
-            &mut tx,
-            "reasoning_deleted",
-            "observer",
-            decision,
-            json!({"actor_id": p.actor_id}),
-        )
-        .await?;
-        let value = json!({"status":"deleted"});
-        save_command(&mut tx, &cid, &hash, &value).await?;
-        tx.commit().await?;
-        Ok(value)
-    }
-    /// Trusted adapter-only capture; never an HTTP mutation or model tool.
-    pub async fn capture_reasoning(
-        &self,
-        job: &Job,
-        revision: &str,
-        template: &str,
-        text: &str,
-    ) -> Result<()> {
-        if text.len() > 65536 {
-            return Err(Error::Invalid);
-        }
-        let pool = self.pool(&job.life_id).await?;
-        let mut tx = pool.begin().await?;
-        let life = state(&mut tx).await?;
-        if life.status != "running" || life.epoch != job.epoch {
-            return Err(Error::Stale);
-        }
-        let current: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM inbox_attempts AS a JOIN inbox AS i USING (receipt_id) WHERE a.receipt_id = ? AND a.reservation_id = ? AND i.job_status = 'processing' AND i.claim_epoch = ?")
-            .bind(&job.receipt_id).bind(&job.reservation_id).bind(job.epoch).fetch_one(&mut *tx).await?;
-        if current != 1 {
-            return Err(Error::Stale);
-        }
-        self.record_reasoning(&mut tx, job, revision, template, "complete", text)
-            .await?;
-        tx.commit().await?;
-        Ok(())
-    }
-    async fn record_reasoning(
-        &self,
-        tx: &mut Transaction<'_, Sqlite>,
-        job: &Job,
-        revision: &str,
-        template: &str,
-        status: &str,
-        text: &str,
-    ) -> Result<()> {
-        if text.len() > 65536 {
-            return Err(Error::Invalid);
-        }
-        let mut nonce = [0u8; 12];
-        rand::rngs::OsRng.fill_bytes(&mut nonce);
-        let aad = format!(
-            "{}:{}:{revision}:{template}:{status}",
-            job.life_id, job.receipt_id
-        );
-        let ciphertext = Aes256Gcm::new_from_slice(&self.key)
-            .map_err(|_| Error::Crypto)?
-            .encrypt(
-                Nonce::from_slice(&nonce),
-                Payload {
-                    msg: text.as_bytes(),
-                    aad: aad.as_bytes(),
-                },
-            )
-            .map_err(|_| Error::Crypto)?;
-        sqlx::query("INSERT INTO reasoning (decision_id, checkpoint_revision, template_version, segment_status, nonce, ciphertext) VALUES (?, ?, ?, ?, ?, ?)").bind(&job.receipt_id).bind(revision).bind(template).bind(status).bind(nonce.as_slice()).bind(ciphertext).execute(&mut **tx).await?;
-        Ok(())
     }
 }
 async fn state(tx: &mut Transaction<'_, Sqlite>) -> Result<Life> {

@@ -11,6 +11,7 @@ pub struct EngineConfig {
     pub embedding: Option<crate::embedding::EmbeddingConfig>,
     pub recall_planning: RecallPlanningConfig,
     pub conversation_memory_review: ReviewLimits,
+    pub reasoning: ReasoningConfig,
     // Read older config files and backup manifests without retaining reviewer settings.
     #[doc(hidden)]
     #[serde(skip_serializing, deserialize_with = "ignore_retired_review")]
@@ -33,6 +34,14 @@ pub struct EngineConfig {
 pub struct ReviewLimits {
     pub timeout_ms: Option<u64>,
     pub max_output_tokens: Option<usize>,
+}
+
+/// Operator opt-ins for private model output.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ReasoningConfig {
+    /// Keep the encrypted model output of attempts that did not commit.
+    pub capture_rejected_decision: bool,
 }
 
 /// Bounds for the search-intent pass that runs before chat and peer replies.
@@ -116,6 +125,7 @@ impl Default for EngineConfig {
             embedding: None,
             recall_planning: RecallPlanningConfig::default(),
             conversation_memory_review: ReviewLimits::default(),
+            reasoning: ReasoningConfig::default(),
             creator_chat_review: (),
             basalt: None,
             local_worker: None,
@@ -326,6 +336,14 @@ mod tests {
             EngineConfig::parse("").unwrap().recall_planning,
             RecallPlanningConfig::default()
         );
+        assert!(
+            !EngineConfig::parse("")
+                .unwrap()
+                .reasoning
+                .capture_rejected_decision
+        );
+        let on = EngineConfig::parse("[reasoning]\ncapture_rejected_decision=true\n").unwrap();
+        assert!(on.reasoning.capture_rejected_decision);
         let off = EngineConfig::parse("[recall_planning]\nenabled=false\n").unwrap();
         assert!(!off.recall_planning.enabled);
         assert_eq!(off.recall_planning.timeout_ms, 15000);
@@ -337,6 +355,8 @@ mod tests {
             "[recall_planning]\nunknown=1\n",
             "[conversation_memory_review]\ntimeout_ms=0\n",
             "[conversation_memory_review]\nmax_output_tokens=32768\n",
+            "[reasoning]\ncapture_rejected_decision=1\n",
+            "[reasoning]\nunknown=true\n",
         ] {
             assert!(EngineConfig::parse(bad).is_err(), "{bad}");
         }

@@ -564,6 +564,7 @@ mod tests {
                 },
                 inference_feedback::prompt_shape(&request),
                 inference_feedback::decision_shape(&response.decision),
+                None,
             )
             .await
             .unwrap();

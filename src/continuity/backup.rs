@@ -89,7 +89,13 @@ impl Store {
             .execute(&mut *connection)
             .await?;
         drop(connection);
-        let copy = connect(&snapshot, include_str!("life.sql"), LIFE_SCHEMA_VERSION).await?;
+        let copy = connect(
+            &snapshot,
+            include_str!("life.sql"),
+            LIFE_SCHEMA_VERSION,
+            LIFE_MIGRATIONS,
+        )
+        .await?;
         let life = Self::snapshot(&copy).await?;
         copy.close().await;
         if life.id != id || life.status != "paused" {
@@ -208,6 +214,7 @@ pub async fn restore_backup(
         &life_dir.join("life.sqlite"),
         include_str!("life.sql"),
         LIFE_SCHEMA_VERSION,
+        LIFE_MIGRATIONS,
     )
     .await?;
     let integrity: String = sqlx::query_scalar("PRAGMA integrity_check")

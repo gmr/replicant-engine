@@ -332,7 +332,7 @@ async fn encrypted_reasoning_requires_dedicated_grant_and_audits_reads() {
     ))
     .await
     .unwrap();
-    let encrypted: Vec<u8> = sqlx::query_scalar("SELECT ciphertext FROM reasoning")
+    let encrypted: Vec<u8> = sqlx::query_scalar("SELECT ciphertext FROM reasoning_attempts")
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -341,7 +341,7 @@ async fn encrypted_reasoning_requires_dedicated_grant_and_audits_reads() {
             .windows(24)
             .any(|b| b == b"PRIVATE_REASONING_CANARY")
     );
-    sqlx::query("UPDATE reasoning SET template_version = 'tampered'")
+    sqlx::query("UPDATE reasoning_attempts SET template_version = 'tampered'")
         .execute(&pool)
         .await
         .unwrap();

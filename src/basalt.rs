@@ -1,5 +1,8 @@
 //! Stateless Chat Completions over a local connection or an operator's SSH tunnel.
-use crate::inference::{Capabilities, InferenceError as Error, Provider, Request, Response, Usage};
+use crate::inference::{
+    Attempt, Capabilities, InferenceError as Error, Provider, RejectedOutput, Request, Response,
+    Usage,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{net::SocketAddr, time::Duration};
@@ -37,7 +40,12 @@ impl Basalt {
             .map_err(|_| Error::Unavailable)?;
         Ok(Self { config, client })
     }
-    async fn exchange(&self, r: Request) -> Result<Response, Error> {
+    /// With a slot, a decode failure fills it with the raw answer.
+    async fn exchange(
+        &self,
+        r: Request,
+        rejected: Option<&mut Option<RejectedOutput>>,
+    ) -> Result<Response, Error> {
         let profile = &r.profile;
         let body = json!({"model":profile.model,"temperature":profile.temperature,"seed":profile.seed,
             "max_tokens":profile.max_output_tokens,"stream":false,"chat_template_kwargs":{"enable_thinking":false},
@@ -45,11 +53,22 @@ impl Basalt {
         let (content, usage) = self
             .complete(body, profile.context_tokens, profile.max_output_tokens)
             .await?;
-        let decision = crate::inference::decode_decision(&content)?;
-        let text = serde_json::to_string(&decision).map_err(|_| Error::InvalidDecision)?;
-        if text.contains("<think>") || text.contains("</think>") {
-            return Err(Error::DecodeFailed("think_tag".into()));
-        }
+        let decision = crate::inference::decode_decision(&content)
+            .and_then(|decision| {
+                let text = serde_json::to_string(&decision).map_err(|_| Error::InvalidDecision)?;
+                if text.contains("<think>") || text.contains("</think>") {
+                    return Err(Error::DecodeFailed("think_tag".into()));
+                }
+                Ok(decision)
+            })
+            .inspect_err(|_| {
+                if let Some(slot) = rejected {
+                    *slot = Some(RejectedOutput {
+                        answer: crate::inference::capped_output(&content, false),
+                        reasoning: None,
+                    });
+                }
+            })?;
         Ok(Response {
             life_id: r.life_id,
             epoch: r.epoch,
@@ -141,18 +160,35 @@ impl Provider for Basalt {
         text.len()
     }
     async fn generate(&self, r: Request, cancel: CancellationToken) -> Result<Response, Error> {
-        r.profile.validate()?;
-        if r.life_id.is_empty()
-            || r.profile.model != self.config.model
-            || r.profile.revision != self.config.revision
-            || r.profile.template_version != TEMPLATE_VERSION
-        {
-            return Err(Error::InvalidRequest);
+        self.generate_attempt(r, cancel, false)
+            .await
+            .0
+            .map(|(response, _)| response)
+    }
+    async fn generate_attempt(
+        &self,
+        r: Request,
+        cancel: CancellationToken,
+        capture: bool,
+    ) -> Attempt {
+        let mut rejected = None;
+        let result = async {
+            r.profile.validate()?;
+            if r.life_id.is_empty()
+                || r.profile.model != self.config.model
+                || r.profile.revision != self.config.revision
+                || r.profile.template_version != TEMPLATE_VERSION
+            {
+                return Err(Error::InvalidRequest);
+            }
+            let timeout = Duration::from_millis(r.profile.timeout_ms);
+            let slot = capture.then_some(&mut rejected);
+            tokio::select! {biased;
+                _=cancel.cancelled()=>Err(Error::Cancelled),
+                result=tokio::time::timeout(timeout,self.exchange(r, slot))=>result.unwrap_or(Err(Error::Timeout))
+            }
         }
-        let timeout = Duration::from_millis(r.profile.timeout_ms);
-        tokio::select! {biased;
-            _=cancel.cancelled()=>Err(Error::Cancelled),
-            result=tokio::time::timeout(timeout,self.exchange(r))=>result.unwrap_or(Err(Error::Timeout))
-        }
+        .await;
+        (result.map(|response| (response, None)), rejected)
     }
 }

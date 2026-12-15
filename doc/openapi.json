@@ -764,6 +764,129 @@
         ]
       }
     },
+    "/v1/operator/replicants/{id}/decisions/{decision}/attempts/{attempt}": {
+      "get": {
+        "summary": "Audited read of one provider attempt: reasoning and, with capture_rejected_decision, rejected output",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "decision",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "attempt",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Attempt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasoningAttempt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request/cursor"
+          },
+          "403": {
+            "description": "Missing credential or scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/record"
+          },
+          "409": {
+            "description": "Idempotency conflict or stale/paused state"
+          },
+          "429": {
+            "description": "Pending input queue is full"
+          }
+        },
+        "x-roles": [
+          "reasoning"
+        ]
+      },
+      "delete": {
+        "summary": "Clear reasoning and rejected output of one attempt; audited; does not erase backups",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "decision",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "attempt",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Committed result or authorized snapshot"
+          },
+          "400": {
+            "description": "Invalid request/cursor"
+          },
+          "403": {
+            "description": "Missing credential or scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/record"
+          },
+          "409": {
+            "description": "Idempotency conflict or stale/paused state"
+          },
+          "429": {
+            "description": "Pending input queue is full"
+          }
+        },
+        "x-roles": [
+          "reasoning"
+        ]
+      }
+    },
     "/v1/replicants/{id}/status": {
       "get": {
         "summary": "Read lifecycle, queue and durable budget status",
@@ -2204,7 +2327,7 @@
           },
           "payload": {
             "type": "object",
-            "description": "Event-specific fields. Policy audit events include action_kind when the decision is available. Reading assessment audits may include assessment_check with submitted UTF-8 bytes, max_bytes and a validation issue. This also applies to older size rejections when the limit can be recovered from the record. Creator replies include creator_thread_sequence, the highest sequence covered by the decision. Inference_failed events include decode_reason (a fixed decode code or a code with an engine schema path), rejection_code and rejection_field (an engine validation code and field path), or null; output is the decoded decision shape with has_review, has_dream, has_development, has_interruption, request_dream, has_note and rating_count. No field holds model values or text. Observer recall_planning events include status (planned, not_needed or fallback:<reason>), rejection (a validation rule or null), latency_ms, input_tokens, output_tokens, queries and items; they never include prompts, model output or message text."
+            "description": "Event-specific fields. Policy audit events include action_kind when the decision is available. Reading assessment audits may include assessment_check with submitted UTF-8 bytes, max_bytes and a validation issue. This also applies to older size rejections when the limit can be recovered from the record. Creator replies include creator_thread_sequence, the highest sequence covered by the decision. Inference_failed events include attempt_id (set only when capture_rejected_decision stored the attempt), decode_reason (a fixed decode code or a code with an engine schema path), rejection_code and rejection_field (an engine validation code and field path), or null; output is the decoded decision shape with has_review, has_dream, has_development, has_interruption, request_dream, has_note and rating_count. No field holds model values or text. Observer recall_planning events include status (planned, not_needed or fallback:<reason>), rejection (a validation rule or null), latency_ms, input_tokens, output_tokens, queries and items; they never include prompts, model output or message text."
           }
         }
       },
@@ -2261,6 +2384,81 @@
           },
           "template_version": {
             "type": "string"
+          }
+        }
+      },
+      "ReasoningAttempt": {
+        "type": "object",
+        "properties": {
+          "attempt_id": {
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "committed",
+              "rejected",
+              "decode_failed"
+            ]
+          },
+          "status": {
+            "enum": [
+              "unavailable",
+              "complete",
+              "truncated",
+              "deleted"
+            ]
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checkpoint_revision": {
+            "type": "string"
+          },
+          "template_version": {
+            "type": "string"
+          },
+          "failure_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Safe decode or validation reason code"
+          },
+          "failure_field": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Engine field path of a validation rejection"
+          },
+          "rejected_output": {
+            "description": "Present only for attempts stored with capture_rejected_decision",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "enum": [
+                      "complete",
+                      "truncated",
+                      "deleted"
+                    ]
+                  },
+                  "text": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              }
+            ]
           }
         }
       },

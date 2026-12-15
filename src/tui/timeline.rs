@@ -149,6 +149,8 @@ pub struct TimelineEntry {
     pub actor: String,
     pub content: String,
     pub decision: Option<uuid::Uuid>,
+    /// A stored failed attempt, when the operator captures rejected output.
+    pub attempt: Option<uuid::Uuid>,
     detail_context: String,
 }
 
@@ -285,10 +287,16 @@ impl TimelineEntry {
             "sleep_ended" | "wake" => ("Woke".into(), label(text("reason"))),
             _ => (label(kind), String::new()),
         };
-        let decision = (kind == "policy_audit")
-            .then(|| p["action_id"].as_str().or(event["cause"].as_str()))
-            .flatten()
+        let attempt = p["attempt_id"]
+            .as_str()
+            .filter(|_| kind == "inference_failed")
             .and_then(|id| uuid::Uuid::parse_str(id).ok());
+        let decision = match kind {
+            "policy_audit" => p["action_id"].as_str().or(event["cause"].as_str()),
+            "inference_failed" if attempt.is_some() => event["cause"].as_str(),
+            _ => None,
+        }
+        .and_then(|id| uuid::Uuid::parse_str(id).ok());
         let detail_context = match kind {
             "policy_audit" => {
                 let mut lines = Vec::new();
@@ -331,6 +339,7 @@ impl TimelineEntry {
             actor: actor.into(),
             content: sanitize(&content).replace('\t', "    "),
             decision,
+            attempt,
             detail_context,
         }
     }
@@ -565,6 +574,13 @@ mod tests {
         );
         assert!(undecodable.content.contains("[code_fence]"));
         assert!(undecodable.content.ends_with("Retry scheduled"));
+        assert!(undecodable.attempt.is_none() && undecodable.decision.is_none());
+        let stored = TimelineEntry::from_event(
+            &json!({"kind":"inference_failed","cause":"c9dc3733-d8c1-4fe7-8b04-d7c3b3347c4d",
+                "payload":{"error":"x","attempt_id":"0b8c6a52-6f4e-4b51-9d3a-2a5d4c1e7f00"}}),
+            None,
+        );
+        assert!(stored.attempt.is_some() && stored.decision.is_some());
     }
 
     #[test]

@@ -270,12 +270,46 @@ pub struct Response {
 
 /// A separately labelled private segment from a trusted provider transport.
 /// Keep this out of decision serialization and ordinary diagnostics.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReasoningSegment {
     pub(crate) text: String,
     pub(crate) truncated: bool,
 }
+
+/// The longest kept model answer, the worker's existing output limit.
+pub const MAX_REJECTED_OUTPUT_BYTES: usize = 48_000;
+
+/// Model output from an attempt that failed to decode. A provider returns it
+/// only when the engine asked for it. Never format, log or prompt with it.
+pub struct RejectedOutput {
+    pub answer: ReasoningSegment,
+    pub reasoning: Option<ReasoningSegment>,
+}
+
+impl ReasoningSegment {
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+    pub fn truncated(&self) -> bool {
+        self.truncated
+    }
+}
+
+/// Cap text at `MAX_REJECTED_OUTPUT_BYTES` on a character boundary.
+pub(crate) fn capped_output(text: &str, truncated: bool) -> ReasoningSegment {
+    let end = text.floor_char_boundary(MAX_REJECTED_OUTPUT_BYTES);
+    ReasoningSegment {
+        text: text[..end].to_owned(),
+        truncated: truncated || end < text.len(),
+    }
+}
+
+/// A recorded generation plus, when requested, the output of a failed decode.
+pub type Attempt = (
+    Result<(Response, Option<ReasoningSegment>), InferenceError>,
+    Option<RejectedOutput>,
+);
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum InferenceError {
@@ -431,16 +465,18 @@ pub trait Provider: Send + Sync {
         request: Request,
         cancellation: CancellationToken,
     ) -> impl Future<Output = Result<Response, InferenceError>> + Send;
-    fn generate_recorded(
+    /// A generation with any separate reasoning segment. With `capture`, a
+    /// provider that can also returns the model output of a failed decode.
+    fn generate_attempt(
         &self,
         request: Request,
         cancellation: CancellationToken,
-    ) -> impl Future<Output = Result<(Response, Option<ReasoningSegment>), InferenceError>> + Send
-    {
+        capture: bool,
+    ) -> impl Future<Output = Attempt> + Send {
+        let _ = capture;
         async move {
-            self.generate(request, cancellation)
-                .await
-                .map(|response| (response, None))
+            let result = self.generate(request, cancellation).await;
+            (result.map(|response| (response, None)), None)
         }
     }
 }
@@ -643,18 +679,33 @@ impl<P: Provider> Provider for &P {
     ) -> Result<Response, InferenceError> {
         (**self).generate(request, cancellation).await
     }
-    async fn generate_recorded(
+    async fn generate_attempt(
         &self,
         request: Request,
         cancellation: CancellationToken,
-    ) -> Result<(Response, Option<ReasoningSegment>), InferenceError> {
-        (**self).generate_recorded(request, cancellation).await
+        capture: bool,
+    ) -> Attempt {
+        (**self)
+            .generate_attempt(request, cancellation, capture)
+            .await
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capped_output_cuts_on_a_character_boundary() {
+        let short = capped_output("abc", false);
+        assert_eq!((short.text.as_str(), short.truncated), ("abc", false));
+        let long = capped_output(
+            &format!("{}é", "x".repeat(MAX_REJECTED_OUTPUT_BYTES - 1)),
+            false,
+        );
+        assert_eq!(long.text.len(), MAX_REJECTED_OUTPUT_BYTES - 1);
+        assert!(long.truncated);
+    }
 
     fn code(text: &str) -> String {
         match decode_decision(text) {

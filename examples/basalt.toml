@@ -7,3 +7,8 @@ address = "127.0.0.1:18080"
 # Replace both values with your server's model ID and deployed revision.
 model = "your-served-model"
 revision = "your-deployed-revision"
+
+# Operator opt-in: keep encrypted, audited model output of attempts that
+# did not commit. Read only with the reasoning grant. Off by default.
+# [reasoning]
+# capture_rejected_decision = true

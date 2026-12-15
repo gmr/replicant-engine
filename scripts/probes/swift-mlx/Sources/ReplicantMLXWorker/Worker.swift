@@ -25,6 +25,9 @@ struct Request: Decodable, Sendable {
     let prompt: String
     let profile: Profile
     let thinking: Bool?
+    // The engine asks for the raw answer of an invalid decision only when the
+    // operator enables rejected decision capture.
+    let capture_rejected: Bool?
 }
 
 @main
@@ -193,14 +196,21 @@ struct Worker {
             else if text.contains("```") { "code_fence" }
             else if hasTrailingText(text) { "trailing_text" }
             else { "not_json" }
+        let reasoningEntry: [String: Any]? = reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? nil : ["text":reasoning,"truncated":truncated]
         guard reason == nil, let decision else {
-            return ["decision":NSNull(),"input_tokens":count,"output_tokens":generated,
+            var reply: [String: Any] = ["decision":NSNull(),"input_tokens":count,"output_tokens":generated,
                     "error":"invalid_decision","decode_reason":reason ?? "not_json"]
+            if r.capture_rejected == true {
+                // Raw text goes only to the engine's encrypted store, never to a log.
+                let kept = String(decoding: Data(output.utf8.prefix(48000)), as: UTF8.self)
+                reply["raw_output"] = ["text":kept,"truncated":limitHit || output.utf8.count > 48000]
+                reply["reasoning"] = reasoningEntry
+            }
+            return reply
         }
         var reply: [String: Any] = ["decision":decision,"input_tokens":count,"output_tokens":generated]
-        if !reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            reply["reasoning"] = ["text":reasoning,"truncated":truncated]
-        }
+        reply["reasoning"] = reasoningEntry
         return reply
     }
 
@@ -227,7 +237,7 @@ struct Worker {
                 let r = try JSONDecoder().decode(Request.self, from: line)
                 pending.removeSubrange(...end)
                 guard r.protocol == 1, r.profile.model == model, r.profile.revision == revision,
-                    r.profile.template_version == "visible-event-v25+mlx-worker-v7", r.profile.context_tokens > 1,
+                    r.profile.template_version == "visible-event-v25+mlx-worker-v8", r.profile.context_tokens > 1,
                     r.profile.max_output_tokens > 0, r.profile.max_output_tokens < r.profile.context_tokens,
                     r.profile.context_tokens <= 1048576, r.profile.temperature.isFinite,
                     r.profile.temperature >= 0, r.profile.temperature <= 2 else { exit(2) }
@@ -239,8 +249,10 @@ struct Worker {
                 reply["model"] = model
                 reply["revision"] = revision
                 var bytes = try JSONSerialization.data(withJSONObject: reply, options: [.sortedKeys])
-                if bytes.count > 65535 && reply.removeValue(forKey: "reasoning") != nil {
-                    bytes = try JSONSerialization.data(withJSONObject: reply, options: [.sortedKeys])
+                for key in ["reasoning", "raw_output"] where bytes.count > 65535 {
+                    if reply.removeValue(forKey: key) != nil {
+                        bytes = try JSONSerialization.data(withJSONObject: reply, options: [.sortedKeys])
+                    }
                 }
                 guard bytes.count <= 65535 else { exit(2) }
                 bytes.append(10)

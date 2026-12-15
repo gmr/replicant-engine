@@ -38,6 +38,12 @@ for line in sys.stdin:
     if mode=='decode':out.update(decision=None,error='invalid_decision',decode_reason='code_fence')
     if mode=='decode-foreign':out.update(decision=None,error='invalid_decision',decode_reason='PRIVATE_REASON')
     if mode=='unknown-field':out['decision']['PRIVATE_KEY']=1
+    if mode.startswith('raw-'):
+        with open(marker + '.capture', 'a') as f: f.write(str(r.get('capture_rejected')) + '\n')
+        text={'raw-fence':'```json\n{"action":{"kind":"wait"}}\n```','raw-trailing':'{"action":{"kind":"wait"}} I chose to wait.','raw-huge':'Y'*50000,'raw-unasked':'PRIVATE_RAW'}[mode]
+        out.update(decision=None,error='invalid_decision',decode_reason='not_json')
+        if r.get('capture_rejected') or mode=='raw-unasked':
+            out['raw_output']={'text':text,'truncated':False}
     print(json.dumps(out),flush=True)
 "#;
 fn request(life: &str, note: &str) -> Request {
@@ -184,6 +190,53 @@ async fn decode_failures_carry_only_safe_reason_codes() {
         assert!(!error.to_string().contains("PRIVATE"));
         p.shutdown().await;
     }
+}
+#[tokio::test]
+async fn raw_output_is_requested_and_returned_only_with_capture() {
+    for (mode, expected, truncated) in [
+        (
+            "raw-fence",
+            "```json\n{\"action\":{\"kind\":\"wait\"}}\n```".to_string(),
+            false,
+        ),
+        (
+            "raw-trailing",
+            "{\"action\":{\"kind\":\"wait\"}} I chose to wait.".to_string(),
+            false,
+        ),
+        (
+            "raw-huge",
+            "Y".repeat(replicant_engine::inference::MAX_REJECTED_OUTPUT_BYTES),
+            true,
+        ),
+    ] {
+        let (_dir, p, marker) = setup(mode);
+        let (result, captured) = p
+            .generate_attempt(request("a", "PROMPT"), CancellationToken::new(), true)
+            .await;
+        assert_eq!(
+            result.err(),
+            Some(InferenceError::DecodeFailed("not_json".into()))
+        );
+        let captured = captured.unwrap();
+        assert_eq!(captured.answer.text(), expected, "{mode}");
+        assert_eq!(captured.answer.truncated(), truncated, "{mode}");
+        let (_, captured) = p
+            .generate_attempt(request("a", "PROMPT"), CancellationToken::new(), false)
+            .await;
+        assert!(captured.is_none());
+        let asked = std::fs::read_to_string(format!("{}.capture", marker.display())).unwrap();
+        assert_eq!(asked, "True\nNone\n", "{mode}");
+        p.shutdown().await;
+    }
+    // A worker that sends raw text unasked breaks the protocol.
+    let (_dir, p, _marker) = setup("raw-unasked");
+    let (result, captured) = p
+        .generate_attempt(request("a", "PROMPT"), CancellationToken::new(), false)
+        .await;
+    assert_eq!(result.err(), Some(InferenceError::InvalidDecision));
+    assert!(captured.is_none());
+    p.shutdown().await;
 }
 #[tokio::test]
 async fn cancellation_deadline_and_dropped_future_kill_and_reap_worker() {
@@ -358,7 +411,7 @@ async fn configured_daemon_uses_worker_identity_budget_units_and_durable_decisio
     .await
     .unwrap();
     let metadata: (String, String) =
-        sqlx::query_as("SELECT checkpoint_revision,template_version FROM reasoning")
+        sqlx::query_as("SELECT checkpoint_revision,template_version FROM reasoning_attempts")
             .fetch_one(&pool)
             .await
             .unwrap();
@@ -487,7 +540,7 @@ async fn local_thinking_is_encrypted_and_accessible_only_with_reasoning_scope() 
         .await
         .unwrap();
     let ciphertext: Vec<u8> =
-        sqlx::query_scalar("SELECT ciphertext FROM reasoning WHERE decision_id = ?")
+        sqlx::query_scalar("SELECT ciphertext FROM reasoning_attempts WHERE decision_id = ?")
             .bind(decision)
             .fetch_one(&pool)
             .await

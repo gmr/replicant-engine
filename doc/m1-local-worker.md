@@ -122,7 +122,7 @@ requests that cannot fit the reserved context. Rust also checks returned usage.
 `count_tokens` on this adapter is only a conservative byte bound; it is not the
 checkpoint tokenizer. Status budget units become `checkpoint_tokens`, and decision
 metadata records the configured checkpoint and current template version
-(`visible-event-v25+mlx-worker-v7`). The daemon reserves the full context before dispatch. A valid local-worker
+(`visible-event-v25+mlx-worker-v8`). The daemon reserves the full context before dispatch. A valid local-worker
 response settles that reservation to the measured prompt plus generated tokens.
 Failed, interrupted, or unverified calls retain their full reservations. A
 research continuation has its own reservation and settlement.
@@ -135,6 +135,23 @@ values; any other value becomes a plain invalid decision. The worker also
 removes one code fence that wraps the whole answer before parsing. For a
 decoded object, the engine names the failing schema path, for example
 `missing_field:decision.action.body`.
+
+Protocol `mlx-worker-v8` adds `capture_rejected` to the request. The engine
+sends it only when the operator sets `[reasoning] capture_rejected_decision =
+true`. It is off by default, and without it the protocol is unchanged. With
+it, an `invalid_decision` reply also carries `raw_output` (`text`,
+`truncated`), the answer as generated and cut at 48,000 bytes, and any
+reasoning segment. The engine rejects a reply that has `raw_output` without
+the request. This option goes beyond the reasoning-only retention rule. The
+engine encrypts the text into `reasoning_attempts` with its own nonce and AAD,
+and audits every read. It is never written to a log, event, prompt or
+timeline. The reasoning grant reads it through
+`GET /v1/operator/replicants/{id}/decisions/{decision}/attempts/{attempt}`.
+The `attempt_id` comes from the `inference_failed` event. The TUI `reasoning`
+command, run on that event, shows the output in a separate section. A
+validation rejection keeps the decoded decision JSON with its reason code.
+A timeout or cancellation keeps nothing, because the worker is stopped before
+it can reply.
 
 Cancellation, timeout, dropped generation futures, invalid replies and provider
 shutdown terminate the worker process group. A validated idle worker is reused;
