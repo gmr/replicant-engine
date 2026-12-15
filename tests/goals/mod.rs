@@ -38,6 +38,7 @@ fn response(job: &Job, action: Action, goal: Option<GoalChange>, wake: Option<u6
             interruption: None,
             review: None,
             request_dream: false,
+            recall_plan: None,
             dream: None,
             note: String::new(),
             next_wake_seconds: wake,

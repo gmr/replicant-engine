@@ -31,6 +31,7 @@ fn response(job: &Job, action: Action) -> Response {
             interruption: None,
             review: None,
             request_dream: false,
+            recall_plan: None,
             dream: None,
         },
         usage: Usage {

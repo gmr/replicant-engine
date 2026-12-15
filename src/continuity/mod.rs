@@ -21,6 +21,7 @@ mod introductions;
 mod mute;
 mod notebook;
 mod peers;
+mod recall_planning;
 pub use peers::PEER_FIXTURE_MESSAGE;
 mod reading;
 mod relationships;
@@ -100,7 +101,7 @@ pub enum Error {
     Crypto,
 }
 pub type Result<T> = std::result::Result<T, Error>;
-const LIFE_SCHEMA_VERSION: i64 = 32;
+const LIFE_SCHEMA_VERSION: i64 = 33;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -1132,7 +1133,21 @@ impl Store {
                         .map(|reason| (*id, reason))
                 })
                 .collect();
-            let provenance = json!({"memory_ids": ids, "passage_ids": passage_ids, "selection_reasons": reasons, "reason": prompt["reading"]["retrieval"], "semantic_status": prompt["reading"]["semantic_status"]});
+            let mut provenance = json!({"memory_ids": ids, "passage_ids": passage_ids, "selection_reasons": reasons, "reason": prompt["reading"]["retrieval"], "semantic_status": prompt["reading"]["semantic_status"]});
+            if let Some(plan) = selection.and_then(|s| s.plan.as_ref()) {
+                let mut matches = plan.reading_matches.clone();
+                matches.retain(|id, _| ids.contains(&id.as_str()));
+                for (key, value) in plan
+                    .stored
+                    .provenance(&matches)
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                {
+                    provenance[key] = value.clone();
+                }
+                Self::log_recall_planning(&mut tx, job, &plan.stored, ids.len()).await?;
+            }
             sqlx::query("INSERT INTO recall_contexts (reservation_id, receipt_id, epoch, provenance) VALUES (?, ?, ?, ?) ON CONFLICT(reservation_id) DO UPDATE SET provenance=excluded.provenance")
                 .bind(&job.reservation_id).bind(&job.receipt_id).bind(job.epoch).bind(provenance.to_string()).execute(&mut *tx).await?;
         }
@@ -1147,7 +1162,10 @@ impl Store {
             &["wait", "remember_conversation"]
         } else if prompt.get("older_messages").is_some() {
             &["create"]
-        } else if prompt.get("sleep_review").is_some() || prompt.get("dream_task").is_some() {
+        } else if prompt.get("sleep_review").is_some()
+            || prompt.get("dream_task").is_some()
+            || prompt.get("recall_planning").is_some()
+        {
             &["wait"]
         } else if prompt.get("creator_contact_opportunity").is_some() {
             &["wait", "approach"]
@@ -1362,9 +1380,11 @@ impl Store {
         if response.life_id != job.life_id || response.epoch != job.epoch as u64 {
             return Err(Error::Stale);
         }
-        if response.decision.request_dream
-            && !matches!(response.decision.action, Action::Sleep { .. })
+        if response.decision.recall_plan.is_some()
+            || (response.decision.request_dream
+                && !matches!(response.decision.action, Action::Sleep { .. }))
         {
+            // A recall plan is valid only on the separate planning task.
             return Err(Error::Invalid);
         }
         if let Action::Sleep { duration_seconds } = response.decision.action

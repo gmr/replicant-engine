@@ -8,3 +8,9 @@ retry_backoff_ms = 1000
 max_pending_inputs = 64
 life_tokens_per_active_hour = 262144
 host_tokens_per_wall_hour = 524288
+
+# Search-intent pass before chat and peer replies. Omit the table for defaults.
+[recall_planning]
+enabled = true
+timeout_ms = 15000
+max_output_tokens = 256

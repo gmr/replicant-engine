@@ -48,6 +48,8 @@ pub struct Capabilities {
     pub structured_decisions: bool,
     pub separate_reasoning: bool,
     pub cancellation: bool,
+    /// The provider can answer the engine's recall planning task.
+    pub recall_planning: bool,
 }
 
 #[derive(Clone)]
@@ -193,9 +195,47 @@ pub struct RelationshipAppraisal {
     pub reason: String,
 }
 
+/// Search intent from the recall planning task. The engine validates it and
+/// runs every search itself; the planner never sees memory content.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecallPlan {
+    pub needed: bool,
+    pub queries: Vec<RecallQuery>,
+    pub entities: Vec<String>,
+    pub time_scope: TimeScope,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecallQuery {
+    pub text: String,
+    pub sources: Vec<RecallSource>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kinds: Vec<crate::continuity::RecallKind>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecallSource {
+    Reading,
+    ConversationMemory,
+    EarlierChat,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TimeScope {
+    Any,
+    Recent,
+    Older,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Decision {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recall_plan: Option<RecallPlan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relationship: Option<RelationshipAppraisal>,
     #[serde(default)]
@@ -288,13 +328,20 @@ pub struct Script {
 
 pub struct ScriptedProvider {
     scripts: Mutex<VecDeque<Script>>,
+    recall_planning: bool,
 }
 
 impl ScriptedProvider {
     pub fn new(scripts: impl IntoIterator<Item = Script>) -> Self {
         Self {
             scripts: Mutex::new(scripts.into_iter().collect()),
+            recall_planning: false,
         }
+    }
+    /// Advertise the recall planning capability, so scripts must answer it.
+    pub fn with_recall_planning(mut self) -> Self {
+        self.recall_planning = true;
+        self
     }
 }
 
@@ -306,6 +353,7 @@ impl Provider for ScriptedProvider {
             structured_decisions: true,
             separate_reasoning: false,
             cancellation: true,
+            recall_planning: self.recall_planning,
         }
     }
 
@@ -375,6 +423,7 @@ pub fn fixture_decision(recipient: &str) -> Decision {
         interruption: None,
         review: None,
         request_dream: false,
+        recall_plan: None,
         dream: None,
         action: Action::Send {
             recipient: recipient.into(),
@@ -432,6 +481,7 @@ impl Provider for FixtureProvider {
                 interruption: None,
                 review: None,
                 request_dream: false,
+                recall_plan: None,
                 dream: None,
                 action: Action::Wait {},
                 note: String::new(),

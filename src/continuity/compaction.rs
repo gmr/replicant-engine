@@ -28,7 +28,7 @@ async fn current_summary(tx: &mut Transaction<'_, Sqlite>) -> Result<(i64, Strin
             .unwrap_or_default(),
     )
 }
-async fn claim_active(tx: &mut Transaction<'_, Sqlite>, job: &Job) -> Result<bool> {
+pub(super) async fn claim_active(tx: &mut Transaction<'_, Sqlite>, job: &Job) -> Result<bool> {
     Ok(sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM inbox JOIN inbox_attempts USING (receipt_id)
         WHERE receipt_id=? AND job_status='processing' AND claim_epoch=? AND reservation_id=?)",

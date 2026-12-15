@@ -1,9 +1,12 @@
-//! Select contextual recall for creator chat without another inference pass.
+//! Select contextual recall for creator chat. A validated recall plan from the
+//! planning pass supplies the queries; otherwise, or when planning fails, a
+//! deterministic query is built from the message and recent turns.
 use super::*;
 use std::collections::BTreeSet;
 
 const INDEX_BATCH: i64 = 512;
 const CHAT_HITS: i64 = 3;
+const CONVERSATION_HITS: usize = 4;
 
 fn terms(text: &str) -> impl Iterator<Item = String> + '_ {
     text.split(|c: char| !c.is_alphanumeric())
@@ -186,6 +189,49 @@ async fn index_chat(tx: &mut Transaction<'_, Sqlite>, life: &Life) -> Result<()>
     Ok(())
 }
 
+/// Quote alphanumeric words only, so query text cannot add FTS operators.
+fn fts_expression(query: &str) -> Option<String> {
+    let words: Vec<_> = query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .take(32)
+        .map(|word| format!("\"{word}\""))
+        .collect();
+    (!words.is_empty()).then(|| words.join(" OR "))
+}
+
+/// Merge per-query hits by key. Rank by best per-query rank, then by the
+/// number of queries matched; keep at most `limit` items.
+fn merge_hits(
+    runs: Vec<(usize, Vec<Value>)>,
+    key: &str,
+    limit: usize,
+) -> (Vec<Value>, BTreeMap<String, Vec<usize>>) {
+    let mut merged: Vec<(Value, usize, Vec<usize>)> = Vec::new();
+    for (index, items) in runs {
+        for (rank, item) in items.into_iter().enumerate() {
+            match merged.iter_mut().find(|m| m.0[key] == item[key]) {
+                Some(entry) => {
+                    entry.1 = entry.1.min(rank);
+                    entry.2.push(index);
+                }
+                None => merged.push((item, rank, vec![index])),
+            }
+        }
+    }
+    merged.sort_by(|a, b| {
+        a.1.cmp(&b.1)
+            .then_with(|| b.2.len().cmp(&a.2.len()))
+            .then_with(|| a.0[key].as_i64().cmp(&b.0[key].as_i64()))
+    });
+    merged.truncate(limit);
+    let matches = merged
+        .iter()
+        .map(|m| (m.0[key].to_string(), m.2.clone()))
+        .collect();
+    (merged.into_iter().map(|m| m.0).collect(), matches)
+}
+
 async fn older_chat(
     tx: &mut Transaction<'_, Sqlite>,
     life: &Life,
@@ -193,11 +239,9 @@ async fn older_chat(
     query: &str,
 ) -> Result<Vec<Value>> {
     index_chat(tx, life).await?;
-    let expression = query
-        .split_whitespace()
-        .map(|word| format!("\"{word}\""))
-        .collect::<Vec<_>>()
-        .join(" OR ");
+    let Some(expression) = fts_expression(query) else {
+        return Ok(Vec::new());
+    };
     let rows: Vec<(i64, String, String)> = sqlx::query_as(
         "SELECT e.event_seq, json_extract(e.payload,'$.sender_id'), json_extract(e.payload,'$.body')
          FROM creator_chat_fts JOIN events e ON creator_chat_fts.rowid=e.event_seq
@@ -248,16 +292,46 @@ impl Store {
         selection: &super::semantic::RecallSelection,
         prompt: &mut Value,
     ) -> Result<()> {
-        let Some(query) = selection.chat_query.as_deref() else {
+        use crate::inference::RecallSource;
+        let planned = selection
+            .plan
+            .as_ref()
+            .filter(|p| p.stored.needed().is_some());
+        if planned.is_none() && selection.chat_query.is_none() && selection.plan.is_none() {
             return Ok(());
-        };
+        }
         let source = Self::deferred_creator_source(tx, &job.receipt_id).await?;
         let cutoff =
             super::compaction::source_cutoff(tx, source.as_deref().unwrap_or(&job.receipt_id))
                 .await?;
-        let conversation_memories =
-            Self::recalled_conversation_memories(tx, life, query, cutoff).await?;
-        let chat = older_chat(tx, life, oldest_recent, query).await?;
+        let mut conversation_matches = BTreeMap::new();
+        let mut chat_matches = BTreeMap::new();
+        let (conversation_memories, chat) = if let Some(plan) = planned {
+            let mut memory_runs = Vec::new();
+            for (index, query) in plan.stored.queries_for(RecallSource::ConversationMemory) {
+                memory_runs.push((
+                    index,
+                    Self::recalled_conversation_memories(tx, life, &query, cutoff).await?,
+                ));
+            }
+            let mut chat_runs = Vec::new();
+            for (index, query) in plan.stored.queries_for(RecallSource::EarlierChat) {
+                chat_runs.push((index, older_chat(tx, life, oldest_recent, &query).await?));
+            }
+            let memories;
+            (memories, conversation_matches) =
+                merge_hits(memory_runs, "answer_sequence", CONVERSATION_HITS);
+            let chat;
+            (chat, chat_matches) = merge_hits(chat_runs, "sequence", CHAT_HITS as usize);
+            (memories, chat)
+        } else if let Some(query) = selection.chat_query.as_deref() {
+            (
+                Self::recalled_conversation_memories(tx, life, query, cutoff).await?,
+                older_chat(tx, life, oldest_recent, query).await?,
+            )
+        } else {
+            (Vec::new(), Vec::new())
+        };
         let mut memories = Vec::new();
         let mut remaining = 4096;
         if !selection.ids.is_empty() {
@@ -274,20 +348,37 @@ impl Store {
                 }
             }
         }
-        if chat.is_empty() && memories.is_empty() && conversation_memories.is_empty() {
+        let items = chat.len() + memories.len() + conversation_memories.len();
+        if let Some(plan) = &selection.plan {
+            Self::log_recall_planning(tx, job, &plan.stored, items).await?;
+        }
+        if items == 0 && selection.plan.is_none() {
             return Ok(());
         }
-        let provenance = json!({
+        let mut provenance = json!({
             "mode":"contextual_creator_chat", "reason":selection.retrieval,
             "memory_ids":memories.iter().filter_map(|m|m["memory_id"].as_str()).collect::<Vec<_>>(),
             "older_chat_sequences":chat.iter().filter_map(|m|m["sequence"].as_i64()).collect::<Vec<_>>(),
             "conversation_memory_sequences":conversation_memories.iter().filter_map(|m|m["answer_sequence"].as_i64()).collect::<Vec<_>>(),
             "semantic_status":selection.status,
         });
+        if let Some(plan) = &selection.plan {
+            let mut matches = plan.reading_matches.clone();
+            matches.retain(|id, _| memories.iter().any(|m| m["memory_id"] == id.as_str()));
+            let planner = plan.stored.provenance(&matches);
+            for (key, value) in planner.as_object().into_iter().flatten() {
+                provenance[key] = value.clone();
+            }
+            provenance["planner_conversation_matches"] = json!(conversation_matches);
+            provenance["planner_chat_matches"] = json!(chat_matches);
+        }
         sqlx::query("INSERT INTO recall_contexts (reservation_id,receipt_id,epoch,provenance)
              VALUES (?,?,?,?) ON CONFLICT(reservation_id) DO UPDATE SET provenance=excluded.provenance")
             .bind(&job.reservation_id).bind(&job.receipt_id).bind(job.epoch).bind(provenance.to_string())
             .execute(&mut **tx).await?;
+        if items == 0 {
+            return Ok(());
+        }
         prompt["recall"] = json!({
             "reading_memories":memories, "earlier_conversation":chat,
             "conversation_memories":conversation_memories,
@@ -315,6 +406,15 @@ mod tests {
             Some("decide lantern story")
         );
         assert!(context_query(&json!({"message":"/search open question"})).is_none());
+    }
+
+    #[test]
+    fn fts_expressions_quote_only_alphanumeric_words() {
+        assert_eq!(
+            fts_expression("lantern\" OR body:* NEAR(x) ^").as_deref(),
+            Some("\"lantern\" OR \"OR\" OR \"body\" OR \"NEAR\" OR \"x\"")
+        );
+        assert!(fts_expression("\"*\" ^ ()").is_none());
     }
 
     #[tokio::test]

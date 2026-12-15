@@ -38,6 +38,7 @@ fn response(job: &Job, action: Action) -> Response {
             interruption: None,
             review: None,
             request_dream: false,
+            recall_plan: None,
             dream: None,
             action,
             note: "PRIVATE_PROVIDER_NOTE".into(),

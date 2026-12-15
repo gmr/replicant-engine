@@ -9,6 +9,7 @@ pub struct EngineConfig {
     pub openai_fetch: Option<OpenAiFetchConfig>,
     pub proactive_creator_chat: Vec<String>,
     pub embedding: Option<crate::embedding::EmbeddingConfig>,
+    pub recall_planning: RecallPlanningConfig,
     // Read older config files and backup manifests without retaining reviewer settings.
     #[doc(hidden)]
     #[serde(skip_serializing, deserialize_with = "ignore_retired_review")]
@@ -24,6 +25,25 @@ pub struct EngineConfig {
     pub life_tokens_per_active_hour: i64,
     pub host_tokens_per_wall_hour: i64,
 }
+/// Bounds for the search-intent pass that runs before chat and peer replies.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RecallPlanningConfig {
+    pub enabled: bool,
+    pub timeout_ms: u64,
+    pub max_output_tokens: usize,
+}
+
+impl Default for RecallPlanningConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            timeout_ms: 15000,
+            max_output_tokens: 256,
+        }
+    }
+}
+
 /// Presence enables creator-requested research with persisted chat answers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -84,6 +104,7 @@ impl Default for EngineConfig {
             openai_fetch: None,
             proactive_creator_chat: Vec::new(),
             embedding: None,
+            recall_planning: RecallPlanningConfig::default(),
             creator_chat_review: (),
             basalt: None,
             local_worker: None,
@@ -126,6 +147,10 @@ pub enum ConfigError {
     Embedding,
     #[error("timeout_ms must be between 1 and 300000")]
     Timeout,
+    #[error(
+        "recall_planning timeout_ms must be between 1 and 300000; max_output_tokens must be positive and smaller than context_tokens"
+    )]
+    RecallPlanning,
     #[error("max_pending_inputs must be between 1 and 1024")]
     Queue,
     #[error(
@@ -231,6 +256,13 @@ impl EngineConfig {
         if !(1..=300000).contains(&self.timeout_ms) {
             return Err(ConfigError::Timeout);
         }
+        let planning = &self.recall_planning;
+        if !(1..=300000).contains(&planning.timeout_ms)
+            || planning.max_output_tokens == 0
+            || planning.max_output_tokens >= self.context_tokens
+        {
+            return Err(ConfigError::RecallPlanning);
+        }
         if !(1..=10).contains(&self.max_inference_attempts)
             || !(1..=60000).contains(&self.retry_backoff_ms)
         {
@@ -257,4 +289,29 @@ impl EngineConfig {
 
 fn ignore_retired_review<'de, D: serde::Deserializer<'de>>(input: D) -> Result<(), D::Error> {
     serde::de::IgnoredAny::deserialize(input).map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recall_planning_table_is_optional_and_bounded() {
+        assert_eq!(
+            EngineConfig::parse("").unwrap().recall_planning,
+            RecallPlanningConfig::default()
+        );
+        let off = EngineConfig::parse("[recall_planning]\nenabled=false\n").unwrap();
+        assert!(!off.recall_planning.enabled);
+        assert_eq!(off.recall_planning.timeout_ms, 15000);
+        for bad in [
+            "[recall_planning]\ntimeout_ms=0\n",
+            "[recall_planning]\ntimeout_ms=300001\n",
+            "[recall_planning]\nmax_output_tokens=0\n",
+            "[recall_planning]\nmax_output_tokens=32768\n",
+            "[recall_planning]\nunknown=1\n",
+        ] {
+            assert!(EngineConfig::parse(bad).is_err(), "{bad}");
+        }
+    }
 }

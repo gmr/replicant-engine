@@ -44,6 +44,10 @@ rest, drive, goal, commitment, and relationship context as autonomous decisions.
   decision. The life sees a short history of its own errors with the prompt
   sections, task instructions, and decoded action shape when available.
 
+- Before a chat or peer reply, a [recall planning pass](doc/m3-recall-planning.md)
+  asks the model for search intent from the conversation only. The engine runs
+  the searches and falls back to the word-based query on any failure.
+
 These paths passed scripted checks on disposable stores. The updated MLX worker
 builds. A new live run is still needed to measure appraisal and reply behavior.
 See the [creator chat guide](doc/creator-chat.md) for setup and diagnostics.

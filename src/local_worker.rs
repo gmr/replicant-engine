@@ -8,7 +8,7 @@ use crate::private_worker::JsonWorker;
 use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, time::Duration};
 use tokio_util::sync::CancellationToken;
-pub const TEMPLATE_VERSION: &str = "visible-event-v24+mlx-worker-v6";
+pub const TEMPLATE_VERSION: &str = "visible-event-v25+mlx-worker-v6";
 const MAX_REQUEST_BYTES: usize = 1_048_576;
 const MAX_RESPONSE_BYTES: usize = 65_536;
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -214,6 +214,7 @@ impl Provider for LocalWorkerProvider {
             structured_decisions: true,
             separate_reasoning: self.launch.thinking,
             cancellation: true,
+            recall_planning: true,
         }
     }
     // This is a conservative byte bound, not a checkpoint tokenizer result. The

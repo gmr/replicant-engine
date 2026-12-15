@@ -65,6 +65,7 @@ impl Provider for RunProvider {
                 structured_decisions: true,
                 separate_reasoning: false,
                 cancellation: true,
+                recall_planning: false,
             },
         }
     }

@@ -1,5 +1,7 @@
 # Sleep review and staged recall
 
+Chat and peer replies select recall with a separate [recall planning pass](m3-recall-planning.md).
+
 This is the first M3 memory slice, not completion of M2 or M3. It uses the existing
 provider contract and a bounded sleep task. The default fixture declines the
 review; scripted ratings demonstrate the rules. No live-model consolidation result

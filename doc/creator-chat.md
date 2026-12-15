@@ -46,6 +46,14 @@ history in its own waking context. The history excludes raw context values, raw 
 private reasoning. A conversation-memory review can keep valid entries from a
 batch and records why each invalid candidate was rejected.
 
+## Recall before a reply
+
+Before the replicant decides, the engine can ask the model what to search
+for. It sends only the conversation, never memory content, and runs the
+searches itself. If planning fails, recall uses the earlier word-based query.
+Disable it with `[recall_planning] enabled = false`. See
+[recall planning](m3-recall-planning.md).
+
 ## Longer conversations
 
 The current message, pending creator messages and recent turns stay verbatim

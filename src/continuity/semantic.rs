@@ -29,6 +29,10 @@ pub enum RecallKind {
     Opinion,
     Reflection,
 }
+/// Reading memories searched for a creator chat turn.
+const CHAT_RECALL_LIMIT: usize = 8;
+/// Reading memories searched for other waking turns.
+const WAKE_RECALL_LIMIT: usize = 10;
 fn search_limit() -> usize {
     10
 }
@@ -124,6 +128,7 @@ struct Generation {
 }
 pub(super) struct RecallSelection {
     pub chat_query: Option<String>,
+    pub plan: Option<super::recall_planning::PlanContext>,
     pub ids: Vec<String>,
     pub passages: BTreeMap<String, Vec<String>>,
     pub reasons: BTreeMap<String, String>,
@@ -338,10 +343,17 @@ impl Store {
         {
             return Ok(base);
         }
+        let stored = self.recall_plan_for(job).await?;
         if prompt.get("creator_chat").is_some() {
             return self
-                .select_chat_recall(job, base, &prompt, encoder, cancel)
+                .select_chat_recall(job, base, &prompt, encoder, cancel, stored)
                 .await;
+        }
+        if let Some(stored) = stored.as_ref().filter(|s| s.plan.is_some()) {
+            let selection = self
+                .plan_selection(job, stored.clone(), false, encoder, cancel)
+                .await?;
+            return self.inference_request_selected(job, Some(&selection)).await;
         }
         let query = prompt["message"]
             .as_str()
@@ -381,8 +393,12 @@ impl Store {
         if cancel.is_cancelled() {
             return Err(Error::Stale);
         }
-        self.inference_request_selected(job, Some(&Self::recall_selection(&result, None)?))
-            .await
+        let mut selection = Self::recall_selection(&result, None)?;
+        selection.plan = stored.map(|stored| super::recall_planning::PlanContext {
+            stored,
+            reading_matches: BTreeMap::new(),
+        });
+        self.inference_request_selected(job, Some(&selection)).await
     }
 
     pub(super) async fn chat_lexical_recall(
@@ -391,8 +407,22 @@ impl Store {
         base: crate::inference::Request,
     ) -> Result<crate::inference::Request> {
         let prompt: Value = serde_json::from_str(&base.prompt)?;
+        let stored = self.recall_plan_for(job).await?;
         if prompt.get("creator_chat").is_none() {
-            return Ok(base);
+            // Without an encoder, only a valid peer-turn plan adds recall.
+            let Some(stored) = stored.filter(|s| s.plan.is_some()) else {
+                return Ok(base);
+            };
+            let selection = self
+                .plan_selection(
+                    job,
+                    stored,
+                    false,
+                    &DisabledEncoder,
+                    CancellationToken::new(),
+                )
+                .await?;
+            return self.inference_request_selected(job, Some(&selection)).await;
         }
         self.select_chat_recall(
             job,
@@ -400,8 +430,124 @@ impl Store {
             &prompt,
             &DisabledEncoder,
             CancellationToken::new(),
+            stored,
         )
         .await
+    }
+
+    /// Run each plan query against reading memories and merge the results.
+    /// Rank by the best per-query rank, then by the number of queries matched.
+    async fn plan_selection(
+        &self,
+        job: &Job,
+        stored: super::recall_planning::StoredPlan,
+        chat: bool,
+        encoder: &impl Encoder,
+        cancel: CancellationToken,
+    ) -> Result<RecallSelection> {
+        use crate::inference::RecallSource;
+        let principal = Principal {
+            actor_id: "recall-assembly".into(),
+            display_name: "Recall assembly".into(),
+            role: Role::Observer,
+            life_scope: job.life_id.clone(),
+        };
+        let limit = if chat {
+            CHAT_RECALL_LIMIT
+        } else {
+            WAKE_RECALL_LIMIT
+        };
+        let bounds = stored.bounds();
+        let (after, before) = bounds.unwrap_or_default();
+        let options = |text: &str, kinds: &[RecallKind]| {
+            let mut options = SearchOptions::new(text);
+            options.kinds = kinds.to_vec();
+            options.after_active_ms = after;
+            options.before_active_ms = before;
+            options.limit = limit;
+            options.evidence_hops = if chat { 0 } else { 2 };
+            options
+        };
+        let mut runs = Vec::new();
+        if let Some(plan) = stored.needed().filter(|_| bounds.is_some()) {
+            for (index, query) in plan.queries.iter().enumerate() {
+                if query.sources.contains(&RecallSource::Reading) {
+                    runs.push((index, options(&query.text, &query.kinds), true));
+                }
+            }
+            if let Some(entities) = stored.entity_query() {
+                runs.push((plan.queries.len(), options(&entities, &[]), false));
+            }
+        }
+        let minimum = chat.then_some(0.30);
+        let mut merged: Vec<(Value, usize, Vec<usize>)> = Vec::new();
+        let mut available = false;
+        let mut status = None;
+        for (index, options, semantic) in runs {
+            // Entities are extra lexical terms; they do not form an embedding.
+            let result = if semantic {
+                self.search_memory_matches(
+                    &principal,
+                    &job.life_id,
+                    &options,
+                    encoder,
+                    cancel.clone(),
+                    minimum,
+                )
+                .await?
+            } else {
+                self.search_memory_matches(
+                    &principal,
+                    &job.life_id,
+                    &options,
+                    &DisabledEncoder,
+                    cancel.clone(),
+                    minimum,
+                )
+                .await?
+            };
+            if cancel.is_cancelled() {
+                return Err(Error::Stale);
+            }
+            if semantic {
+                available |= result["semantic_available"].as_bool().unwrap_or(false);
+                status.get_or_insert_with(|| result["semantic_status"].clone());
+            }
+            for (rank, item) in result["items"].as_array().into_iter().flatten().enumerate() {
+                match merged
+                    .iter_mut()
+                    .find(|m| m.0["memory_id"] == item["memory_id"])
+                {
+                    Some(entry) => {
+                        entry.1 = entry.1.min(rank);
+                        entry.2.push(index);
+                    }
+                    None => merged.push((item.clone(), rank, vec![index])),
+                }
+            }
+        }
+        merged.sort_by(|a, b| {
+            a.1.cmp(&b.1)
+                .then_with(|| b.2.len().cmp(&a.2.len()))
+                .then_with(|| a.0["memory_id"].as_str().cmp(&b.0["memory_id"].as_str()))
+        });
+        merged.truncate(limit);
+        let reading_matches = merged
+            .iter()
+            .filter_map(|m| Some((m.0["memory_id"].as_str()?.to_owned(), m.2.clone())))
+            .collect();
+        let result = json!({
+            "items": merged.into_iter().map(|m| m.0).collect::<Vec<_>>(),
+            "retrieval": if available {"hybrid_rrf"} else {"bounded_lexical"},
+            "semantic_available": available,
+            "semantic_status": status.unwrap_or_else(|| json!("not_requested")),
+        });
+        let mut selection = Self::recall_selection(&result, None)?;
+        selection.plan = Some(super::recall_planning::PlanContext {
+            stored,
+            reading_matches,
+        });
+        Ok(selection)
     }
 
     async fn select_chat_recall(
@@ -411,9 +557,29 @@ impl Store {
         prompt: &Value,
         encoder: &impl Encoder,
         cancel: CancellationToken,
+        stored: Option<super::recall_planning::StoredPlan>,
     ) -> Result<crate::inference::Request> {
+        if let Some(stored) = stored.as_ref().filter(|s| s.plan.is_some()) {
+            let selection = self
+                .plan_selection(job, stored.clone(), true, encoder, cancel)
+                .await?;
+            return self.inference_request_selected(job, Some(&selection)).await;
+        }
+        let plan = stored.map(|stored| super::recall_planning::PlanContext {
+            stored,
+            reading_matches: BTreeMap::new(),
+        });
         let Some(query) = super::chat_recall::context_query(prompt) else {
-            return Ok(base);
+            // A fallback still records its planner status in provenance.
+            let Some(plan) = plan else {
+                return Ok(base);
+            };
+            let mut selection = Self::recall_selection(
+                &json!({"items": [], "retrieval": "bounded_lexical", "semantic_available": false, "semantic_status": "not_requested"}),
+                None,
+            )?;
+            selection.plan = Some(plan);
+            return self.inference_request_selected(job, Some(&selection)).await;
         };
         let principal = Principal {
             actor_id: "recall-assembly".into(),
@@ -422,7 +588,7 @@ impl Store {
             life_scope: job.life_id.clone(),
         };
         let mut options = SearchOptions::new(&query);
-        options.limit = 8;
+        options.limit = CHAT_RECALL_LIMIT;
         let result = self
             .search_memory_matches(
                 &principal,
@@ -436,8 +602,9 @@ impl Store {
         if cancel.is_cancelled() {
             return Err(Error::Stale);
         }
-        self.inference_request_selected(job, Some(&Self::recall_selection(&result, Some(query))?))
-            .await
+        let mut selection = Self::recall_selection(&result, Some(query))?;
+        selection.plan = plan;
+        self.inference_request_selected(job, Some(&selection)).await
     }
 
     fn recall_selection(result: &Value, chat_query: Option<String>) -> Result<RecallSelection> {
@@ -472,6 +639,7 @@ impl Store {
             .collect();
         Ok(RecallSelection {
             chat_query,
+            plan: None,
             reasons,
             passages,
             ids: result["items"]

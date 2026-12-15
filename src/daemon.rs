@@ -179,6 +179,8 @@ impl App {
                     let cancel = self.shutdown.child_token();
                     *self.active.lock().await =
                         Some((job.life_id.clone(), job.epoch, cancel.clone()));
+                    self.plan_recall(&provider, &job, &cancel, settle_usage)
+                        .await;
                     let request = if let Some(encoder) = &self.embedding {
                         self.store
                             .inference_request_with_encoder(&job, encoder.as_ref(), cancel.clone())
@@ -359,6 +361,37 @@ impl App {
         if let Some(task) = index_task {
             let _ = task.await;
         }
+    }
+    /// Ask the provider for search intent before the main decision. Every
+    /// failure falls back to deterministic recall; the decision proceeds.
+    async fn plan_recall(
+        &self,
+        provider: &impl crate::inference::Provider,
+        job: &crate::continuity::Job,
+        cancel: &CancellationToken,
+        settle_usage: bool,
+    ) {
+        let capable = provider.capabilities().recall_planning;
+        let Ok(Some(call)) = self.store.prepare_recall_planning(job, capable).await else {
+            return;
+        };
+        let started = tokio::time::Instant::now();
+        let result = generate_decision(provider, call.request.clone(), cancel, false)
+            .await
+            .map(|(response, _)| response);
+        if settle_usage
+            && !cancel.is_cancelled()
+            && let Ok(response) = &result
+        {
+            let _ = self
+                .store
+                .settle_local_usage(job, &call.reservation_id, response.usage)
+                .await;
+        }
+        let _ = self
+            .store
+            .record_recall_plan(job, &call, result, started.elapsed())
+            .await;
     }
     async fn cancel(&self, id: &str, new_epoch: i64) {
         if let Some((life, epoch, token)) = &*self.active.lock().await
@@ -962,4 +995,193 @@ async fn revoke_sharing(
     let life = app.store.get(&p, &id).await?;
     app.cancel(&id, life.epoch).await;
     value(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::continuity::Role;
+    use crate::inference::{
+        Capabilities, Decision, InferenceError, Provider, Request, Response as Reply, Usage,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Answers planning, compaction and decision prompts. Planner calls can
+    /// be slow and ignore cancellation, as an unresponsive provider would.
+    #[derive(Clone, Default)]
+    struct Recorder {
+        planner_delay: Duration,
+        planner: Arc<AtomicUsize>,
+        compaction: Arc<AtomicUsize>,
+        decisions: Arc<AtomicUsize>,
+    }
+    impl Provider for Recorder {
+        fn capabilities(&self) -> Capabilities {
+            Capabilities {
+                text: true,
+                images: false,
+                structured_decisions: true,
+                separate_reasoning: false,
+                cancellation: true,
+                recall_planning: true,
+            }
+        }
+        fn count_tokens(&self, text: &str) -> usize {
+            text.len()
+        }
+        async fn generate(
+            &self,
+            request: Request,
+            _: CancellationToken,
+        ) -> Result<Reply, InferenceError> {
+            let prompt: Value = serde_json::from_str(&request.prompt).unwrap();
+            let decision = if prompt.get("recall_planning").is_some() {
+                self.planner.fetch_add(1, Ordering::SeqCst);
+                tokio::time::sleep(self.planner_delay).await;
+                json!({"recall_plan":{"needed":true,"queries":[{"text":"lantern","sources":["reading"]}],"entities":[],"time_scope":"any"},"action":{"kind":"wait"},"note":"","next_wake_seconds":null})
+            } else if prompt.get("older_messages").is_some() {
+                self.compaction.fetch_add(1, Ordering::SeqCst);
+                json!({"action":{"kind":"create","title":"Conversation summary","body":"Earlier turns.","inspirations":[]},"note":"","next_wake_seconds":null})
+            } else {
+                self.decisions.fetch_add(1, Ordering::SeqCst);
+                json!({"action":{"kind":"wait"},"note":"","next_wake_seconds":null})
+            };
+            let decision: Decision = serde_json::from_value(decision).unwrap();
+            Ok(Reply {
+                life_id: request.life_id,
+                epoch: request.epoch,
+                decision,
+                usage: Usage {
+                    input_tokens: 64,
+                    output_tokens: 16,
+                },
+            })
+        }
+    }
+
+    async fn store(
+        root: &std::path::Path,
+    ) -> (Arc<Store>, Arc<crate::clock::TestClock>, Principal, String) {
+        std::fs::write(
+            root.join("engine.toml"),
+            "life_tokens_per_active_hour=4194304\nhost_tokens_per_wall_hour=4194304\n[basalt]\naddress=\"127.0.0.1:18080\"\nmodel=\"fixture\"\nrevision=\"fixture-v1\"\n",
+        )
+        .unwrap();
+        let clock = Arc::new(crate::clock::TestClock::default());
+        let store = Store::with_clock(root, clock.clone()).await.unwrap();
+        let owner = Principal {
+            actor_id: "creator".into(),
+            display_name: "Creator".into(),
+            role: Role::Operator,
+            life_scope: "*".into(),
+        };
+        let id = store
+            .create(
+                &owner,
+                "create",
+                include_str!("../examples/mara.toml"),
+                "UTC",
+            )
+            .await
+            .unwrap()
+            .id;
+        (store, clock, owner, id)
+    }
+
+    async fn until(mut done: impl AsyncFnMut() -> bool) -> bool {
+        for _ in 0..200 {
+            if done().await {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        false
+    }
+
+    #[tokio::test]
+    async fn pause_cancels_a_slow_planner_without_waiting_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, _clock, owner, id) = store(dir.path()).await;
+        let provider = Recorder {
+            planner_delay: Duration::from_secs(60),
+            ..Default::default()
+        };
+        let app = App::new(store.clone(), Duration::ZERO);
+        let worker = tokio::spawn(app.clone().worker_with_provider(provider.clone()));
+        store
+            .deliver(&owner, &id, "slow", "What about the lantern?")
+            .await
+            .unwrap();
+        assert!(until(async || provider.planner.load(Ordering::SeqCst) == 1).await);
+        let paused = tokio::time::Instant::now();
+        store
+            .transition(&owner, &id, "pause", "paused")
+            .await
+            .unwrap();
+        let life = store.get(&owner, &id).await.unwrap();
+        app.cancel(&id, life.epoch).await;
+        assert!(until(async || app.active.lock().await.is_none()).await);
+        assert!(paused.elapsed() < Duration::from_secs(2));
+        assert_eq!(provider.decisions.load(Ordering::SeqCst), 0);
+        app.shutdown.cancel();
+        worker.await.unwrap();
+        store.close().await;
+    }
+
+    #[tokio::test]
+    async fn the_worker_plans_once_even_when_compaction_rebuilds_the_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, clock, owner, id) = store(dir.path()).await;
+        for index in 0..18 {
+            store
+                .deliver(
+                    &owner,
+                    &id,
+                    &format!("turn-{index}"),
+                    &format!("Message {index}"),
+                )
+                .await
+                .unwrap();
+            let job = store.claim().await.unwrap().unwrap();
+            let mut decision = crate::inference::fixture_decision("creator");
+            decision.action = crate::policy::Action::Wait {};
+            store
+                .finish_response(
+                    &job,
+                    Reply {
+                        life_id: job.life_id.clone(),
+                        epoch: job.epoch as u64,
+                        decision,
+                        usage: Usage {
+                            input_tokens: 64,
+                            output_tokens: 16,
+                        },
+                    },
+                )
+                .await
+                .unwrap();
+        }
+        clock.advance(Duration::from_secs(21 * 60));
+        let provider = Recorder::default();
+        let app = App::new(store.clone(), Duration::ZERO);
+        let worker = tokio::spawn(app.clone().worker_with_provider(provider.clone()));
+        store
+            .deliver(&owner, &id, "current", "What about the lantern?")
+            .await
+            .unwrap();
+        // Later conversation-memory reviews also reach the decision branch.
+        assert!(until(async || provider.decisions.load(Ordering::SeqCst) >= 1).await);
+        app.shutdown.cancel();
+        worker.await.unwrap();
+        assert_eq!(provider.planner.load(Ordering::SeqCst), 1);
+        assert_eq!(provider.compaction.load(Ordering::SeqCst), 1);
+        let events = store.events(&owner, &id, 0).await.unwrap();
+        let planning: Vec<_> = events
+            .iter()
+            .filter(|e| e.kind == "recall_planning")
+            .collect();
+        assert_eq!(planning.len(), 1);
+        assert_eq!(planning[0].payload["status"], "planned");
+        store.close().await;
+    }
 }

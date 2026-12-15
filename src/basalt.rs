@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{net::SocketAddr, time::Duration};
 use tokio_util::sync::CancellationToken;
-pub const TEMPLATE_VERSION: &str = "visible-event-v24+basalt-v4";
+pub const TEMPLATE_VERSION: &str = "visible-event-v25+basalt-v4";
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct BasaltConfig {
@@ -137,6 +137,7 @@ impl Provider for Basalt {
             structured_decisions: true,
             separate_reasoning: false,
             cancellation: true,
+            recall_planning: true,
         }
     }
     fn count_tokens(&self, text: &str) -> usize {

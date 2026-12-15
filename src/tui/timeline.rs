@@ -268,6 +268,7 @@ impl TimelineEntry {
                 "Newer creator input arrived before the decision committed.".into(),
             ),
             "commitment_changed" => ("Commitment".into(), label(text("change"))),
+            "recall_planning" => ("Recall planning".into(), label(text("status"))),
             "sleep_started" => ("Fell asleep".into(), String::new()),
             "sleep_ended" | "wake" => ("Woke".into(), label(text("reason"))),
             _ => (label(kind), String::new()),

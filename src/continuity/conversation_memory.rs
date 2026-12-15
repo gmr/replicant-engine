@@ -321,7 +321,14 @@ impl Store {
         query: &str,
         cutoff: i64,
     ) -> Result<Vec<Value>> {
-        let terms = serde_json::to_string(&query.split_whitespace().collect::<Vec<_>>())?;
+        // Words of three or more characters; punctuation never reaches instr().
+        let terms = serde_json::to_string(
+            &query
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|word| word.chars().count() >= 3)
+                .map(str::to_lowercase)
+                .collect::<Vec<_>>(),
+        )?;
         let rows: Vec<(i64, Option<i64>, String, String, String)> = sqlx::query_as(
             "SELECT answer_seq, question_seq, statement, evidence_quote, a.observed_at
              FROM conversation_memories m JOIN events a ON a.event_seq=m.answer_seq

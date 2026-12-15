@@ -511,4 +511,20 @@ CREATE TABLE IF NOT EXISTS conversation_commitments (
     updated_active_ms INTEGER NOT NULL,
     closed_active_ms INTEGER
 );
-PRAGMA user_version = 32;
+-- One recall plan per claimed receipt and epoch. A valid plan is reused by
+-- retries and rebuilt requests; a fallback row records why planning failed.
+CREATE TABLE IF NOT EXISTS recall_plans (
+    receipt_id TEXT NOT NULL REFERENCES inbox(receipt_id),
+    epoch INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    plan TEXT,
+    rejection TEXT,
+    planned_active_ms INTEGER NOT NULL,
+    latency_ms INTEGER,
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    attempted INTEGER NOT NULL,
+    logged INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (receipt_id, epoch)
+);
+PRAGMA user_version = 33;

@@ -26,6 +26,7 @@ fn response(job: &Job, seconds: Option<u64>) -> Response {
             interruption: None,
             review: None,
             request_dream: false,
+            recall_plan: None,
             dream: None,
             action: Action::Wait {},
             note: "private note".into(),

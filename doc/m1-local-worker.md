@@ -122,7 +122,7 @@ requests that cannot fit the reserved context. Rust also checks returned usage.
 `count_tokens` on this adapter is only a conservative byte bound; it is not the
 checkpoint tokenizer. Status budget units become `checkpoint_tokens`, and decision
 metadata records the configured checkpoint and current template version
-(`visible-event-v24+mlx-worker-v6`). The daemon reserves the full context before dispatch. A valid local-worker
+(`visible-event-v25+mlx-worker-v6`). The daemon reserves the full context before dispatch. A valid local-worker
 response settles that reservation to the measured prompt plus generated tokens.
 Failed, interrupted, or unverified calls retain their full reservations. A
 research continuation has its own reservation and settlement.
