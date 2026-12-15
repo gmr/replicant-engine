@@ -122,7 +122,10 @@ The live worker reviews completed creator exchanges when idle and can retain
 attributed memories tied to the original question and answer. A separate
 notebook operation records, revises, or closes a standing commitment. Open
 commitments stay available independently of the conversation summary and memory
-decay. Each decision describes current action and research-tool availability.
+decay. Each commitment has a priority: high, normal (the default) or low. When
+the life is awake and idle, an agenda wake gives the commitment whose turn is
+due one turn of work. A turn is due 10 minutes (high), 1 hour (normal) or
+4 hours (low) after its last turn. Each decision describes current action and research-tool availability.
 
 With the daemon running, export the creator conversation as plain text:
 

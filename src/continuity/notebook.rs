@@ -42,12 +42,13 @@ impl Store {
             NotebookAction::Write { body } | NotebookAction::OpenQuestion { body } => {
                 Ok(valid_text(body, NOTE_BYTES).then(Vec::new))
             }
-            NotebookAction::SetCommitment { body } => {
+            NotebookAction::SetCommitment { body, .. } => {
                 Ok(valid_text(body, NOTE_BYTES).then(Vec::new))
             }
             NotebookAction::ReviseCommitment {
                 commitment_id,
                 body,
+                ..
             } => Ok((valid_text(body, NOTE_BYTES)
                 && Self::commitment_open(tx, commitment_id).await?)
                 .then(Vec::new)),
@@ -94,16 +95,117 @@ impl Store {
     }
 
     pub(super) async fn open_commitments(tx: &mut Transaction<'_, Sqlite>) -> Result<Vec<Value>> {
-        let rows: Vec<(String, String)> = sqlx::query_as(
-            "SELECT commitment_id,body FROM conversation_commitments WHERE closed_active_ms IS NULL
-             ORDER BY updated_active_ms DESC,rowid DESC LIMIT 8",
+        let rows: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT c.commitment_id,c.body,COALESCE(a.priority,'normal')
+             FROM conversation_commitments c LEFT JOIN commitment_agenda a USING (commitment_id)
+             WHERE c.closed_active_ms IS NULL
+             ORDER BY CASE COALESCE(a.priority,'normal') WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END,
+                      c.updated_active_ms DESC,c.rowid DESC LIMIT 8",
         )
         .fetch_all(&mut **tx)
         .await?;
         Ok(rows
             .into_iter()
-            .map(|(id, body)| json!({"commitment_id":id,"body":excerpt(&body,512)}))
+            .map(|(id, body, priority)| {
+                json!({"commitment_id":id,"body":excerpt(&body,512),"priority":priority})
+            })
             .collect())
+    }
+
+    async fn set_priority(
+        tx: &mut Transaction<'_, Sqlite>,
+        commitment: &str,
+        priority: Option<crate::policy::Priority>,
+    ) -> Result<()> {
+        if let Some(priority) = priority {
+            sqlx::query(
+                "INSERT INTO commitment_agenda (commitment_id,priority) VALUES (?,?)
+                 ON CONFLICT(commitment_id) DO UPDATE SET priority=excluded.priority",
+            )
+            .bind(commitment)
+            .bind(priority.as_str())
+            .execute(&mut **tx)
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// Weighted time slicing over open commitments. When the life is awake
+    /// and idle, wake it for the commitment whose turn is due first. A turn is
+    /// due one interval after the commitment was last attended or created:
+    /// 10 minutes for high priority, 1 hour for normal and 4 hours for low.
+    pub(super) async fn offer_agenda_wake(
+        tx: &mut Transaction<'_, Sqlite>,
+        life: &Life,
+    ) -> Result<bool> {
+        let busy: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM unmuted_inbox WHERE job_status IN ('pending','processing'))
+                 OR EXISTS (SELECT 1 FROM scheduled_wakes)",
+        )
+        .fetch_one(&mut **tx)
+        .await?;
+        if busy {
+            return Ok(false);
+        }
+        let due: Option<(String, String)> = sqlx::query_as(
+            "SELECT commitment_id, priority FROM (
+                 SELECT c.commitment_id, c.rowid AS seq, COALESCE(a.priority,'normal') AS priority,
+                        COALESCE(a.attended_active_ms, c.created_active_ms)
+                        + CASE COALESCE(a.priority,'normal') WHEN 'high' THEN 600000
+                              WHEN 'low' THEN 14400000 ELSE 3600000 END AS due_at
+                 FROM conversation_commitments c LEFT JOIN commitment_agenda a USING (commitment_id)
+                 WHERE c.closed_active_ms IS NULL)
+             WHERE due_at <= ? ORDER BY due_at, seq LIMIT 1",
+        )
+        .bind(life.active_ms)
+        .fetch_optional(&mut **tx)
+        .await?;
+        let Some((commitment, priority)) = due else {
+            return Ok(false);
+        };
+        sqlx::query(
+            "INSERT INTO commitment_agenda (commitment_id,attended_active_ms) VALUES (?,?)
+             ON CONFLICT(commitment_id) DO UPDATE SET attended_active_ms=excluded.attended_active_ms",
+        )
+        .bind(&commitment)
+        .bind(life.active_ms)
+        .execute(&mut **tx)
+        .await?;
+        let cause = Uuid::new_v4().to_string();
+        event(
+            tx,
+            "agenda_offered",
+            "observer",
+            &cause,
+            json!({"commitment_id":commitment,"priority":priority}),
+        )
+        .await?;
+        Self::schedule_wake(tx, &cause, 0).await?;
+        Ok(true)
+    }
+
+    /// The commitment an agenda wake is for, if it is still open.
+    pub(super) async fn agenda_focus(
+        tx: &mut Transaction<'_, Sqlite>,
+        receipt: &str,
+    ) -> Result<Option<Value>> {
+        let row: Option<(String, String, String)> = sqlx::query_as(
+            "SELECT c.commitment_id, c.body, COALESCE(a.priority,'normal')
+             FROM wake_inputs w
+             JOIN events e ON e.cause_id=w.cause_id AND e.event_kind='agenda_offered'
+             JOIN conversation_commitments c ON c.commitment_id=json_extract(e.payload,'$.commitment_id')
+             LEFT JOIN commitment_agenda a ON a.commitment_id=c.commitment_id
+             WHERE w.receipt_id=? AND c.closed_active_ms IS NULL",
+        )
+        .bind(receipt)
+        .fetch_optional(&mut **tx)
+        .await?;
+        Ok(row.map(|(id, body, priority)| json!({
+            "commitment_id": id,
+            "body": excerpt(&body, 512),
+            "priority": priority,
+            "instructions": "This turn is for this open commitment. Take one concrete step toward it now, for example with notebook, read, create or reflect. If it is done or no longer wanted, close it with close_commitment. Change how often it gets a turn with revise_commitment and priority high (every 10 minutes), normal (hourly) or low (every 4 hours). Set next_wake_seconds to continue soon."
+        })))
     }
 
     async fn commit_commitment(
@@ -113,17 +215,22 @@ impl Store {
         action: &NotebookAction,
     ) -> Result<()> {
         let (id, change, count) = match action {
-            NotebookAction::SetCommitment { body } => {
+            NotebookAction::SetCommitment { body, priority } => {
                 let rows = sqlx::query("INSERT INTO conversation_commitments (commitment_id,body,created_active_ms,updated_active_ms) VALUES (?,?,?,?)")
                     .bind(receipt).bind(body).bind(life.active_ms).bind(life.active_ms).execute(&mut **tx).await?;
+                Self::set_priority(tx, receipt, *priority).await?;
                 (receipt, "created", rows.rows_affected())
             }
             NotebookAction::ReviseCommitment {
                 commitment_id,
                 body,
+                priority,
             } => {
                 let rows = sqlx::query("UPDATE conversation_commitments SET body=?,updated_active_ms=? WHERE commitment_id=? AND closed_active_ms IS NULL")
                     .bind(body).bind(life.active_ms).bind(commitment_id).execute(&mut **tx).await?;
+                if rows.rows_affected() == 1 {
+                    Self::set_priority(tx, commitment_id, *priority).await?;
+                }
                 (commitment_id.as_str(), "revised", rows.rows_affected())
             }
             NotebookAction::CloseCommitment { commitment_id } => {

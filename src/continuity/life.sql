@@ -547,4 +547,11 @@ CREATE TABLE IF NOT EXISTS conversation_review_backoff (
     deadline_failures INTEGER NOT NULL,
     retry_after_active_ms INTEGER NOT NULL
 );
-PRAGMA user_version = 35;
+-- Scheduling state of an open commitment. A missing row means normal
+-- priority, never attended.
+CREATE TABLE IF NOT EXISTS commitment_agenda (
+    commitment_id TEXT PRIMARY KEY REFERENCES conversation_commitments(commitment_id),
+    priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('high', 'normal', 'low')),
+    attended_active_ms INTEGER
+);
+PRAGMA user_version = 36;

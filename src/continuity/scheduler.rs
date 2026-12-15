@@ -64,6 +64,15 @@ impl Store {
         if draft {
             return Ok("draft_completed");
         }
+        let agenda: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM events WHERE event_kind = 'agenda_offered' AND cause_id = ?)",
+        )
+        .bind(cause)
+        .fetch_one(&mut **tx)
+        .await?;
+        if agenda {
+            return Ok("agenda");
+        }
         let sleep: Option<String> =
             sqlx::query_scalar("SELECT wake_reason FROM sleep_cycles WHERE cycle_id = ?")
                 .bind(cause)

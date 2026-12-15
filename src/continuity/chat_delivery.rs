@@ -971,6 +971,73 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn open_commitments_get_agenda_turns_by_priority() {
+        let (_dir, store, clock, id) = fixture(4194304).await;
+        // Two commitments in one chat: a low one, then a high one.
+        for (name, body, priority) in [
+            ("low", "Tidy the notebook.", crate::policy::Priority::Low),
+            (
+                "high",
+                "Write the trope notes.",
+                crate::policy::Priority::High,
+            ),
+        ] {
+            say(&store, &id, name, "Please keep this.").await;
+            let job = store.claim().await.unwrap().unwrap();
+            let request = store.inference_request(&job).await.unwrap();
+            let action = Action::Notebook {
+                operation: NotebookAction::SetCommitment {
+                    body: body.into(),
+                    priority: Some(priority),
+                },
+            };
+            store
+                .finish_response(&job, choose(&job, request, action).await)
+                .await
+                .unwrap();
+            // Pass on the reply turn that follows a notebook action.
+            clock.advance(Duration::from_secs(2));
+            let turn = store.claim().await.unwrap().unwrap();
+            let request = store.inference_request(&turn).await.unwrap();
+            store
+                .finish_response(&turn, choose(&turn, request, Action::Wait {}).await)
+                .await
+                .unwrap();
+        }
+        // Idle, but no turn is due yet.
+        assert!(store.claim().await.unwrap().is_none());
+        clock.advance(Duration::from_secs(600));
+        let wake = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&wake).await.unwrap();
+        let prompt: Value = serde_json::from_str(&request.prompt).unwrap();
+        assert_eq!(prompt["wake"]["kind"], "agenda");
+        assert_eq!(prompt["agenda_focus"]["body"], "Write the trope notes.");
+        assert_eq!(prompt["agenda_focus"]["priority"], "high");
+        assert_eq!(prompt["commitments"][0]["priority"], "high");
+        let high = prompt["agenda_focus"]["commitment_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let close = Action::Notebook {
+            operation: NotebookAction::CloseCommitment {
+                commitment_id: high,
+            },
+        };
+        store
+            .finish_response(&wake, choose(&wake, request, close).await)
+            .await
+            .unwrap();
+        // The low one waits for its own 4 hour interval.
+        clock.advance(Duration::from_secs(3600));
+        assert!(store.claim().await.unwrap().is_none());
+        clock.advance(Duration::from_secs(4 * 3600));
+        let wake = store.claim().await.unwrap().unwrap();
+        let prompt: Value =
+            serde_json::from_str(&store.inference_request(&wake).await.unwrap().prompt).unwrap();
+        assert_eq!(prompt["agenda_focus"]["body"], "Tidy the notebook.");
+    }
+
+    #[tokio::test]
     async fn commitments_survive_restart_and_elapsed_time_and_close_cleanly() {
         let (dir, store, clock, id) = fixture(4194304).await;
         let commitment = say(&store, &id, "commit", "Please tell me when you're blocked.").await;
@@ -980,6 +1047,7 @@ mod tests {
         let action = Action::Notebook {
             operation: NotebookAction::SetCommitment {
                 body: promise.into(),
+                priority: None,
             },
         };
         store

@@ -68,6 +68,25 @@ pub enum Inspiration {
     Dream(String),
 }
 
+/// How often an open commitment gets an agenda turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Priority {
+    High,
+    Normal,
+    Low,
+}
+
+impl Priority {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::High => "high",
+            Self::Normal => "normal",
+            Self::Low => "low",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum NotebookAction {
@@ -93,10 +112,15 @@ pub enum NotebookAction {
     },
     SetCommitment {
         body: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        priority: Option<Priority>,
     },
     ReviseCommitment {
         commitment_id: String,
         body: String,
+        /// Omitted keeps the current priority.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        priority: Option<Priority>,
     },
     CloseCommitment {
         commitment_id: String,
