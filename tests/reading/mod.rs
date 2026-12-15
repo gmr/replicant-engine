@@ -1346,3 +1346,131 @@ async fn provisional_assessments_can_be_revised_and_open_questions_can_be_resolv
             })
     );
 }
+
+#[tokio::test]
+async fn reading_assessments_use_a_four_kib_byte_limit_and_report_the_failed_check() {
+    use replicant_engine::policy::NotebookAction;
+    use serde_json::{Value, json};
+
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::with_clock(root.path(), Arc::new(TestClock::default()))
+        .await
+        .unwrap();
+    let id = create(&store, "assessment-limit").await;
+    store
+        .grant_work(&owner(), &id, "grant", &story())
+        .await
+        .unwrap();
+    let read = step(&store).await;
+    let assessment = "é".repeat(2048);
+    let observation = store.claim().await.unwrap().unwrap();
+    let prompt: Value =
+        serde_json::from_str(&store.inference_request(&observation).await.unwrap().prompt).unwrap();
+    assert_eq!(prompt["reading"]["assessment_limit_bytes"], 4096);
+    store
+        .finish_response(
+            &observation,
+            response(
+                &observation,
+                Action::AssessReading {
+                    encounter_id: read.receipt_id.clone(),
+                    assessment: assessment.clone(),
+                    provisional: true,
+                    revises: None,
+                },
+            ),
+        )
+        .await
+        .unwrap();
+
+    store
+        .deliver(&owner(), &id, "open-assessment", "Open your assessment.")
+        .await
+        .unwrap();
+    let open = store.claim().await.unwrap().unwrap();
+    store
+        .finish_response(
+            &open,
+            response(
+                &open,
+                Action::Notebook {
+                    operation: NotebookAction::Open {
+                        entry_id: observation.receipt_id,
+                    },
+                },
+            ),
+        )
+        .await
+        .unwrap();
+    let wake = store.claim().await.unwrap().unwrap();
+    let request = store.inference_request(&wake).await.unwrap();
+    let prompt: Value = serde_json::from_str(&request.prompt).unwrap();
+    assert_eq!(
+        prompt["notebook"]["search_result"]["items"][0]["body"],
+        assessment
+    );
+    store
+        .finish_response(&wake, opinion(&wake, &read.receipt_id, &assessment))
+        .await
+        .unwrap();
+
+    store
+        .deliver(&owner(), &id, "too-long", "Another assessment.")
+        .await
+        .unwrap();
+    let job = store.claim().await.unwrap().unwrap();
+    let oversized = format!("{assessment}x");
+    store
+        .finish_response(&job, opinion(&job, &read.receipt_id, &oversized))
+        .await
+        .unwrap();
+    let events = store.events(&owner(), &id, 0).await.unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e.kind == "opinion_recorded")
+            .count(),
+        2
+    );
+    let held = events
+        .iter()
+        .find(|e| e.kind == "policy_audit" && e.cause == job.receipt_id)
+        .unwrap();
+    assert_eq!(held.payload["verdict"], "hold_for_review");
+    assert_eq!(
+        held.payload["assessment_check"],
+        json!({
+            "bytes":4097, "max_bytes":4096, "issue":"assessment_too_long"
+        })
+    );
+    assert!(!held.payload.to_string().contains("PRIVATE_PROVIDER_NOTE"));
+    assert!(!held.payload.to_string().contains(&assessment));
+
+    // Emulate an archived decision from before the limit and audit fields changed.
+    let db = sqlx::SqlitePool::connect(&format!(
+        "sqlite://{}",
+        root.path()
+            .join("lives")
+            .join(&id)
+            .join("life.sqlite")
+            .display()
+    ))
+    .await
+    .unwrap();
+    let historical = format!("{}x", "é".repeat(1137));
+    sqlx::query("UPDATE decisions SET decision=json_set(decision,'$.action.assessment',?) WHERE decision_id=?")
+        .bind(historical).bind(&job.receipt_id).execute(&db).await.unwrap();
+    sqlx::query("UPDATE events SET payload=json_remove(payload,'$.assessment_check') WHERE event_kind='policy_audit' AND cause_id=?")
+        .bind(&job.receipt_id).execute(&db).await.unwrap();
+    let events = store.events(&owner(), &id, 0).await.unwrap();
+    let historical = events
+        .iter()
+        .find(|e| e.kind == "policy_audit" && e.cause == job.receipt_id)
+        .unwrap();
+    assert_eq!(
+        historical.payload["assessment_check"],
+        json!({
+            "bytes":2275, "max_bytes":2048, "issue":"assessment_too_long"
+        })
+    );
+}

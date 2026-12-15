@@ -1475,6 +1475,8 @@ impl Store {
             None
         };
         let reading_evidence = Self::reading_evidence(&mut tx, &proposal.action).await?;
+        let assessment_check =
+            reading::assessment_check(&proposal.action, reading_evidence.is_some());
         let introduction_fences = self.prepare_introduction(&mut tx, &proposal.action).await?;
         let introduction_valid = if matches!(proposal.action, Action::Introduce { .. }) {
             introduction_fences.is_some()
@@ -1642,6 +1644,9 @@ impl Store {
             Self::observe_relationship_input(&mut tx, &job.receipt_id).await?;
         }
         let mut audit = serde_json::to_value(&evaluation.audit)?;
+        if let Some(check) = assessment_check {
+            audit["assessment_check"] = check;
+        }
         let creator_thread_sequence = if creator_chat {
             Self::complete_creator_burst(&mut tx, &life, job).await?
         } else {
@@ -1861,7 +1866,12 @@ impl Store {
             return Err(Error::Denied);
         }
         let direction = if recent { "DESC" } else { "ASC" };
-        let sql = format!("SELECT e.*, json_extract(d.decision, '$.action.kind') AS action_kind
+        let sql = format!("SELECT e.*, json_extract(d.decision, '$.action.kind') AS action_kind,
+            CASE WHEN json_extract(e.payload, '$.verdict') = 'hold_for_review'
+             AND json_extract(e.payload, '$.reason') = 'risk needs evidence'
+             AND json_type(e.payload, '$.assessment_check') IS NULL
+             AND json_extract(d.decision, '$.action.kind') IN ('assess_reading', 'opinion')
+             THEN length(CAST(json_extract(d.decision, '$.action.assessment') AS BLOB)) END AS legacy_assessment_bytes
             FROM events e LEFT JOIN decisions d ON e.event_kind = 'policy_audit' AND d.decision_id = e.cause_id
             WHERE e.event_seq > ? AND (? OR e.audience = 'participant') ORDER BY e.event_seq {direction} LIMIT 100");
         let mut rows = sqlx::query(&sql)
@@ -1878,6 +1888,12 @@ impl Store {
                 let mut payload: Value = serde_json::from_str(r.get("payload"))?;
                 if let Some(kind) = r.get::<Option<String>, _>("action_kind") {
                     payload["action_kind"] = json!(kind);
+                }
+                if let Some(check) = r
+                    .get::<Option<i64>, _>("legacy_assessment_bytes")
+                    .and_then(reading::legacy_assessment_check)
+                {
+                    payload["assessment_check"] = check;
                 }
                 Ok(Event {
                     id: r.get("event_id"),

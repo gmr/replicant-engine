@@ -149,6 +149,7 @@ pub struct TimelineEntry {
     pub actor: String,
     pub content: String,
     pub decision: Option<uuid::Uuid>,
+    detail_context: String,
 }
 
 impl TimelineEntry {
@@ -271,20 +272,58 @@ impl TimelineEntry {
             "sleep_ended" | "wake" => ("Woke".into(), label(text("reason"))),
             _ => (label(kind), String::new()),
         };
+        let decision = (kind == "policy_audit")
+            .then(|| p["action_id"].as_str().or(event["cause"].as_str()))
+            .flatten()
+            .and_then(|id| uuid::Uuid::parse_str(id).ok());
+        let detail_context = match kind {
+            "policy_audit" => {
+                let mut lines = Vec::new();
+                if text("verdict") == "hold_for_review" {
+                    lines.push("The action was withheld and this decision is closed.".into());
+                }
+                let check = &p["assessment_check"];
+                if let (Some(bytes), Some(limit)) =
+                    (check["bytes"].as_u64(), check["max_bytes"].as_u64())
+                {
+                    let explanation = match check["issue"].as_str() {
+                        Some("assessment_too_long") => "The assessment exceeded its size limit.",
+                        Some("empty_assessment") => "The assessment contained no text.",
+                        Some("reading_evidence_not_eligible") => {
+                            "The reading encounter or prior assessment was ineligible."
+                        }
+                        _ => "The assessment passed the reading evidence check.",
+                    };
+                    lines.push(format!(
+                        "{explanation}\nSubmitted {bytes} UTF-8 bytes. Limit at the time was {limit} bytes."
+                    ));
+                }
+                if let Some(id) = decision {
+                    lines.push(format!("Decision ID {id}"));
+                }
+                lines.join("\n\n")
+            }
+            "appraisal_skipped" if text("reason") == "action_denied_by_policy" => {
+                let decision_id = event["cause"]
+                    .as_str()
+                    .and_then(|id| uuid::Uuid::parse_str(id).ok());
+                let info = "The mood appraisal was part of an action that could not proceed. Open the policy decision to inspect the action.";
+                decision_id.map_or_else(|| info.into(), |id| format!("{info}\n\nDecision ID {id}"))
+            }
+            _ => String::new(),
+        };
         Self {
             observed_at: event["observed_at"].as_str().unwrap_or("").into(),
             action: sanitize(&action),
             actor: actor.into(),
             content: sanitize(&content).replace('\t', "    "),
-            decision: (kind == "policy_audit")
-                .then(|| p["action_id"].as_str().or(event["cause"].as_str()))
-                .flatten()
-                .and_then(|id| uuid::Uuid::parse_str(id).ok()),
+            decision,
+            detail_context,
         }
     }
 
     pub(super) fn detail(&self) -> String {
-        format!(
+        let mut detail = format!(
             "{} · {} · {}\n\n{}",
             time(&self.observed_at, "%Y-%m-%d %H:%M:%S %Z"),
             self.action,
@@ -294,7 +333,12 @@ impl TimelineEntry {
             } else {
                 &self.content
             },
-        )
+        );
+        if !self.detail_context.is_empty() {
+            detail.push_str("\n\n");
+            detail.push_str(&self.detail_context);
+        }
+        detail
     }
 }
 
@@ -485,6 +529,27 @@ mod tests {
         thread,
         time::Duration,
     };
+
+    #[test]
+    fn held_assessment_details_explain_the_failed_check_without_showing_proposal_text() {
+        let entry = TimelineEntry::from_event(
+            &json!({
+                "kind":"policy_audit",
+                "payload":{
+                    "action_kind":"assess_reading", "verdict":"hold_for_review", "reason":"risk needs evidence",
+                    "action_id":"c9dc3733-d8c1-4fe7-8b04-d7c3b3347c4d",
+                    "assessment_check":{"bytes":2275,"max_bytes":2048,"issue":"assessment_too_long"},
+                    "assessment":"PRIVATE_PROPOSAL",
+                }
+            }),
+            None,
+        );
+        let detail = entry.detail();
+        assert!(detail.contains("Submitted 2275 UTF-8 bytes. Limit at the time was 2048 bytes."));
+        assert!(detail.contains("Decision ID"));
+        assert!(detail.contains("this decision is closed."));
+        assert!(!detail.contains("PRIVATE_PROPOSAL"));
+    }
 
     #[test]
     fn recent_request_uses_the_compatible_page_when_the_daemon_rejects_the_option() {

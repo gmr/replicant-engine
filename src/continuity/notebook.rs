@@ -308,10 +308,16 @@ impl Store {
             .map(|r| {
                 let work: Option<String> = r.get("work_id");
                 let resolution: Option<String> = r.get("resolution");
+                let kind: String = r.get("kind");
+                let body_limit = match (entry, kind.as_str()) {
+                    (Some(_), "opinion") => super::reading::MAX_ASSESSMENT_BYTES,
+                    (Some(_), _) => NOTE_BYTES,
+                    (None, _) => 600,
+                };
                 json!({
                     "entry_id": r.get::<String,_>("entry_id"),
-                    "kind": r.get::<String,_>("kind"),
-                    "body": excerpt(r.get("body"), if entry.is_some() { NOTE_BYTES } else { 600 }),
+                    "kind": kind,
+                    "body": excerpt(r.get("body"), body_limit),
                     "status": r.get::<Option<String>,_>("status"),
                     "encounter_id": r.get::<Option<String>,_>("encounter_id"),
                     "title": r.get::<Option<String>,_>("title"),

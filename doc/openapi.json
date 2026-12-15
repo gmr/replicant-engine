@@ -2204,7 +2204,7 @@
           },
           "payload": {
             "type": "object",
-            "description": "Event-specific fields. Policy audit events include action_kind when the decision is available. Creator replies include creator_thread_sequence, the highest sequence covered by the decision."
+            "description": "Event-specific fields. Policy audit events include action_kind when the decision is available. Reading assessment audits may include assessment_check with submitted UTF-8 bytes, max_bytes and a validation issue. This also applies to older size rejections when the limit can be recovered from the record. Creator replies include creator_thread_sequence, the highest sequence covered by the decision."
           }
         }
       },
@@ -2450,7 +2450,7 @@
                   },
                   "result": {
                     "type": "object",
-                    "description": "Policy audit or safe inference error. Failure results may include the task, failure stage, prompt section names, task instructions and decoded output shape. No raw model output or private reasoning."
+                    "description": "Policy audit or safe inference error. Reading assessment audits can include assessment_check with submitted UTF-8 bytes, max_bytes and a validation issue. Failure results may include the task, failure stage, prompt section names, task instructions and decoded output shape. No raw model output or private reasoning."
                   }
                 }
               },
@@ -2594,7 +2594,7 @@
           },
           "result": {
             "type": "object",
-            "description": "Policy audit or safe inference error. Failure results may include the task, failure stage, prompt section names, task instructions and decoded output shape. No raw model output or private reasoning."
+            "description": "Policy audit or safe inference error. Reading assessment audits can include assessment_check with submitted UTF-8 bytes, max_bytes and a validation issue. Failure results may include the task, failure stage, prompt section names, task instructions and decoded output shape. No raw model output or private reasoning."
           },
           "decision_id": {
             "type": "string"

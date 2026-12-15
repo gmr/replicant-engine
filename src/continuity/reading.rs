@@ -4,6 +4,36 @@ use super::*;
 
 pub(crate) const MAX_WORK_BYTES: usize = 256 * 1024;
 const PAGE_BYTES: usize = 8 * 1024;
+pub(super) const MAX_ASSESSMENT_BYTES: usize = 4 * 1024;
+const LEGACY_ASSESSMENT_BYTES: usize = 2 * 1024;
+
+fn assessment_issue(text: &str) -> Option<&'static str> {
+    if text.trim().is_empty() {
+        Some("empty_assessment")
+    } else if text.len() > MAX_ASSESSMENT_BYTES {
+        Some("assessment_too_long")
+    } else {
+        None
+    }
+}
+
+pub(super) fn assessment_check(action: &Action, evidence_valid: bool) -> Option<Value> {
+    let assessment = match action {
+        Action::AssessReading { assessment, .. } | Action::Opinion { assessment, .. } => assessment,
+        _ => return None,
+    };
+    let issue = assessment_issue(assessment)
+        .or_else(|| (!evidence_valid).then_some("reading_evidence_not_eligible"));
+    Some(json!({"bytes":assessment.len(),"max_bytes":MAX_ASSESSMENT_BYTES,"issue":issue}))
+}
+
+pub(super) fn legacy_assessment_check(bytes: i64) -> Option<Value> {
+    (bytes > LEGACY_ASSESSMENT_BYTES as i64).then(|| {
+        json!({
+            "bytes": bytes, "max_bytes": LEGACY_ASSESSMENT_BYTES, "issue": "assessment_too_long",
+        })
+    })
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -520,7 +550,7 @@ impl Store {
             page["margin_notes"] = json!(notes);
         }
         Ok(
-            json!({"catalog": catalog, "memories": memories, "read_result": read, "retrieval": selection.map_or("bounded_lexical", |s| s.retrieval.as_str()), "semantic_available": selection.is_some_and(|s| s.available), "semantic_status": selection.map_or("not_requested", |s| s.status.as_str())}),
+            json!({"catalog": catalog, "memories": memories, "read_result": read, "assessment_limit_bytes":MAX_ASSESSMENT_BYTES, "retrieval": selection.map_or("bounded_lexical", |s| s.retrieval.as_str()), "semantic_available": selection.is_some_and(|s| s.available), "semantic_status": selection.map_or("not_requested", |s| s.status.as_str())}),
         )
     }
 
@@ -579,7 +609,7 @@ impl Store {
                 revises,
                 ..
             } => {
-                if assessment.trim().is_empty() || assessment.len() > 2048 {
+                if assessment_issue(assessment).is_some() {
                     return Ok(None);
                 }
                 let valid: bool = sqlx::query_scalar(
@@ -602,7 +632,7 @@ impl Store {
                 encounter_id,
                 assessment,
             } => {
-                if assessment.trim().is_empty() || assessment.len() > 2048 {
+                if assessment_issue(assessment).is_some() {
                     return Ok(None);
                 }
                 let at: Option<i64> = sqlx::query_scalar("SELECT e.active_ms FROM encounters AS e JOIN works AS w ON w.work_id = e.work_id AND w.revision = e.revision WHERE e.encounter_id = ? AND e.work_id = ? AND e.revision = ? AND w.granted = 1")

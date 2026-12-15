@@ -261,7 +261,7 @@ impl Chat {
                 Some("idle")
                     if status["latest_outcome"]["result"]["verdict"] == "hold_for_review" =>
                 {
-                    Some("An action was held for review")
+                    Some("Action withheld by policy · F5 for details")
                 }
                 Some("idle") => c.last_action,
                 _ => None,

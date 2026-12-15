@@ -158,7 +158,7 @@ TUI. Its decisions are scripted. The new live provider has a separate synthetic
 transport check; this reading demonstration remains a fixture-based acceptance run. See the [PRD coverage table](doc/m2-testing.md#what-this-covers) for
 implemented behavior and remaining requirements.
 
-Validation includes 262 passing Rust tests, 17 Python probe tests, 14 disposable
+Validation includes 264 passing Rust tests, 17 Python probe tests, 14 disposable
 `just acceptance` demonstrations, and the earlier daemon/TUI smoke test covering
 crash recovery, search and source revocation. Retained results are linked from
 the [testing guide](doc/m2-testing.md).
@@ -190,9 +190,10 @@ F2 opens advanced commands such as `create examples/mara.toml`, `timeline`
 and `pause`. Esc returns from advanced commands. F3 opens help.
 F5 opens the live timeline with time, action, actor, and content columns. New
 events appear automatically. Use ↑/↓ to inspect older entries, Enter for the
-full text, and End to return to the latest event and follow new entries. Type
-`timeline all` to browse from the beginning, then `more` to page forward. Authored reflections appear
-as events. To inspect retained model reasoning, select a decision and type
+event details, and End to return to the latest event and follow new entries.
+A withheld reading assessment shows the failed check and the limit used. Type
+`timeline all` to browse from the beginning, then `more` to page forward. Authored
+reflections appear as events. To inspect retained model reasoning, select a decision and type
 `reasoning <token-file>` with a separate scoped reasoning credential.
 For the local MLX provider, enable `thinking = true` under `[local_worker]` to
 retain thinking from future decisions. The private detail view audits each read.
@@ -286,8 +287,9 @@ notes, reflections, opinions, and questions, then open a matching entry in full.
 lookup, independent of ordinary memory decay. Revoking a work removes its
 source-linked entries from recall.
 
-A provisional assessment can be revised after another encounter with the
-same work. The superseded text stays searchable in the notebook. A replicant
+Reading assessments can store up to 4 KiB of UTF-8 text. Opening an assessment
+in the notebook shows the full saved text. A provisional assessment can be
+revised after another encounter with the same work. The superseded text stays searchable in the notebook. A replicant
 can keep a question open across wakes and restarts, then record its resolution.
 Waking context includes the time since reading and creator contact, measured
 in active minutes, hours, or days. Operator pauses freeze that elapsed time.
