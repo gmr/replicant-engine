@@ -122,10 +122,19 @@ requests that cannot fit the reserved context. Rust also checks returned usage.
 `count_tokens` on this adapter is only a conservative byte bound; it is not the
 checkpoint tokenizer. Status budget units become `checkpoint_tokens`, and decision
 metadata records the configured checkpoint and current template version
-(`visible-event-v25+mlx-worker-v6`). The daemon reserves the full context before dispatch. A valid local-worker
+(`visible-event-v25+mlx-worker-v7`). The daemon reserves the full context before dispatch. A valid local-worker
 response settles that reservation to the measured prompt plus generated tokens.
 Failed, interrupted, or unverified calls retain their full reservations. A
 research continuation has its own reservation and settlement.
+
+Protocol `mlx-worker-v7` adds `decode_reason` to an `invalid_decision` reply:
+`not_json`, `code_fence`, `trailing_text`, `reasoning_after_answer`,
+`output_limit`, `think_tag` or `empty`. The worker computes it from fixed
+rules and never returns the rejected text. The engine accepts only these
+values; any other value becomes a plain invalid decision. The worker also
+removes one code fence that wraps the whole answer before parsing. For a
+decoded object, the engine names the failing schema path, for example
+`missing_field:decision.action.body`.
 
 Cancellation, timeout, dropped generation futures, invalid replies and provider
 shutdown terminate the worker process group. A validated idle worker is reused;

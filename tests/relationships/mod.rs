@@ -220,7 +220,7 @@ async fn forged_evidence_reuse_invalid_numbers_and_daily_excess_are_atomic_failu
         assert!(
             matches!(
                 s.finish_response(&first, response(&first, Some(ap))).await,
-                Err(Error::Invalid)
+                Err(Error::Rejected(_))
             ),
             "{mode}"
         );
@@ -240,7 +240,7 @@ async fn forged_evidence_reuse_invalid_numbers_and_daily_excess_are_atomic_failu
     assert!(matches!(
         s.finish_response(&second, response(&second, Some(appraisal(&first))))
             .await,
-        Err(Error::Invalid)
+        Err(Error::Rejected(_))
     ));
     s.finish_response(&second, response(&second, Some(appraisal(&second))))
         .await
@@ -249,7 +249,7 @@ async fn forged_evidence_reuse_invalid_numbers_and_daily_excess_are_atomic_failu
     assert!(matches!(
         s.finish_response(&third, response(&third, Some(appraisal(&third))))
             .await,
-        Err(Error::Invalid)
+        Err(Error::Rejected(_))
     ));
     s.finish_response(&third, response(&third, None))
         .await
@@ -290,7 +290,7 @@ async fn introduction_appraisal_targets_introducer_not_an_unmet_peer() {
     ap.participant_id = peer.clone();
     assert!(matches!(
         s.finish_response(&j, response(&j, Some(ap.clone()))).await,
-        Err(Error::Invalid)
+        Err(Error::Rejected(_))
     ));
     ap.participant_id = "creator".into();
     let mut r = response(&j, Some(ap));

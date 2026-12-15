@@ -10,6 +10,7 @@ pub struct EngineConfig {
     pub proactive_creator_chat: Vec<String>,
     pub embedding: Option<crate::embedding::EmbeddingConfig>,
     pub recall_planning: RecallPlanningConfig,
+    pub conversation_memory_review: ReviewLimits,
     // Read older config files and backup manifests without retaining reviewer settings.
     #[doc(hidden)]
     #[serde(skip_serializing, deserialize_with = "ignore_retired_review")]
@@ -25,6 +26,15 @@ pub struct EngineConfig {
     pub life_tokens_per_active_hour: i64,
     pub host_tokens_per_wall_hour: i64,
 }
+/// Limits for the conversation-memory review task. Omitted values use the
+/// main generation profile.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ReviewLimits {
+    pub timeout_ms: Option<u64>,
+    pub max_output_tokens: Option<usize>,
+}
+
 /// Bounds for the search-intent pass that runs before chat and peer replies.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -105,6 +115,7 @@ impl Default for EngineConfig {
             proactive_creator_chat: Vec::new(),
             embedding: None,
             recall_planning: RecallPlanningConfig::default(),
+            conversation_memory_review: ReviewLimits::default(),
             creator_chat_review: (),
             basalt: None,
             local_worker: None,
@@ -151,6 +162,10 @@ pub enum ConfigError {
         "recall_planning timeout_ms must be between 1 and 300000; max_output_tokens must be positive and smaller than context_tokens"
     )]
     RecallPlanning,
+    #[error(
+        "conversation_memory_review timeout_ms must be between 1 and 300000; max_output_tokens must be positive and smaller than context_tokens"
+    )]
+    ReviewLimits,
     #[error("max_pending_inputs must be between 1 and 1024")]
     Queue,
     #[error(
@@ -256,6 +271,16 @@ impl EngineConfig {
         if !(1..=300000).contains(&self.timeout_ms) {
             return Err(ConfigError::Timeout);
         }
+        let review = &self.conversation_memory_review;
+        if review
+            .timeout_ms
+            .is_some_and(|t| !(1..=300000).contains(&t))
+            || review
+                .max_output_tokens
+                .is_some_and(|n| n == 0 || n >= self.context_tokens)
+        {
+            return Err(ConfigError::ReviewLimits);
+        }
         let planning = &self.recall_planning;
         if !(1..=300000).contains(&planning.timeout_ms)
             || planning.max_output_tokens == 0
@@ -310,6 +335,8 @@ mod tests {
             "[recall_planning]\nmax_output_tokens=0\n",
             "[recall_planning]\nmax_output_tokens=32768\n",
             "[recall_planning]\nunknown=1\n",
+            "[conversation_memory_review]\ntimeout_ms=0\n",
+            "[conversation_memory_review]\nmax_output_tokens=32768\n",
         ] {
             assert!(EngineConfig::parse(bad).is_err(), "{bad}");
         }

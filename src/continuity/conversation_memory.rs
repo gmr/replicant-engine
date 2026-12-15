@@ -4,6 +4,10 @@ use crate::inference::{Decision, Request};
 use std::collections::BTreeSet;
 
 const BATCH: i64 = 6;
+/// First wait after a review deadline failure; it doubles per consecutive failure.
+pub(super) const REVIEW_BACKOFF_BASE_MS: u64 = 60_000;
+/// Longest wait between review attempts after repeated deadline failures.
+const REVIEW_BACKOFF_CAP_MS: u64 = 3_600_000;
 const ANSWER_BYTES: usize = 2048;
 const QUESTION_BYTES: usize = 1024;
 
@@ -37,18 +41,27 @@ impl Store {
             {
                 continue;
             }
-            let busy: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM unmuted_inbox i LEFT JOIN inbox_attempts a USING (receipt_id)
-                 WHERE i.job_status='processing' OR (i.job_status='pending'
-                    AND COALESCE(a.retry_after_active_ms,0)<=? AND NOT EXISTS (
-                    SELECT 1 FROM conversation_memory_review_jobs m WHERE m.receipt_id=i.receipt_id)))",
-            )
-            .fetch_one(&mut *tx).await?;
-            if busy {
-                continue;
-            }
             tick(&mut tx, self.now()).await?;
             let life = state(&mut tx).await?;
+            // A pending creator message blocks review even during its retry
+            // backoff; other pending work blocks review once it is due.
+            let busy: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM unmuted_inbox i LEFT JOIN inbox_attempts a USING (receipt_id)
+                 WHERE i.job_status='processing' OR (i.job_status='pending' AND NOT EXISTS (
+                    SELECT 1 FROM conversation_memory_review_jobs m WHERE m.receipt_id=i.receipt_id)
+                    AND (i.sender_id=? OR COALESCE(a.retry_after_active_ms,0)<=?)))",
+            )
+            .bind(&life.creator_id)
+            .bind(life.active_ms)
+            .fetch_one(&mut *tx).await?;
+            let backoff: Option<i64> = sqlx::query_scalar(
+                "SELECT retry_after_active_ms FROM conversation_review_backoff WHERE singleton=1",
+            )
+            .fetch_optional(&mut *tx)
+            .await?;
+            if busy || backoff.is_some_and(|after| after > life.active_ms) {
+                continue;
+            }
             let reserved: i64 = sqlx::query_scalar(
                 "SELECT COALESCE(SUM(reserved_tokens),0) FROM work_reservations WHERE active_hour=?",
             ).bind(life.active_ms / 3_600_000).fetch_one(&mut *tx).await?;
@@ -194,8 +207,13 @@ impl Store {
             "current_memories": context.iter().map(|(seq,statement)| json!({"answer_sequence":seq,"statement":statement})).collect::<Vec<_>>()
         });
         let mut request = self.make_request(job, prompt);
-        request.profile.max_output_tokens = request.profile.max_output_tokens.min(1024);
-        request.profile.timeout_ms = request.profile.timeout_ms.min(30_000);
+        let limits = &self.config.conversation_memory_review;
+        if let Some(tokens) = limits.max_output_tokens {
+            request.profile.max_output_tokens = tokens;
+        }
+        if let Some(timeout) = limits.timeout_ms {
+            request.profile.timeout_ms = timeout;
+        }
         Ok(Some(request))
     }
 
@@ -290,6 +308,9 @@ impl Store {
             retained += 1;
         }
         Self::advance_conversation_review(tx, bounds.1).await?;
+        sqlx::query("DELETE FROM conversation_review_backoff")
+            .execute(&mut **tx)
+            .await?;
         event(
             tx,
             "conversation_memory_reviewed",
@@ -302,6 +323,33 @@ impl Store {
             .bind(&job.receipt_id)
             .execute(&mut **tx)
             .await?;
+        Ok(())
+    }
+
+    /// After consecutive review deadline failures, wait 2^(n-1) base intervals
+    /// (capped) before claiming another review for this life.
+    pub(super) async fn note_review_deadline(
+        tx: &mut Transaction<'_, Sqlite>,
+        base_ms: u64,
+        active_ms: i64,
+    ) -> Result<()> {
+        let failures: i64 = sqlx::query_scalar(
+            "SELECT COALESCE((SELECT deadline_failures FROM conversation_review_backoff WHERE singleton=1),0)+1",
+        )
+        .fetch_one(&mut **tx)
+        .await?;
+        let delay = base_ms
+            .saturating_mul(1u64 << (failures - 1).clamp(0, 20))
+            .min(REVIEW_BACKOFF_CAP_MS);
+        sqlx::query(
+            "INSERT INTO conversation_review_backoff VALUES (1,?,?) ON CONFLICT(singleton)
+             DO UPDATE SET deadline_failures=excluded.deadline_failures,
+                retry_after_active_ms=excluded.retry_after_active_ms",
+        )
+        .bind(failures)
+        .bind(active_ms.saturating_add(delay as i64))
+        .execute(&mut **tx)
+        .await?;
         Ok(())
     }
 

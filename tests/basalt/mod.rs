@@ -73,7 +73,9 @@ async fn completions_bind_local_scope_and_reject_invalid_results() {
             provider
                 .generate(request(prompt), CancellationToken::new())
                 .await,
-            Err(InferenceError::InvalidDecision | InferenceError::Budget)
+            Err(InferenceError::InvalidDecision
+                | InferenceError::DecodeFailed(_)
+                | InferenceError::Budget)
         ));
     }
     let cancel = CancellationToken::new();

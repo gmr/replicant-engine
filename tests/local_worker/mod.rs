@@ -35,6 +35,9 @@ for line in sys.stdin:
             assert r.get('thinking') is True
             out['reasoning']={'text':'NATIVE_REASONING_CANARY','truncated':False}
     if mode=='environment':out['decision']['action']['body']=str('HOME' in os.environ)
+    if mode=='decode':out.update(decision=None,error='invalid_decision',decode_reason='code_fence')
+    if mode=='decode-foreign':out.update(decision=None,error='invalid_decision',decode_reason='PRIVATE_REASON')
+    if mode=='unknown-field':out['decision']['PRIVATE_KEY']=1
     print(json.dumps(out),flush=True)
 "#;
 fn request(life: &str, note: &str) -> Request {
@@ -154,6 +157,31 @@ async fn invalid_worker_output_is_bounded_redacted_and_never_reused() {
         );
         let next = wait_for_pid(&marker).await;
         assert_ne!(pid, next);
+        p.shutdown().await;
+    }
+}
+#[tokio::test]
+async fn decode_failures_carry_only_safe_reason_codes() {
+    for (mode, expected) in [
+        ("decode", InferenceError::DecodeFailed("code_fence".into())),
+        ("decode-foreign", InferenceError::InvalidDecision),
+        (
+            "unknown-field",
+            InferenceError::DecodeFailed("unknown_field:decision".into()),
+        ),
+        (
+            "note",
+            InferenceError::DecodeFailed("note_not_empty".into()),
+        ),
+    ] {
+        let (_dir, p, _marker) = setup(mode);
+        let error = p
+            .generate(request("a", "PRIVATE_PROMPT"), CancellationToken::new())
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(error, expected, "{mode}");
+        assert!(!error.to_string().contains("PRIVATE"));
         p.shutdown().await;
     }
 }

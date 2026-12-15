@@ -2,6 +2,11 @@
 use super::*;
 use crate::inference::SleepReview;
 
+/// A deferral counts only after this much active time since the encounter's
+/// last review. Encounters reviewed more recently stay out of the next batch,
+/// so rapid nap and wake cycles cannot use up deferrals and fade a memory.
+pub(super) const MIN_DEFERRAL_GAP_MS: i64 = 6 * 3_600_000;
+
 impl Store {
     pub(super) async fn review_status(tx: &mut Transaction<'_, Sqlite>) -> Result<Option<Value>> {
         let row = sqlx::query("SELECT r.cycle_id, r.receipt_id, r.status, r.input_cutoff, (SELECT COUNT(*) FROM sleep_review_items i WHERE i.cycle_id = r.cycle_id) AS item_count FROM sleep_reviews r JOIN sleep_cycles s USING (cycle_id) ORDER BY s.started_active_ms DESC, s.rowid DESC LIMIT 1")
@@ -39,8 +44,9 @@ impl Store {
         tx: &mut Transaction<'_, Sqlite>,
         cycle: &str,
     ) -> Result<()> {
-        let rows: Vec<String> = sqlx::query_scalar("SELECT m.encounter_id FROM memory_state m JOIN encounters e USING (encounter_id) JOIN works w ON w.work_id = e.work_id AND w.revision = e.revision WHERE m.stage = 'short_term' AND w.granted = 1 ORDER BY COALESCE(m.last_review_active_ms, -1), e.rowid LIMIT 8")
-            .fetch_all(&mut **tx).await?;
+        let now = state(tx).await?.active_ms;
+        let rows: Vec<String> = sqlx::query_scalar("SELECT m.encounter_id FROM memory_state m JOIN encounters e USING (encounter_id) JOIN works w ON w.work_id = e.work_id AND w.revision = e.revision WHERE m.stage = 'short_term' AND w.granted = 1 AND (m.last_review_active_ms IS NULL OR m.last_review_active_ms <= ?) ORDER BY COALESCE(m.last_review_active_ms, -1), e.rowid LIMIT 8")
+            .bind(now - MIN_DEFERRAL_GAP_MS).fetch_all(&mut **tx).await?;
         if rows.is_empty() {
             return Ok(());
         }
@@ -110,11 +116,14 @@ impl Store {
         let context = Self::review_context(tx, receipt)
             .await?
             .ok_or(Error::Stale)?;
-        if context["cycle_id"] != review.cycle_id
-            || (review.ratings.is_empty() && review.development.is_none())
-            || review.ratings.len() > 8
-        {
-            return Err(Error::Invalid);
+        if context["cycle_id"] != review.cycle_id {
+            return Err(reject("review.cycle_mismatch", "review.cycle_id"));
+        }
+        if review.ratings.is_empty() && review.development.is_none() {
+            return Err(reject("review.empty", "review.ratings"));
+        }
+        if review.ratings.len() > 8 {
+            return Err(reject("review.too_many_ratings", "review.ratings"));
         }
         if let Some(development) = &review.development {
             Self::apply_development(tx, receipt, development, &context).await?;
@@ -123,22 +132,46 @@ impl Store {
         let mut seen = std::collections::BTreeSet::new();
         let now = state(tx).await?.active_ms;
         for rating in &review.ratings {
-            if !rating.importance.is_finite()
-                || !(0.0..=1.0).contains(&rating.importance)
-                || rating.reason.trim().is_empty()
-                || rating.reason.len() > 512
-                || !seen.insert(&rating.encounter_id)
-                || !items
-                    .iter()
-                    .any(|item| item["encounter_id"] == rating.encounter_id)
-            {
-                return Err(Error::Invalid);
+            if !rating.importance.is_finite() || !(0.0..=1.0).contains(&rating.importance) {
+                return Err(reject(
+                    "review.rating.importance_out_of_range",
+                    "review.ratings[].importance",
+                ));
             }
-            let deferrals: i64 =
-                sqlx::query_scalar("SELECT deferrals FROM memory_state WHERE encounter_id = ?")
-                    .bind(&rating.encounter_id)
-                    .fetch_one(&mut **tx)
-                    .await?;
+            if rating.reason.trim().is_empty() {
+                return Err(reject(
+                    "review.rating.reason_empty",
+                    "review.ratings[].reason",
+                ));
+            }
+            if rating.reason.len() > 512 {
+                return Err(reject(
+                    "review.rating.reason_too_long",
+                    "review.ratings[].reason",
+                ));
+            }
+            if !seen.insert(&rating.encounter_id) {
+                return Err(reject(
+                    "review.rating.duplicate_encounter",
+                    "review.ratings[].encounter_id",
+                ));
+            }
+            if !items
+                .iter()
+                .any(|item| item["encounter_id"] == rating.encounter_id)
+            {
+                return Err(reject(
+                    "review.rating.encounter_not_in_batch",
+                    "review.ratings[].encounter_id",
+                ));
+            }
+            let (deferrals, last_review): (i64, Option<i64>) = sqlx::query_as(
+                "SELECT deferrals, last_review_active_ms FROM memory_state WHERE encounter_id = ?",
+            )
+            .bind(&rating.encounter_id)
+            .fetch_one(&mut **tx)
+            .await?;
+            let counts = last_review.is_none_or(|last| now - last >= MIN_DEFERRAL_GAP_MS);
             let (strength, prior) = Self::memory_strength(tx, &rating.encounter_id, now).await?;
             let stage = if rating.importance >= 0.7 {
                 "long_term"
@@ -148,7 +181,7 @@ impl Store {
                 "faded"
             };
             sqlx::query("UPDATE memory_state SET stage = ?, strength = ?, strength_active_ms = ?, importance = ?, deferrals = ?, last_review_active_ms = ? WHERE encounter_id = ?")
-                .bind(stage).bind(strength).bind(now).bind(rating.importance).bind(if stage == "short_term" {deferrals + 1} else {deferrals})
+                .bind(stage).bind(strength).bind(now).bind(rating.importance).bind(if stage == "short_term" && counts {deferrals + 1} else {deferrals})
                 .bind(now).bind(&rating.encounter_id).execute(&mut **tx).await?;
             event(tx, "memory_reviewed", "observer", receipt,
                 json!({"cycle_id": review.cycle_id, "encounter_id": rating.encounter_id, "prior_stage": prior,

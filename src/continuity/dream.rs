@@ -91,30 +91,52 @@ impl Store {
             .await?
             .ok_or(Error::Stale)?;
         if let Some(dream) = dream {
-            if context["cycle_id"] != dream.cycle_id
-                || dream.scene.trim().is_empty()
-                || dream.scene.len() > 2048
-                || dream
-                    .remembered
-                    .as_ref()
-                    .is_some_and(|s| s.trim().is_empty() || s.len() > 1024)
-                || dream.evidence_ids.is_empty()
-                || dream.evidence_ids.len() > 8
-                || dream
-                    .evidence_ids
-                    .iter()
-                    .collect::<std::collections::BTreeSet<_>>()
-                    .len()
-                    != dream.evidence_ids.len()
-                || dream.evidence_ids.iter().any(|id| {
-                    !context["sources"]
-                        .as_array()
-                        .expect("sources array")
+            let distinct = dream
+                .evidence_ids
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len();
+            let sources = context["sources"].as_array().expect("sources array");
+            let checks = [
+                (
+                    context["cycle_id"] != dream.cycle_id,
+                    "dream.cycle_mismatch",
+                    "dream.cycle_id",
+                ),
+                (
+                    dream.scene.trim().is_empty() || dream.scene.len() > 2048,
+                    "dream.scene_length",
+                    "dream.scene",
+                ),
+                (
+                    dream
+                        .remembered
+                        .as_ref()
+                        .is_some_and(|s| s.trim().is_empty() || s.len() > 1024),
+                    "dream.remembered_length",
+                    "dream.remembered",
+                ),
+                (
+                    dream.evidence_ids.is_empty() || dream.evidence_ids.len() > 8,
+                    "dream.evidence_count",
+                    "dream.evidence_ids",
+                ),
+                (
+                    distinct != dream.evidence_ids.len(),
+                    "dream.duplicate_evidence",
+                    "dream.evidence_ids",
+                ),
+                (
+                    dream
+                        .evidence_ids
                         .iter()
-                        .any(|s| s["encounter_id"] == *id)
-                })
-            {
-                return Err(Error::Invalid);
+                        .any(|id| !sources.iter().any(|s| s["encounter_id"] == *id)),
+                    "dream.evidence_not_in_sources",
+                    "dream.evidence_ids",
+                ),
+            ];
+            if let Some((_, code, field)) = checks.into_iter().find(|(hit, _, _)| *hit) {
+                return Err(reject(code, field));
             }
             sqlx::query("INSERT INTO dreams (dream_id, cycle_id, scene, remembered, active_ms) VALUES (?, ?, ?, ?, ?)")
                 .bind(receipt).bind(&dream.cycle_id).bind(&dream.scene).bind(&dream.remembered).bind(now).execute(&mut **tx).await?;

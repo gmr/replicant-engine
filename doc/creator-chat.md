@@ -46,6 +46,45 @@ history in its own waking context. The history excludes raw context values, raw 
 private reasoning. A conversation-memory review can keep valid entries from a
 batch and records why each invalid candidate was rejected.
 
+### Reason codes
+
+Each `inference_failed` event gives a safe reason. The TUI timeline shows it
+in brackets after the error.
+
+| Field | Meaning |
+| --- | --- |
+| `decode_reason` | The output did not decode as a decision: `not_json`, `code_fence`, `trailing_text`, `reasoning_after_answer`, `output_limit`, `think_tag`, `empty`, `note_not_empty`, `unknown_field:<path>`, `missing_field:<path>`, `invalid_variant:<path>` or `type_mismatch:<path>`. |
+| `rejection_code` | The decoded decision failed an engine check, for example `review.rating.encounter_not_in_batch`, `review.cycle_mismatch`, `development.span_insufficient`, `sleep_task.forbidden_field:interruption`, `request_dream_without_sleep` or `usage.input_exceeds_window`. |
+| `rejection_field` | The engine field path of that check, for example `review.ratings[].reason`. |
+
+A path names engine schema fields only. For an unknown field, the path names
+the object that held it, never the unknown key. No code holds a value, text
+or ID from the model output. The decoded `output` shape also reports review,
+dream, development, interruption, `request_dream`, a nonempty note and the
+rating count.
+
+The engine removes surrounding whitespace and one code fence that wraps the
+whole answer before decoding. Unknown fields stay errors everywhere. This
+includes `appraisal` and relationship `evidence`, because both change mood or
+trust from model-supplied evidence. Silently dropping a field there could hide
+an output that the model meant to be honored.
+
+## Conversation memory review limits
+
+Review uses the main profile's `timeout_ms` and `max_output_tokens` unless
+`[conversation_memory_review]` sets them:
+
+```toml
+[conversation_memory_review]
+timeout_ms = 90000        # 1..=300000
+max_output_tokens = 2048  # positive and smaller than context_tokens
+```
+
+A review is not claimed while a creator message is pending, including one
+that waits for a retry. After consecutive review deadline failures, the life
+waits 1, 2, 4 and more active minutes before the next review, up to one
+active hour. A completed review resets the wait.
+
 ## Recall before a reply
 
 Before the replicant decides, the engine can ask the model what to search

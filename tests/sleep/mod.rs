@@ -232,7 +232,7 @@ async fn sleep_rejects_invalid_duration_conflicting_followup_and_pending_human_i
             store
                 .finish_response(&job, response(&job, Action::Sleep { duration_seconds }))
                 .await,
-            Err(Error::Invalid)
+            Err(Error::Rejected(_))
         ));
     }
     let mut conflicting = response(
@@ -244,7 +244,7 @@ async fn sleep_rejects_invalid_duration_conflicting_followup_and_pending_human_i
     conflicting.decision.next_wake_seconds = Some(5);
     assert!(matches!(
         store.finish_response(&job, conflicting).await,
-        Err(Error::Invalid)
+        Err(Error::Rejected(_))
     ));
     store
         .deliver(&owner(), &id, "new", "arrived during inference")

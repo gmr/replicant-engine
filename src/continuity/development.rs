@@ -79,26 +79,65 @@ impl Store {
     ) -> Result<()> {
         let supporting: BTreeSet<_> = proposal.supporting.iter().collect();
         let conflicting: BTreeSet<_> = proposal.conflicting.iter().collect();
-        if supporting.is_empty()
-            || supporting.len() > 8
-            || conflicting.len() > 8
-            || supporting.len() != proposal.supporting.len()
-            || conflicting.len() != proposal.conflicting.len()
-            || !supporting.is_disjoint(&conflicting)
-            || proposal.changes.len() > 10
-            || (proposal.changes.is_empty() && proposal.self_image.is_none())
-            || proposal.reason.trim().is_empty()
-            || proposal.reason.len() > 512
-        {
-            return Err(Error::Invalid);
+        let checks = [
+            (
+                supporting.is_empty() || supporting.len() > 8,
+                "development.supporting_count",
+                "review.development.supporting",
+            ),
+            (
+                conflicting.len() > 8,
+                "development.conflicting_count",
+                "review.development.conflicting",
+            ),
+            (
+                supporting.len() != proposal.supporting.len()
+                    || conflicting.len() != proposal.conflicting.len(),
+                "development.duplicate_evidence",
+                "review.development.supporting",
+            ),
+            (
+                !supporting.is_disjoint(&conflicting),
+                "development.evidence_overlap",
+                "review.development.conflicting",
+            ),
+            (
+                proposal.changes.len() > 10,
+                "development.too_many_changes",
+                "review.development.changes",
+            ),
+            (
+                proposal.changes.is_empty() && proposal.self_image.is_none(),
+                "development.empty",
+                "review.development.changes",
+            ),
+            (
+                proposal.reason.trim().is_empty(),
+                "development.reason_empty",
+                "review.development.reason",
+            ),
+            (
+                proposal.reason.len() > 512,
+                "development.reason_too_long",
+                "review.development.reason",
+            ),
+        ];
+        if let Some((_, code, field)) = checks.into_iter().find(|(hit, _, _)| *hit) {
+            return Err(reject(code, field));
         }
-        if let Some(image) = &proposal.self_image
-            && (image.body.trim().is_empty()
-                || image.body.len() > 2048
-                || !image.confidence.is_finite()
-                || !(0.0..=1.0).contains(&image.confidence))
-        {
-            return Err(Error::Invalid);
+        if let Some(image) = &proposal.self_image {
+            if image.body.trim().is_empty() || image.body.len() > 2048 {
+                return Err(reject(
+                    "development.self_image.body_length",
+                    "review.development.self_image.body",
+                ));
+            }
+            if !image.confidence.is_finite() || !(0.0..=1.0).contains(&image.confidence) {
+                return Err(reject(
+                    "development.self_image.confidence_out_of_range",
+                    "review.development.self_image.confidence",
+                ));
+            }
         }
         let now = state(tx).await?.active_ms;
         let day = now / 86_400_000;
@@ -109,9 +148,17 @@ impl Store {
                 .ok_or(Error::Invalid)?
                 .iter()
                 .any(|i| i["encounter_id"] == **id)
-                || Self::memory_strength(tx, id, now).await?.0 < 0.05
             {
-                return Err(Error::Invalid);
+                return Err(reject(
+                    "development.evidence_not_in_batch",
+                    "review.development.supporting",
+                ));
+            }
+            if Self::memory_strength(tx, id, now).await?.0 < 0.05 {
+                return Err(reject(
+                    "development.evidence_faded",
+                    "review.development.supporting",
+                ));
             }
             let at: i64 =
                 sqlx::query_scalar("SELECT active_ms FROM encounters WHERE encounter_id = ?")
@@ -122,11 +169,19 @@ impl Store {
                 times.push(at);
             }
         }
+        if !proposal.changes.is_empty() && times.len() < 3 {
+            return Err(reject(
+                "development.sources_insufficient",
+                "review.development.supporting",
+            ));
+        }
         if !proposal.changes.is_empty()
-            && (times.len() < 3
-                || times.iter().max().unwrap() - times.iter().min().unwrap() < 2 * 86_400_000)
+            && times.iter().max().unwrap() - times.iter().min().unwrap() < 2 * 86_400_000
         {
-            return Err(Error::Invalid);
+            return Err(reject(
+                "development.span_insufficient",
+                "review.development.supporting",
+            ));
         }
         let evidence_hash = digest(&serde_json::to_string(&supporting)?);
         let used: bool = sqlx::query_scalar(
@@ -141,12 +196,17 @@ impl Store {
         let mut targets = BTreeSet::new();
         let mut updates = Vec::new();
         for change in &proposal.changes {
-            if !change.delta.is_finite()
-                || change.delta == 0.0
-                || change.delta.abs() > 0.05
-                || !targets.insert(change.target)
-            {
-                return Err(Error::Invalid);
+            if !change.delta.is_finite() || change.delta == 0.0 || change.delta.abs() > 0.05 {
+                return Err(reject(
+                    "development.change.delta_out_of_range",
+                    "review.development.changes[].delta",
+                ));
+            }
+            if !targets.insert(change.target) {
+                return Err(reject(
+                    "development.change.duplicate_target",
+                    "review.development.changes[].target",
+                ));
             }
             let row =
                 sqlx::query("SELECT value, last_changed_day FROM trait_state WHERE target = ?")

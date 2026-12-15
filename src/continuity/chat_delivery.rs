@@ -555,7 +555,13 @@ mod tests {
         store
             .fail_inference_with_details(
                 &failed,
-                &InferenceError::RejectedDecision("action failed validation"),
+                &InferenceError::RejectedDecision {
+                    reason: "action failed validation",
+                    rejection: Some(crate::inference::Rejection {
+                        code: "review.cycle_mismatch",
+                        field: "review.cycle_id",
+                    }),
+                },
                 inference_feedback::prompt_shape(&request),
                 inference_feedback::decision_shape(&response.decision),
             )
@@ -568,6 +574,11 @@ mod tests {
         let failure = &prompt["recent_inference_errors"][0];
         assert_eq!(failure["stage"], "decision_validation");
         assert_eq!(failure["output"]["action"], "send");
+        assert_eq!(failure["rejection_code"], "review.cycle_mismatch");
+        assert_eq!(failure["rejection_field"], "review.cycle_id");
+        assert!(failure["decode_reason"].is_null());
+        assert_eq!(failure["output"]["has_note"], false);
+        assert!(failure["output"]["rating_count"].is_null());
         assert!(failure["prompt"]["task_instructions"]["creator_chat"].is_string());
         assert!(!failure.to_string().contains("Personal proposed text"));
         assert!(!failure.to_string().contains("message about the river"));
@@ -581,7 +592,7 @@ mod tests {
         let first = store.claim().await.unwrap().unwrap();
         assert_eq!(first.receipt_id, receipt);
         store
-            .fail_inference(&first, &InferenceError::InvalidDecision)
+            .fail_inference(&first, &InferenceError::DecodeFailed("code_fence".into()))
             .await
             .unwrap();
         assert!(store.claim().await.unwrap().is_none());
@@ -608,6 +619,99 @@ mod tests {
             .collect();
         assert_eq!(failures.len(), 2);
         assert_eq!(failures[1].payload["retry_scheduled"], false);
+        assert_eq!(failures[0].payload["decode_reason"], "code_fence");
+    }
+
+    async fn reviewable_exchange(store: &Store, id: &str) {
+        say(store, id, "opening", "I have a project.").await;
+        let job = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&job).await.unwrap();
+        let reply = choose(&job, request, reply("Why are you building it?")).await;
+        store.finish_response(&job, reply).await.unwrap();
+        say(
+            store,
+            id,
+            "answer",
+            "To see whether a point of view develops.",
+        )
+        .await;
+        let job = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&job).await.unwrap();
+        let wait = choose(&job, request, Action::Wait {}).await;
+        store.finish_response(&job, wait).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn review_waits_for_pending_creator_messages_and_backs_off_after_deadlines() {
+        use crate::inference::InferenceError;
+        let (_dir, store, clock, id) = fixture(4194304).await;
+        reviewable_exchange(&store, &id).await;
+        // A creator message on retry backoff still blocks the review.
+        say(&store, &id, "later", "One more thing.").await;
+        let job = store.claim().await.unwrap().unwrap();
+        store
+            .fail_inference(&job, &InferenceError::InvalidDecision)
+            .await
+            .unwrap();
+        assert!(
+            store.claim().await.unwrap().is_none(),
+            "message is on backoff"
+        );
+        assert!(store.claim_conversation_review().await.unwrap().is_none());
+        clock.advance(Duration::from_secs(10));
+        let job = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&job).await.unwrap();
+        let wait = choose(&job, request, Action::Wait {}).await;
+        store.finish_response(&job, wait).await.unwrap();
+
+        // Review uses the profile limits by default.
+        let review = store.claim_conversation_review().await.unwrap().unwrap();
+        let request = store.inference_request(&review).await.unwrap();
+        assert_eq!(request.profile.max_output_tokens, 1024);
+        assert_eq!(request.profile.timeout_ms, 61000);
+        // Consecutive deadline failures wait 60 s, then 120 s.
+        let mut current = review.clone();
+        for wait_s in [60, 120] {
+            store
+                .fail_inference(&current, &InferenceError::Timeout)
+                .await
+                .unwrap();
+            clock.advance(Duration::from_secs(wait_s - 2));
+            assert!(
+                store.claim_conversation_review().await.unwrap().is_none(),
+                "{wait_s}"
+            );
+            clock.advance(Duration::from_secs(3));
+            let next = store.claim_conversation_review().await.unwrap().unwrap();
+            assert_eq!(next.receipt_id, review.receipt_id);
+            current = next;
+        }
+        let request = store.inference_request(&current).await.unwrap();
+        let decision = choose(&current, request, Action::Wait {}).await;
+        store.finish_response(&current, decision).await.unwrap();
+        store.close().await;
+    }
+
+    #[tokio::test]
+    async fn review_limits_come_from_configuration() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("engine.toml"),
+            "life_tokens_per_active_hour=4194304\nhost_tokens_per_wall_hour=4194304\n[basalt]\naddress='127.0.0.1:18080'\nmodel='fixture'\nrevision='fixture-v1'\n[conversation_memory_review]\ntimeout_ms=90000\nmax_output_tokens=2048\n",
+        ).unwrap();
+        let store = Store::with_clock(dir.path(), Arc::new(TestClock::default()))
+            .await
+            .unwrap();
+        let id = store
+            .create(&owner(), "life", SEED, "UTC")
+            .await
+            .unwrap()
+            .id;
+        reviewable_exchange(&store, &id).await;
+        let review = store.claim_conversation_review().await.unwrap().unwrap();
+        let request = store.inference_request(&review).await.unwrap();
+        assert_eq!(request.profile.max_output_tokens, 2048);
+        assert_eq!(request.profile.timeout_ms, 90000);
+        store.close().await;
     }
 
     #[tokio::test]

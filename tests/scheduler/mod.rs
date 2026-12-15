@@ -210,9 +210,22 @@ async fn invalid_or_unapproved_decisions_cannot_schedule_and_removal_cancels_fol
             store
                 .finish_response(&job, response(&job, Some(seconds)))
                 .await,
-            Err(Error::Invalid)
+            Err(Error::Rejected(r)) if r.code == "next_wake_seconds.out_of_range"
         ));
     }
+    let mut dream = response(&job, None);
+    dream.decision.request_dream = true;
+    assert!(matches!(
+        store.finish_response(&job, dream).await,
+        Err(Error::Rejected(r)) if r.code == "request_dream_without_sleep"
+    ));
+    let mut usage = response(&job, None);
+    usage.usage.input_tokens = usize::MAX / 2;
+    assert!(matches!(
+        store.finish_response(&job, usage).await,
+        Err(Error::Rejected(r)) if r.code == "usage.input_exceeds_window"
+            && r.field == "usage.input_tokens"
+    ));
     let mut denied = response(&job, Some(1));
     denied.decision.action = Action::Send {
         recipient: owner().actor_id,

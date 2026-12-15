@@ -293,8 +293,134 @@ pub enum InferenceError {
     ScriptMismatch,
     #[error("invalid structured decision; output withheld")]
     InvalidDecision,
-    #[error("the engine rejected the proposed decision: {0}")]
-    RejectedDecision(&'static str),
+    /// A decode failure with a safe reason code. The code names engine schema
+    /// fields only; it never holds model values, text or unknown keys.
+    #[error("invalid structured decision ({0}); output withheld")]
+    DecodeFailed(String),
+    #[error("the engine rejected the proposed decision: {reason}")]
+    RejectedDecision {
+        reason: &'static str,
+        rejection: Option<Rejection>,
+    },
+}
+
+impl InferenceError {
+    /// True for any output that could not become a decision.
+    pub fn is_invalid_decision(&self) -> bool {
+        matches!(self, Self::InvalidDecision | Self::DecodeFailed(_))
+    }
+}
+
+/// A stable engine validation code and the engine field path it concerns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Rejection {
+    pub code: &'static str,
+    pub field: &'static str,
+}
+
+/// Reasons a worker can give for text that is not a decision object.
+pub const DECODE_REASONS: &[&str] = &[
+    "not_json",
+    "code_fence",
+    "trailing_text",
+    "reasoning_after_answer",
+    "output_limit",
+    "think_tag",
+    "empty",
+];
+
+/// Remove surrounding whitespace and one code fence that wraps the whole text.
+pub fn strip_code_fence(text: &str) -> &str {
+    let text = text.trim();
+    let Some(inner) = text.strip_prefix("```").and_then(|t| t.strip_suffix("```")) else {
+        return text;
+    };
+    let inner = inner.strip_prefix("json").unwrap_or(inner);
+    if inner.contains("```") || !inner.starts_with(['\n', '\r', ' ', '{']) {
+        return text;
+    }
+    inner.trim()
+}
+
+/// Decode model text into a decision, with a safe reason on failure.
+pub fn decode_decision(text: &str) -> Result<Decision, InferenceError> {
+    let text = strip_code_fence(text);
+    let fail = |code: &str| Err(InferenceError::DecodeFailed(code.into()));
+    if text.is_empty() {
+        return fail("empty");
+    }
+    if text.contains("<think>") || text.contains("</think>") {
+        return fail("think_tag");
+    }
+    match serde_json::from_str::<serde_json::Value>(text) {
+        Ok(value) => decision_from_value(value),
+        Err(error) if error.to_string().starts_with("trailing characters") => fail("trailing_text"),
+        Err(_) if text.contains("```") => fail("code_fence"),
+        Err(_) => fail("not_json"),
+    }
+}
+
+/// Decode a JSON value into a decision, naming the failing schema path.
+pub fn decision_from_value(value: serde_json::Value) -> Result<Decision, InferenceError> {
+    let decision: Decision = serde_path_to_error::deserialize(value)
+        .map_err(|error| InferenceError::DecodeFailed(schema_reason(&error)))?;
+    if !decision.note.is_empty() {
+        return Err(InferenceError::DecodeFailed("note_not_empty".into()));
+    }
+    Ok(decision)
+}
+
+fn schema_name(name: &str) -> Option<&str> {
+    (!name.is_empty()
+        && name.len() <= 40
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'))
+    .then_some(name)
+}
+
+fn backticked(message: &str) -> Option<&str> {
+    message.split('`').nth(1)
+}
+
+fn schema_reason(error: &serde_path_to_error::Error<serde_json::Error>) -> String {
+    use serde_path_to_error::Segment;
+    let message = error.inner().to_string();
+    let mut segments: Vec<_> = error.path().iter().collect();
+    // An unknown field's own key is model text; report its parent only.
+    if message.starts_with("unknown field")
+        && let Some(Segment::Map { key }) = segments.last()
+        && Some(key.as_str()) == backticked(&message)
+    {
+        segments.pop();
+    }
+    let mut path = String::from("decision");
+    for segment in segments {
+        match segment {
+            Segment::Map { key } => match schema_name(key) {
+                Some(key) => {
+                    path.push('.');
+                    path.push_str(key);
+                }
+                None => break,
+            },
+            Segment::Seq { .. } => path.push_str("[]"),
+            Segment::Enum { .. } => {}
+            Segment::Unknown => break,
+        }
+    }
+    if message.starts_with("unknown field") {
+        format!("unknown_field:{path}")
+    } else if message.starts_with("missing field") {
+        match backticked(&message).and_then(schema_name) {
+            Some(name) => format!("missing_field:{path}.{name}"),
+            None => format!("missing_field:{path}"),
+        }
+    } else if message.starts_with("unknown variant") {
+        format!("invalid_variant:{path}")
+    } else {
+        format!("type_mismatch:{path}")
+    }
 }
 
 pub trait Provider: Send + Sync {
@@ -523,5 +649,78 @@ impl<P: Provider> Provider for &P {
         cancellation: CancellationToken,
     ) -> Result<(Response, Option<ReasoningSegment>), InferenceError> {
         (**self).generate_recorded(request, cancellation).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn code(text: &str) -> String {
+        match decode_decision(text) {
+            Err(InferenceError::DecodeFailed(code)) => code,
+            other => panic!("{:?}", other.map(|_| ())),
+        }
+    }
+
+    #[test]
+    fn decode_reasons_name_schema_paths_only() {
+        let wait = r#"{"action":{"kind":"wait"},"note":"","next_wake_seconds":null}"#;
+        assert!(decode_decision(wait).is_ok());
+        assert!(decode_decision(&format!("  ```json\n{wait}\n```  ")).is_ok());
+        assert!(decode_decision(&format!("```\n{wait}\n```")).is_ok());
+        let cases = [
+            ("", "empty"),
+            ("   ", "empty"),
+            ("<think>x</think>{}", "think_tag"),
+            ("Sure! Here it is", "not_json"),
+            (&format!("{wait} trailing words"), "trailing_text"),
+            (&format!("```json\n{wait}\n``` and ```x```"), "code_fence"),
+            (
+                r#"{"action":{"kind":"wait"},"note":"","next_wake_seconds":null,"SECRET_KEY":1}"#,
+                "unknown_field:decision",
+            ),
+            (
+                r#"{"appraisal":{"encounter_id":"e","valence_impulse":0,"arousal_impulse":0,"curiosity_delta":0,"secret_why":"x"},"action":{"kind":"wait"},"note":"","next_wake_seconds":null}"#,
+                "unknown_field:decision.appraisal",
+            ),
+            (
+                r#"{"relationship":{"participant_id":"p","evidence":{"kind":"message","receipt_id":"r","secret_x":1},"trust_delta":0,"affection_delta":0,"attachment_delta":0,"reason":"r"},"action":{"kind":"wait"},"note":"","next_wake_seconds":null}"#,
+                "unknown_field:decision.relationship.evidence",
+            ),
+            (
+                r#"{"action":{"kind":"wait"}}"#,
+                "missing_field:decision.note",
+            ),
+            (
+                r#"{"action":{"kind":"send","recipient":"a"},"note":"","next_wake_seconds":null}"#,
+                "missing_field:decision.action.body",
+            ),
+            (
+                r#"{"action":{"kind":"SECRET_VARIANT"},"note":"","next_wake_seconds":null}"#,
+                "invalid_variant:decision.action.kind",
+            ),
+            (
+                r#"{"recall_plan":{"needed":true,"queries":[],"entities":[],"time_scope":"soon"},"action":{"kind":"wait"},"note":"","next_wake_seconds":null}"#,
+                "invalid_variant:decision.recall_plan.time_scope",
+            ),
+            (
+                r#"{"review":{"cycle_id":"c","ratings":[{"encounter_id":"e","importance":"SECRET_VALUE","reason":"r"}]},"action":{"kind":"wait"},"note":"","next_wake_seconds":null}"#,
+                "type_mismatch:decision.review.ratings[].importance",
+            ),
+            (
+                r#"{"action":{"kind":"send","recipient":5,"body":"x"},"note":"","next_wake_seconds":null}"#,
+                "type_mismatch:decision.action",
+            ),
+            (
+                r#"{"action":{"kind":"wait"},"note":"SECRET_NOTE","next_wake_seconds":null}"#,
+                "note_not_empty",
+            ),
+        ];
+        for (text, expected) in cases {
+            let actual = code(text);
+            assert_eq!(actual, expected, "{text}");
+            assert!(!actual.contains("SECRET"));
+        }
     }
 }

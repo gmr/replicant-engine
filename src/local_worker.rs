@@ -8,7 +8,7 @@ use crate::private_worker::JsonWorker;
 use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, time::Duration};
 use tokio_util::sync::CancellationToken;
-pub const TEMPLATE_VERSION: &str = "visible-event-v25+mlx-worker-v6";
+pub const TEMPLATE_VERSION: &str = "visible-event-v25+mlx-worker-v7";
 const MAX_REQUEST_BYTES: usize = 1_048_576;
 const MAX_RESPONSE_BYTES: usize = 65_536;
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -64,6 +64,9 @@ struct WireResponse {
     output_tokens: usize,
     #[serde(default)]
     error: Option<String>,
+    /// A worker-side reason from `DECODE_REASONS` for an invalid decision.
+    #[serde(default)]
+    decode_reason: Option<String>,
     #[serde(default)]
     reasoning: Option<ReasoningSegment>,
 }
@@ -116,7 +119,12 @@ impl LocalWorkerProvider {
                     return Err(match error.as_str() {
                         "budget" => InferenceError::Budget,
                         "invalid_request" => InferenceError::InvalidRequest,
-                        "invalid_decision" => InferenceError::InvalidDecision,
+                        "invalid_decision" => match reply.decode_reason.as_deref() {
+                            Some(reason) if crate::inference::DECODE_REASONS.contains(&reason) => {
+                                InferenceError::DecodeFailed(reason.into())
+                            }
+                            _ => InferenceError::InvalidDecision,
+                        },
                         _ => InferenceError::Unavailable,
                     });
                 }
@@ -135,13 +143,9 @@ impl LocalWorkerProvider {
                 }
                 let decision_text = reply.decision.to_string();
                 if decision_text.contains("<think>") || decision_text.contains("</think>") {
-                    return Err(InferenceError::InvalidDecision);
+                    return Err(InferenceError::DecodeFailed("think_tag".into()));
                 }
-                let decision: Decision = serde_json::from_value(reply.decision)
-                    .map_err(|_| InferenceError::InvalidDecision)?;
-                if !decision.note.is_empty() {
-                    return Err(InferenceError::InvalidDecision);
-                }
+                let decision: Decision = crate::inference::decision_from_value(reply.decision)?;
                 Ok((
                     Response {
                         life_id: request.life_id,

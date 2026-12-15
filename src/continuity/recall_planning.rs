@@ -487,7 +487,9 @@ impl Store {
                     InferenceError::Cancelled => "fallback:cancelled",
                     InferenceError::Timeout => "fallback:timeout",
                     InferenceError::Budget => "fallback:budget",
-                    InferenceError::InvalidDecision => "fallback:invalid_output",
+                    InferenceError::InvalidDecision | InferenceError::DecodeFailed(_) => {
+                        "fallback:invalid_output"
+                    }
                     _ => "fallback:provider_error",
                 }
                 .into();
@@ -989,7 +991,10 @@ mod tests {
         stray.action = Action::Wait {};
         assert!(matches!(
             f.store.finish_response(&job, response(&job, stray)).await,
-            Err(Error::Invalid)
+            Err(Error::Rejected(crate::inference::Rejection {
+                code: "recall_plan_outside_planning",
+                field: "recall_plan"
+            }))
         ));
     }
 
@@ -1274,7 +1279,7 @@ mod tests {
             .fetch_one(&store.pool(&id).await.unwrap())
             .await
             .unwrap();
-        assert_eq!(version, 33);
+        assert_eq!(version, LIFE_SCHEMA_VERSION);
         store.close().await;
     }
 }

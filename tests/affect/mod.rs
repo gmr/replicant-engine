@@ -208,7 +208,7 @@ async fn invalid_duplicate_foreign_and_revoked_appraisals_cannot_change_state() 
             store
                 .finish_response(&job, response(&job, Action::Wait {}, Some(bad)))
                 .await,
-            Err(Error::Invalid)
+            Err(Error::Rejected(_))
         ));
     }
     assert!(matches!(
@@ -218,7 +218,7 @@ async fn invalid_duplicate_foreign_and_revoked_appraisals_cannot_change_state() 
                 response(&job, Action::Wait {}, Some(appraisal("invented")))
             )
             .await,
-        Err(Error::Invalid)
+        Err(Error::Rejected(_))
     ));
     close_to(
         &state(&store, &id).await["mood"]["valence"],
@@ -280,7 +280,7 @@ async fn invalid_duplicate_foreign_and_revoked_appraisals_cannot_change_state() 
                 )
             )
             .await,
-        Err(Error::Invalid)
+        Err(Error::Rejected(_))
     ));
     store
         .finish_response(&foreign, response(&foreign, Action::Wait {}, None))
@@ -307,7 +307,7 @@ async fn invalid_duplicate_foreign_and_revoked_appraisals_cannot_change_state() 
                 )
             )
             .await,
-        Err(Error::Invalid)
+        Err(Error::Rejected(_))
     ));
     close_to(&state(&store, &other).await["mood"]["valence"], 0.1);
     store.close().await;
@@ -492,7 +492,7 @@ async fn policy_denial_does_not_consume_appraisal_and_expired_sources_cannot_upd
                 )
             )
             .await,
-        Err(Error::Invalid)
+        Err(Error::Rejected(_))
     ));
     close_to(&state(&store, &id).await["curiosity"]["unmet_need"], 0.7);
     assert_eq!(

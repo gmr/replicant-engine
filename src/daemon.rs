@@ -29,7 +29,7 @@ impl IntoResponse for ApiError {
         let status = match self.0 {
             Error::Denied => StatusCode::FORBIDDEN,
             Error::NotFound => StatusCode::NOT_FOUND,
-            Error::Invalid => StatusCode::BAD_REQUEST,
+            Error::Invalid | Error::Rejected(_) => StatusCode::BAD_REQUEST,
             Error::Conflict | Error::Stale => StatusCode::CONFLICT,
             Error::Overloaded => StatusCode::TOO_MANY_REQUESTS,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
@@ -306,8 +306,12 @@ impl App {
                                         .finish_recorded_response(&job, response, reasoning)
                                         .await
                                     {
+                                        let rejection = match error {
+                                            Error::Rejected(rejection) => Some(rejection),
+                                            _ => None,
+                                        };
                                         let reason = match error {
-                                            Error::Invalid => {
+                                            Error::Invalid | Error::Rejected(_) => {
                                                 "action, evidence or decision fields failed validation"
                                             }
                                             Error::Conflict => "the evidence was already used",
@@ -318,9 +322,10 @@ impl App {
                                             _ => "the engine could not commit the decision",
                                         };
                                         let error =
-                                            crate::inference::InferenceError::RejectedDecision(
+                                            crate::inference::InferenceError::RejectedDecision {
                                                 reason,
-                                            );
+                                                rejection,
+                                            };
                                         let _ = self
                                             .store
                                             .fail_inference_with_details(

@@ -24,6 +24,13 @@ pub(crate) fn decision_shape(decision: &crate::inference::Decision) -> Value {
         "has_appraisal": decision.appraisal.is_some(),
         "has_goal": decision.goal.is_some(),
         "has_followup": decision.next_wake_seconds.is_some(),
+        "has_review": decision.review.is_some(),
+        "has_dream": decision.dream.is_some(),
+        "has_development": decision.review.as_ref().is_some_and(|r| r.development.is_some()),
+        "has_interruption": decision.interruption.is_some(),
+        "request_dream": decision.request_dream,
+        "has_note": !decision.note.is_empty(),
+        "rating_count": decision.review.as_ref().map(|r| r.ratings.len()),
         "candidate_count": match &decision.action {
             Action::RememberConversation { memories } => Some(memories.len()),
             _ => None,

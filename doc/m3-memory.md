@@ -46,7 +46,11 @@ current strength before exposing source text, including time elapsed after claim
 authorized observers and never become ordinary recall sources.
 
 A completed batch can omit items; omitted and deferred encounters remain eligible
-for a later sleep cycle. A plain wait declines the batch without rating anything.
+for a later sleep cycle. A deferral counts only when at least 6 active hours have
+passed since that encounter's last review (`MIN_DEFERRAL_GAP_MS`). Encounters
+reviewed more recently stay out of the next batch, which is filled with
+unreviewed items first. Rapid nap and wake cycles therefore cannot use up
+deferrals and fade a memory rated from 0.30 to 0.69. A plain wait declines the batch without rating anything.
 The current rule does not accept a new reason alone as evidence for a fourth
 deferral, nor does it implement a lasting-consequence override.
 

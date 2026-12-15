@@ -1,7 +1,5 @@
 //! Stateless Chat Completions over a local connection or an operator's SSH tunnel.
-use crate::inference::{
-    Capabilities, Decision, InferenceError as Error, Provider, Request, Response, Usage,
-};
+use crate::inference::{Capabilities, InferenceError as Error, Provider, Request, Response, Usage};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{net::SocketAddr, time::Duration};
@@ -47,11 +45,10 @@ impl Basalt {
         let (content, usage) = self
             .complete(body, profile.context_tokens, profile.max_output_tokens)
             .await?;
-        let decision: Decision =
-            serde_json::from_str(&content).map_err(|_| Error::InvalidDecision)?;
+        let decision = crate::inference::decode_decision(&content)?;
         let text = serde_json::to_string(&decision).map_err(|_| Error::InvalidDecision)?;
-        if !decision.note.is_empty() || text.contains("<think>") || text.contains("</think>") {
-            return Err(Error::InvalidDecision);
+        if text.contains("<think>") || text.contains("</think>") {
+            return Err(Error::DecodeFailed("think_tag".into()));
         }
         Ok(Response {
             life_id: r.life_id,

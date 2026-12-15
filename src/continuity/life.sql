@@ -527,4 +527,11 @@ CREATE TABLE IF NOT EXISTS recall_plans (
     logged INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (receipt_id, epoch)
 );
-PRAGMA user_version = 33;
+-- Consecutive conversation-memory review deadline failures and the next
+-- active time a review may be claimed.
+CREATE TABLE IF NOT EXISTS conversation_review_backoff (
+    singleton INTEGER PRIMARY KEY CHECK (singleton=1),
+    deadline_failures INTEGER NOT NULL,
+    retry_after_active_ms INTEGER NOT NULL
+);
+PRAGMA user_version = 34;

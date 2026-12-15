@@ -89,7 +89,7 @@ async fn setup(store: &Store) -> (String, String, Job) {
     });
     assert!(matches!(
         store.finish_response(&review, invalid).await,
-        Err(Error::Invalid)
+        Err(Error::Rejected(_))
     ));
     store
         .finish_response(&review, response(&review, Action::Wait {}))
@@ -243,7 +243,7 @@ async fn interrupted_dream_output_is_discarded_and_cannot_send_or_reuse_foreign_
     let invalid = output(&store, &job, "other-life-encounter", Some("invented")).await;
     assert!(matches!(
         store.finish_response(&job, invalid).await,
-        Err(Error::Invalid)
+        Err(Error::Rejected(_))
     ));
     assert_eq!(store.get(&owner(), &id).await.unwrap().sequence, before);
     assert!(matches!(
@@ -256,7 +256,7 @@ async fn interrupted_dream_output_is_discarded_and_cannot_send_or_reuse_foreign_
                 )
             )
             .await,
-        Err(Error::Invalid)
+        Err(Error::Rejected(_))
     ));
     let late = output(&store, &job, &encounter, Some("discard this")).await;
     clock.advance(Duration::from_secs(2 * 3600));
@@ -398,7 +398,7 @@ async fn revoking_a_dream_source_fences_generation_and_removes_it_from_retry_con
     let invalid = output(&store, &job, &encounter, Some("revoked source")).await;
     assert!(matches!(
         store.finish_response(&job, invalid).await,
-        Err(Error::Invalid)
+        Err(Error::Rejected(_))
     ));
     store
         .finish_response(&job, response(&job, Action::Wait {}))

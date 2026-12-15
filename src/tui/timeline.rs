@@ -207,19 +207,31 @@ impl TimelineEntry {
                 "Inference started".into(),
                 "Processing a wake or message".into(),
             ),
-            "inference_failed" => (
-                "Inference failed".into(),
-                if p["retry_scheduled"] == true {
-                    let task = label(text("task"));
-                    if task.is_empty() {
-                        format!("{} · Retry scheduled", text("error"))
+            "inference_failed" => {
+                // Reason codes name engine fields only, never model output.
+                let code = [text("rejection_code"), text("decode_reason")]
+                    .into_iter()
+                    .find(|code| !code.is_empty())
+                    .map(|code| match text("rejection_field") {
+                        "" => format!(" [{code}]"),
+                        field => format!(" [{code} at {field}]"),
+                    })
+                    .unwrap_or_default();
+                let error = format!("{}{code}", text("error"));
+                (
+                    "Inference failed".into(),
+                    if p["retry_scheduled"] == true {
+                        let task = label(text("task"));
+                        if task.is_empty() {
+                            format!("{error} · Retry scheduled")
+                        } else {
+                            format!("{task} · {error} · Retry scheduled")
+                        }
                     } else {
-                        format!("{task} · {} · Retry scheduled", text("error"))
-                    }
-                } else {
-                    text("error").into()
-                },
-            ),
+                        error
+                    },
+                )
+            }
             "appraisal_skipped" => ("Reading appraisal skipped".into(), label(text("reason"))),
             "appraisal_rejected" => ("Reading appraisal rejected".into(), label(text("reason"))),
             "relationship_appraisal_skipped" => (
@@ -530,6 +542,30 @@ mod tests {
         thread,
         time::Duration,
     };
+
+    #[test]
+    fn failed_inference_shows_reason_codes() {
+        let rejected = TimelineEntry::from_event(
+            &json!({"kind":"inference_failed","payload":{
+                "error":"the engine rejected the proposed decision: action, evidence or decision fields failed validation",
+                "rejection_code":"review.rating.reason_too_long","rejection_field":"review.ratings[].reason",
+                "retry_scheduled":false}}),
+            None,
+        );
+        assert!(
+            rejected
+                .content
+                .contains("[review.rating.reason_too_long at review.ratings[].reason]")
+        );
+        let undecodable = TimelineEntry::from_event(
+            &json!({"kind":"inference_failed","payload":{
+                "error":"invalid structured decision (code_fence); output withheld",
+                "decode_reason":"code_fence","retry_scheduled":true,"task":"waking_decision"}}),
+            None,
+        );
+        assert!(undecodable.content.contains("[code_fence]"));
+        assert!(undecodable.content.ends_with("Retry scheduled"));
+    }
 
     #[test]
     fn held_assessment_details_explain_the_failed_check_without_showing_proposal_text() {

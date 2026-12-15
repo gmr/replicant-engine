@@ -219,7 +219,16 @@ async fn interrupted_review_is_fenced_and_pending_memory_returns_next_sleep() {
     );
     assert!(matches!(
         store.finish_response(&old, send).await,
-        Err(Error::Invalid)
+        Err(Error::Rejected(r)) if r.code == "sleep_task.forbidden_action"
+    ));
+    let mut interrupted = response(&old, Action::Wait {});
+    interrupted.decision.interruption = Some(replicant_engine::inference::InterruptionAppraisal {
+        cycle_id: "any".into(),
+        welcome: 0.0,
+    });
+    assert!(matches!(
+        store.finish_response(&old, interrupted).await,
+        Err(Error::Rejected(r)) if r.code == "sleep_task.forbidden_field:interruption"
     ));
     clock.advance(Duration::from_secs(2 * 3600));
     store
@@ -277,7 +286,8 @@ async fn claimed_review_survives_restart_but_rejects_old_attempt_and_invented_ev
     let invented = review(&store, &job, &[("not-an-encounter", 0.8)]).await;
     assert!(matches!(
         store.finish_response(&job, invented).await,
-        Err(Error::Invalid)
+        Err(Error::Rejected(r)) if r.code == "review.rating.encounter_not_in_batch"
+            && r.field == "review.ratings[].encounter_id"
     ));
     assert_eq!(store.get(&owner(), &id).await.unwrap().sequence, before);
     let output = review(&store, &job, &[(&encounters[0], 0.8)]).await;
@@ -343,6 +353,70 @@ async fn repeated_deferral_fades_after_three_cycles_without_fresh_evidence() {
 }
 
 #[tokio::test]
+async fn rapid_nap_and_wake_cycles_cannot_fade_a_middling_memory() {
+    let dir = tempfile::tempdir().unwrap();
+    // Many short cycles in one active hour need more than the default budget.
+    std::fs::write(
+        dir.path().join("engine.toml"),
+        "life_tokens_per_active_hour=4194304\nhost_tokens_per_wall_hour=4194304\n",
+    )
+    .unwrap();
+    let clock = TestClock::default();
+    let store = Store::with_clock(dir.path(), Arc::new(clock.clone()))
+        .await
+        .unwrap();
+    let (id, encounters) = setup(&store, 1).await;
+    for (cycle, importance) in [0.30, 0.69, 0.5, 0.4, 0.6].into_iter().enumerate() {
+        store
+            .deliver(&owner(), &id, &format!("nap-{cycle}"), "Time to rest")
+            .await
+            .unwrap();
+        let job = store.claim().await.unwrap().unwrap();
+        let nap = response(
+            &job,
+            Action::Sleep {
+                duration_seconds: 3600,
+            },
+        );
+        store.finish_response(&job, nap).await.unwrap();
+        // Only the first nap reviews the encounter; later naps come too soon.
+        match store.claim().await.unwrap() {
+            Some(job) if cycle == 0 => {
+                let output = review(&store, &job, &[(&encounters[0], importance)]).await;
+                store.finish_response(&job, output).await.unwrap();
+            }
+            Some(_) => panic!("cycle {cycle} reviewed a recently reviewed encounter"),
+            None => assert!(cycle > 0),
+        }
+        clock.advance(Duration::from_secs(10 * 60));
+        store
+            .deliver(&owner(), &id, &format!("wake-{cycle}"), "Wake up")
+            .await
+            .unwrap();
+        // Waking can queue more than the message; answer everything with wait.
+        while let Some(job) = store.claim().await.unwrap() {
+            store
+                .finish_response(&job, response(&job, Action::Wait {}))
+                .await
+                .unwrap();
+        }
+    }
+    let memories = store.inspect_memories(&owner(), &id, None).await.unwrap();
+    assert_eq!(memories["items"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        store
+            .events(&owner(), &id, 0)
+            .await
+            .unwrap()
+            .iter()
+            .filter(|e| e.kind == "memory_reviewed")
+            .count(),
+        1
+    );
+    store.close().await;
+}
+
+#[tokio::test]
 async fn review_batch_is_bounded_and_revocation_fences_pending_results() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
@@ -369,7 +443,7 @@ async fn review_batch_is_bounded_and_revocation_fences_pending_results() {
         let invalid = review(&store, &job, &ratings).await;
         assert!(matches!(
             store.finish_response(&job, invalid).await,
-            Err(Error::Invalid)
+            Err(Error::Rejected(_))
         ));
         assert_eq!(store.get(&owner(), &id).await.unwrap().sequence, before);
     }

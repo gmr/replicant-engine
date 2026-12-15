@@ -262,31 +262,38 @@ async fn labels_duplicate_sources_short_spans_and_large_moves_cannot_change_trai
         let before = store.get(&owner(), &id).await.unwrap().sequence;
         let mut cases = vec![];
         if gap == 0 {
-            cases.push(development(&ids));
+            cases.push((development(&ids), "development.span_insufficient"));
         }
-        cases.push(development(&ids[..1]));
-        cases.push(development(&[
-            ids[0].clone(),
-            ids[0].clone(),
-            ids[2].clone(),
-        ]));
-        cases.push(development(&[
-            "a-self-description".into(),
-            ids[1].clone(),
-            ids[2].clone(),
-        ]));
+        cases.push((development(&ids[..1]), "development.sources_insufficient"));
+        cases.push((
+            development(&[ids[0].clone(), ids[0].clone(), ids[2].clone()]),
+            "development.duplicate_evidence",
+        ));
+        cases.push((
+            development(&["a-self-description".into(), ids[1].clone(), ids[2].clone()]),
+            "development.evidence_not_in_batch",
+        ));
         let mut excessive = development(&ids);
         excessive.changes[0].delta = 0.051;
-        cases.push(excessive);
+        // The span check runs before per-change bounds.
+        cases.push((
+            excessive,
+            if gap == 0 {
+                "development.span_insufficient"
+            } else {
+                "development.change.delta_out_of_range"
+            },
+        ));
         let mut contradictory = development(&ids);
         contradictory.conflicting = vec![ids[0].clone()];
-        cases.push(contradictory);
-        for proposal in cases {
+        cases.push((contradictory, "development.evidence_overlap"));
+        for (proposal, code) in cases {
             let invalid = output(&store, &job, proposal, false).await;
-            assert!(matches!(
-                store.finish_response(&job, invalid).await,
-                Err(Error::Invalid)
-            ));
+            let result = store.finish_response(&job, invalid).await;
+            assert!(
+                matches!(&result, Err(Error::Rejected(r)) if r.code == code),
+                "{code}: {result:?}"
+            );
             assert_eq!(store.get(&owner(), &id).await.unwrap().sequence, before);
             assert_eq!(
                 trait_value(

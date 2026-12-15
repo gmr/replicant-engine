@@ -74,6 +74,35 @@ struct Worker {
     A sleep review may optionally include development:{"supporting":["ENCOUNTER_ID"],"conflicting":[],"changes":[{"target":"curiosity","delta":0.01}],"self_image":{"body":"A tentative self-account","confidence":0.5},"reason":"Evidence-based reason"}. This needs at least three distinct eligible sources spanning 48 active hours; do not invent evidence. Changes are bounded in Rust, core values are immutable, and no change is required. Numeric seed traits, operational experiments and other lives' histories are not available to you.
     """#
 
+    /// Remove surrounding whitespace and one code fence that wraps the whole text.
+    static func stripCodeFence(_ output: String) -> String {
+        let text = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count >= 6, text.hasPrefix("```"), text.hasSuffix("```") else { return text }
+        var inner = String(text.dropFirst(3).dropLast(3))
+        if inner.hasPrefix("json") { inner = String(inner.dropFirst(4)) }
+        guard !inner.contains("```"), let first = inner.first, first.isWhitespace || first == "{" else {
+            return text
+        }
+        return inner.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// True when a complete JSON object is followed by more text.
+    static func hasTrailingText(_ text: String) -> Bool {
+        guard text.hasPrefix("{") else { return false }
+        var checked = 0
+        for index in text.indices where text[index] == "}" {
+            checked += 1
+            if checked > 64 { return false }
+            let end = text.index(after: index)
+            let rest = text[end...].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !rest.isEmpty,
+               (try? JSONSerialization.jsonObject(with: Data(text[..<end].utf8))) is [String: Any] {
+                return true
+            }
+        }
+        return false
+    }
+
     static func generate(_ container: ModelContainer, _ r: Request) async throws -> [String: Any] {
         let warmup = r.life_id == "startup-warmup" && r.epoch == 0
         let thinking = r.thinking == true && !warmup
@@ -119,6 +148,8 @@ struct Worker {
         var output = ""
         var generated = 0
         var invalid = false
+        var reasoningAfterAnswer = false
+        var limitHit = false
         var reasoning = ""
         var truncated = false
         var answerHasStarted = false
@@ -131,6 +162,7 @@ struct Worker {
                 // Only the model protocol can label a segment as reasoning.
                 if !thinking || answerHasStarted {
                     invalid = true
+                    reasoningAfterAnswer = true
                 } else if !truncated {
                     if reasoning.utf8.count + text.utf8.count <= 8192 {
                         reasoning += text
@@ -142,15 +174,28 @@ struct Worker {
             default: break
             }
             if invalid || output.utf8.count > 48000 {
+                if !invalid { limitHit = true }
                 invalid = true
                 producer.cancel()
                 break
             }
         }
         await producer.value
-        guard !invalid, generated > 0, !output.contains("<think>"), !output.contains("</think>"),
-            let decision = try? JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String: Any] else {
-            return ["decision":NSNull(),"input_tokens":count,"output_tokens":generated,"error":"invalid_decision"]
+        let text = stripCodeFence(output)
+        let decision = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+        // A fixed reason code only; no model text leaves this function on failure.
+        let reason: String? = if reasoningAfterAnswer { "reasoning_after_answer" }
+            else if limitHit { "output_limit" }
+            else if generated == 0 || text.isEmpty { "empty" }
+            else if text.contains("<think>") || text.contains("</think>") { "think_tag" }
+            else if decision != nil { nil }
+            else if generated >= r.profile.max_output_tokens { "output_limit" }
+            else if text.contains("```") { "code_fence" }
+            else if hasTrailingText(text) { "trailing_text" }
+            else { "not_json" }
+        guard reason == nil, let decision else {
+            return ["decision":NSNull(),"input_tokens":count,"output_tokens":generated,
+                    "error":"invalid_decision","decode_reason":reason ?? "not_json"]
         }
         var reply: [String: Any] = ["decision":decision,"input_tokens":count,"output_tokens":generated]
         if !reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -182,7 +227,7 @@ struct Worker {
                 let r = try JSONDecoder().decode(Request.self, from: line)
                 pending.removeSubrange(...end)
                 guard r.protocol == 1, r.profile.model == model, r.profile.revision == revision,
-                    r.profile.template_version == "visible-event-v25+mlx-worker-v6", r.profile.context_tokens > 1,
+                    r.profile.template_version == "visible-event-v25+mlx-worker-v7", r.profile.context_tokens > 1,
                     r.profile.max_output_tokens > 0, r.profile.max_output_tokens < r.profile.context_tokens,
                     r.profile.context_tokens <= 1048576, r.profile.temperature.isFinite,
                     r.profile.temperature >= 0, r.profile.temperature <= 2 else { exit(2) }

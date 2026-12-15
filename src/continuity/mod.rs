@@ -83,6 +83,10 @@ pub enum Error {
     NotFound,
     #[error("invalid request")]
     Invalid,
+    /// A decoded decision failed engine validation. The code and field are
+    /// engine constants; they never hold model text.
+    #[error("decision rejected: {}", .0.code)]
+    Rejected(crate::inference::Rejection),
     #[error("idempotency conflict")]
     Conflict,
     #[error("life is not running or epoch is stale")]
@@ -101,7 +105,11 @@ pub enum Error {
     Crypto,
 }
 pub type Result<T> = std::result::Result<T, Error>;
-const LIFE_SCHEMA_VERSION: i64 = 33;
+/// A decision validation failure with a stable code and engine field path.
+pub(crate) fn reject(code: &'static str, field: &'static str) -> Error {
+    Error::Rejected(crate::inference::Rejection { code, field })
+}
+const LIFE_SCHEMA_VERSION: i64 = 34;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -1274,7 +1282,7 @@ impl Store {
                 | crate::inference::InferenceError::Unavailable
         );
         let retry_creator_decision = failures == 1
-            && matches!(error, crate::inference::InferenceError::InvalidDecision)
+            && error.is_invalid_decision()
             && self.creator_chat_enabled()
             && (chat::creator_turn(&mut tx, &life, &job.receipt_id).await?
                 || Self::deferred_creator_source(&mut tx, &job.receipt_id)
@@ -1293,6 +1301,14 @@ impl Store {
             .saturating_mul(1u64 << (failures - 1).min(10))
             .min(60000);
         let next = active_ms.saturating_add(delay as i64);
+        if review.is_some() && matches!(error, crate::inference::InferenceError::Timeout) {
+            Self::note_review_deadline(
+                &mut tx,
+                conversation_memory::REVIEW_BACKOFF_BASE_MS,
+                active_ms,
+            )
+            .await?;
+        }
         sqlx::query("UPDATE inbox_attempts SET failure_count = ?, retry_after_active_ms = ? WHERE receipt_id = ?")
             .bind(failures).bind(if retry { next } else { 0 }).bind(&job.receipt_id).execute(&mut *tx).await?;
         sqlx::query("UPDATE inbox SET job_status = ?, claim_epoch = NULL WHERE receipt_id = ?")
@@ -1311,6 +1327,18 @@ impl Store {
             "observer",
             &job.receipt_id,
             json!({"error": error.to_string(), "stage":stage,
+                "decode_reason": match error {
+                    crate::inference::InferenceError::DecodeFailed(code) => Some(code.as_str()),
+                    _ => None,
+                },
+                "rejection_code": match error {
+                    crate::inference::InferenceError::RejectedDecision { rejection: Some(r), .. } => Some(r.code),
+                    _ => None,
+                },
+                "rejection_field": match error {
+                    crate::inference::InferenceError::RejectedDecision { rejection: Some(r), .. } => Some(r.field),
+                    _ => None,
+                },
                 "task": if review.is_some() {"conversation_memory_review"} else {"waking_decision"},
                 "prompt":prompt, "output":output, "failure_count": failures, "retry_scheduled": retry,
                 "retry_after_active_ms": if retry { Some(next) } else { None }}),
@@ -1380,30 +1408,40 @@ impl Store {
         if response.life_id != job.life_id || response.epoch != job.epoch as u64 {
             return Err(Error::Stale);
         }
-        if response.decision.recall_plan.is_some()
-            || (response.decision.request_dream
-                && !matches!(response.decision.action, Action::Sleep { .. }))
-        {
+        let decision = &response.decision;
+        if decision.recall_plan.is_some() {
             // A recall plan is valid only on the separate planning task.
-            return Err(Error::Invalid);
+            return Err(reject("recall_plan_outside_planning", "recall_plan"));
         }
-        if let Action::Sleep { duration_seconds } = response.decision.action
-            && (!(1..86400).contains(&duration_seconds)
-                || response.decision.next_wake_seconds.is_some())
-        {
-            return Err(Error::Invalid);
+        if decision.request_dream && !matches!(decision.action, Action::Sleep { .. }) {
+            return Err(reject("request_dream_without_sleep", "request_dream"));
         }
-        if response
-            .decision
+        if let Action::Sleep { duration_seconds } = decision.action {
+            if !(1..86400).contains(&duration_seconds) {
+                return Err(reject(
+                    "sleep.duration_out_of_range",
+                    "action.duration_seconds",
+                ));
+            }
+            if decision.next_wake_seconds.is_some() {
+                return Err(reject("sleep.followup_forbidden", "next_wake_seconds"));
+            }
+        }
+        if decision
             .next_wake_seconds
             .is_some_and(|seconds| !(1..=604800).contains(&seconds))
         {
-            return Err(Error::Invalid);
+            return Err(reject(
+                "next_wake_seconds.out_of_range",
+                "next_wake_seconds",
+            ));
         }
         if response.usage.input_tokens > self.config.context_tokens - self.config.max_output_tokens
-            || response.usage.output_tokens > self.config.max_output_tokens
         {
-            return Err(Error::Invalid);
+            return Err(reject("usage.input_exceeds_window", "usage.input_tokens"));
+        }
+        if response.usage.output_tokens > self.config.max_output_tokens {
+            return Err(reject("usage.output_exceeds_limit", "usage.output_tokens"));
         }
         // Serialize cross-life reads with brokers before acquiring a life connection.
         let _peer_guard = if matches!(
@@ -1476,21 +1514,59 @@ impl Store {
             {
                 return Err(Error::Stale);
             }
-            if !matches!(response.decision.action, Action::Wait {})
-                || response.decision.relationship.is_some()
-                || response.decision.goal.is_some()
-                || response.decision.appraisal.is_some()
-                || response.decision.interruption.is_some()
-                || response.decision.next_wake_seconds.is_some()
-                || (is_review && response.decision.dream.is_some())
-                || (!is_review && response.decision.review.is_some())
-            {
-                return Err(Error::Invalid);
+            let decision = &response.decision;
+            let forbidden = [
+                (
+                    !matches!(decision.action, Action::Wait {}),
+                    "sleep_task.forbidden_action",
+                    "action",
+                ),
+                (
+                    decision.relationship.is_some(),
+                    "sleep_task.forbidden_field:relationship",
+                    "relationship",
+                ),
+                (
+                    decision.goal.is_some(),
+                    "sleep_task.forbidden_field:goal",
+                    "goal",
+                ),
+                (
+                    decision.appraisal.is_some(),
+                    "sleep_task.forbidden_field:appraisal",
+                    "appraisal",
+                ),
+                (
+                    decision.interruption.is_some(),
+                    "sleep_task.forbidden_field:interruption",
+                    "interruption",
+                ),
+                (
+                    decision.next_wake_seconds.is_some(),
+                    "sleep_task.forbidden_field:next_wake_seconds",
+                    "next_wake_seconds",
+                ),
+                (
+                    is_review && decision.dream.is_some(),
+                    "sleep_task.forbidden_field:dream",
+                    "dream",
+                ),
+                (
+                    !is_review && decision.review.is_some(),
+                    "sleep_task.forbidden_field:review",
+                    "review",
+                ),
+            ];
+            if let Some((_, code, field)) = forbidden.into_iter().find(|(hit, _, _)| *hit) {
+                return Err(reject(code, field));
             }
             Some((cycle, is_review))
         } else {
-            if response.decision.review.is_some() || response.decision.dream.is_some() {
-                return Err(Error::Invalid);
+            if response.decision.review.is_some() {
+                return Err(reject("review_without_sleep_task", "review"));
+            }
+            if response.decision.dream.is_some() {
+                return Err(reject("dream_without_sleep_task", "dream"));
             }
             None
         };

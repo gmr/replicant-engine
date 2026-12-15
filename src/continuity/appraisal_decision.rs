@@ -100,14 +100,12 @@ impl Store {
                 .await?;
             }
         }
-        Ok(if abort {
-            Some(if rejection == Some("encounter_already_appraised") {
-                Error::Conflict
-            } else {
-                Error::Invalid
-            })
-        } else {
-            None
+        Ok(match (abort, mood_rejection, social_rejection) {
+            (false, _, _) => None,
+            _ if rejection == Some("encounter_already_appraised") => Some(Error::Conflict),
+            (_, Some(code), _) => Some(reject(code, "appraisal")),
+            (_, None, Some(code)) => Some(reject(code, "relationship")),
+            _ => Some(Error::Invalid),
         })
     }
 }
