@@ -96,6 +96,7 @@ impl App {
                 self.worker_with_provider(provider).await;
             }
         } else if let Some(config) = self.store.ollama() {
+            let config_address_is_loopback = config.address.ip().is_loopback();
             let Ok(provider) = crate::ollama::Ollama::new(config) else {
                 return;
             };
@@ -106,6 +107,11 @@ impl App {
                     "replicant-engine: ollama model or digest not found on the server; no inference will run"
                 );
                 return;
+            }
+            if !config_address_is_loopback {
+                println!(
+                    "replicant-engine: WARNING ollama is on a network address; private context travels unencrypted and unauthenticated"
+                );
             }
             println!("replicant-engine: ollama model verified");
             self.worker_with_provider(provider).await;

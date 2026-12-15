@@ -30,11 +30,16 @@ pub struct OllamaConfig {
     /// Ask the model to think and keep that text as private reasoning.
     #[serde(default)]
     pub thinking: bool,
+    /// Allow a non-loopback address. Ollama has no authentication or TLS, so
+    /// every life's private context crosses the network unencrypted.
+    #[serde(default)]
+    pub allow_network: bool,
 }
 
 impl OllamaConfig {
     pub fn valid(&self) -> bool {
-        self.address.ip().is_loopback()
+        let ip = self.address.ip();
+        (ip.is_loopback() || (self.allow_network && !ip.is_unspecified() && !ip.is_multicast()))
             && self.address.port() != 0
             && !self.model.trim().is_empty()
             && self.model.len() <= 256

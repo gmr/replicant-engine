@@ -9,6 +9,9 @@ model = "your-model:tag"
 revision = "0123456789ab"
 # Ask a thinking model to think; the engine keeps it as private reasoning.
 # thinking = true
+# Accept a non-loopback address, for example on a trusted LAN or VPN. Ollama
+# has no authentication or TLS: private context travels unencrypted.
+# allow_network = true
 
 # Operator opt-in: keep encrypted, audited model output of attempts that
 # did not commit. Read only with the reasoning grant. Off by default.

@@ -167,7 +167,7 @@ pub enum ConfigError {
     )]
     Basalt,
     #[error(
-        "ollama requires a loopback socket, model and a 12 to 64 digit hex digest revision and cannot coexist with basalt or local_worker"
+        "ollama requires a loopback socket (or allow_network with a unicast address), model and a 12 to 64 digit hex digest revision and cannot coexist with basalt or local_worker"
     )]
     Ollama,
     #[error("invalid local embedding worker configuration")]
