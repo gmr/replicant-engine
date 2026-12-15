@@ -10,21 +10,47 @@ and open `just tui` with the creator credential. Type directly in the composer
 and press Enter. Try sharing a favorite color and asking about it in the next
 message. The replicant may reply or choose silence.
 
-On a creator turn, the model receives the current message and up to 12 earlier
-participant-visible messages, bounded to 8 KiB of history. The reply path is
-limited to the authenticated creator conversation. The daemon checks lifecycle,
-recipient, block and mute state before delivery. Direct chat replies have no
-separate content assessment. The retired `[creator_chat_review]` settings are
-ignored and may be deleted from older configurations.
+## State and reply decisions
+
+Creator messages and autonomous wakes enter the same decision loop. They use a
+shared waking context with qualitative mood, sleep, rest and drive pressure, active
+goals, open questions, relationships, standing commitments and up to five recent
+activities. Conversation and the current sender's eligible relationship
+evidence are added for creator turns. Numeric seed traits, experiment metadata
+and private reasoning are excluded.
+
+The life can send a reply, act on the request, wait in silence, decline, or
+defer by choosing wait with a follow-up delay. Each outcome is recorded in the
+decision journal. A deferred wake revisits the original message in active
+time, and a newer creator message supersedes it. Lifecycle epoch, recipient,
+mute, block and thread-sequence checks still govern delivery. Direct creator
+replies use the existing policy and delivery rules. Older
+`[creator_chat_review]` settings can be removed.
+
+## Reading an uploaded file
+
+The scoped operator who is also the life's creator can enter `/file <path>` in
+the TUI to upload up to 256 KiB of UTF-8 text into the life's private library.
+The chat message carries a reference to the upload. The life can open it with
+`read`, use `read_page` to navigate, and leave marginalia with the notebook.
+The client sends the basename and text. The daemon never opens a client path.
+
+## Diagnosing a failed decision
+
+Timeline and decision history distinguish generation failures from a decoded
+proposal that the engine rejected. They show the task, safe validation reason,
+prompt sections and task instructions when available, the decoded action shape,
+and retry status. The life receives a short recent error history in its own
+waking context. The history excludes raw context values, raw model output and
+private reasoning. A conversation-memory review can keep valid entries from a
+batch and records why each invalid candidate was rejected.
 
 ## Longer conversations
 
-Mara receives the current message, a bounded recent transcript and a rolling
-summary of older turns. The first compaction can run once more than 12 earlier
-turns exist. Later updates batch at least six older turns, and up to five
-pending turns can stay in the recent transcript while they wait for the next
-batch. Large histories catch up a batch at a time. The transcript and summary
-have separate byte limits. The original journal remains intact.
+The current message, pending creator messages and recent turns stay verbatim
+within the checkpoint's input capacity. Turns from the last 20 active minutes
+stay verbatim even when they exceed the 12-turn window. Older turns enter a
+rolling summary in batches. The original journal remains intact.
 
 The daemon asks the generation model to revise the summary with the old
 summary and older participant-visible messages. It excludes other lives'

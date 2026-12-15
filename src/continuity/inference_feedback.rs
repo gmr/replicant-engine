@@ -1,0 +1,53 @@
+//! Safe feedback for failed decisions in the same private life.
+use super::*;
+
+pub(crate) fn prompt_shape(request: &crate::inference::Request) -> Value {
+    let Ok(Value::Object(prompt)) = serde_json::from_str(&request.prompt) else {
+        return Value::Null;
+    };
+    let instructions: BTreeMap<_, _> = ["creator_chat", "conversation_memory_review"]
+        .into_iter()
+        .filter_map(|key| {
+            prompt
+                .get(key)
+                .and_then(Value::as_str)
+                .map(|value| (key, value))
+        })
+        .collect();
+    json!({"sections": prompt.keys().collect::<Vec<_>>(), "task_instructions": instructions})
+}
+
+pub(crate) fn decision_shape(decision: &crate::inference::Decision) -> Value {
+    json!({
+        "action": serde_json::to_value(&decision.action).ok().and_then(|value| value.get("kind").cloned()),
+        "has_relationship": decision.relationship.is_some(),
+        "has_appraisal": decision.appraisal.is_some(),
+        "has_goal": decision.goal.is_some(),
+        "has_followup": decision.next_wake_seconds.is_some(),
+        "candidate_count": match &decision.action {
+            Action::RememberConversation { memories } => Some(memories.len()),
+            _ => None,
+        },
+    })
+}
+
+impl Store {
+    pub(super) async fn recent_inference_errors(
+        tx: &mut Transaction<'_, Sqlite>,
+        review: bool,
+    ) -> Result<Value> {
+        let rows: Vec<String> = sqlx::query_scalar(
+            "SELECT payload FROM events WHERE (
+                event_kind='inference_failed'
+                OR event_kind IN ('appraisal_rejected','relationship_appraisal_rejected','conversation_memory_candidate_rejected')
+             ) AND (?=0 OR event_kind='conversation_memory_candidate_rejected'
+                 OR json_extract(payload,'$.task')='conversation_memory_review')
+             ORDER BY event_seq DESC LIMIT 3",
+        ).bind(review).fetch_all(&mut **tx).await?;
+        Ok(json!(
+            rows.iter()
+                .map(|row| serde_json::from_str::<Value>(row))
+                .collect::<std::result::Result<Vec<_>, _>>()?
+        ))
+    }
+}

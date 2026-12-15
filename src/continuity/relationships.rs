@@ -73,21 +73,43 @@ impl Store {
         }).collect::<Vec<_>>();
         Ok(json!(items))
     }
+    async fn perceived_relationship_inputs(
+        tx: &mut Transaction<'_, Sqlite>,
+        receipt: &str,
+    ) -> Result<Vec<(String, String)>> {
+        let life = state(tx).await?;
+        let sender: String = sqlx::query_scalar("SELECT sender_id FROM inbox WHERE receipt_id=?")
+            .bind(receipt)
+            .fetch_one(&mut **tx)
+            .await?;
+        if Self::deferred_creator_source(tx, receipt).await?.is_some()
+            || sender == life.id
+            || !Self::known_contact(tx, &sender).await?
+        {
+            return Ok(Vec::new());
+        }
+        if !super::chat::creator_turn(tx, &life, receipt).await? {
+            return Ok(vec![(receipt.into(), sender)]);
+        }
+        let cutoff = super::compaction::source_cutoff(tx, receipt).await?;
+        Ok(sqlx::query_as(
+            "SELECT i.receipt_id,i.sender_id FROM events e JOIN unmuted_inbox i ON i.receipt_id=e.cause_id
+             WHERE e.event_kind='message' AND e.audience='participant' AND i.sender_id=?
+               AND e.event_seq<=? AND (i.receipt_id=? OR i.job_status='pending')
+             ORDER BY e.event_seq DESC LIMIT 8",
+        ).bind(sender).bind(cutoff).bind(receipt).fetch_all(&mut **tx).await?)
+    }
     pub(super) async fn relationship_opportunities(
         tx: &mut Transaction<'_, Sqlite>,
         receipt: &str,
         now: i64,
     ) -> Result<Value> {
         let mut items = Vec::new();
-        let life = state(tx).await?;
-        let sender: String = sqlx::query_scalar("SELECT sender_id FROM inbox WHERE receipt_id=?")
-            .bind(receipt)
-            .fetch_one(&mut **tx)
-            .await?;
-        if sender != life.id && Self::known_contact(tx, &sender).await? {
-            let used: i64=sqlx::query_scalar("SELECT COUNT(*) FROM relationship_appraisals WHERE evidence_kind='message' AND evidence_id=?").bind(receipt).fetch_one(&mut **tx).await?;
-            if used == 0 {
-                items.push(json!({"participant_id":sender,"evidence":{"kind":"message","receipt_id":receipt},"origin":"attributed_message","independent_evidence":false}));
+        for (source, sender) in Self::perceived_relationship_inputs(tx, receipt).await? {
+            let used: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM relationship_appraisals WHERE evidence_kind='message' AND evidence_id=?)")
+                .bind(&source).fetch_one(&mut **tx).await?;
+            if !used {
+                items.push(json!({"participant_id":sender,"evidence":{"kind":"message","receipt_id":source},"origin":"attributed_message","independent_evidence":false}));
             }
         }
         let invitations = Self::invitation_context(tx, now).await?;
@@ -105,11 +127,7 @@ impl Store {
         receipt: &str,
     ) -> Result<()> {
         let life = state(tx).await?;
-        let sender: String = sqlx::query_scalar("SELECT sender_id FROM inbox WHERE receipt_id=?")
-            .bind(receipt)
-            .fetch_one(&mut **tx)
-            .await?;
-        if sender != life.id && Self::known_contact(tx, &sender).await? {
+        for (receipt, sender) in Self::perceived_relationship_inputs(tx, receipt).await? {
             sqlx::query(
                 "UPDATE relationships SET last_experience_active_ms=? WHERE participant_id=?",
             )
@@ -117,7 +135,7 @@ impl Store {
             .bind(&sender)
             .execute(&mut **tx)
             .await?;
-            event(tx,"relationship_experienced","observer",receipt,json!({"participant_id":sender,"evidence":{"kind":"message","receipt_id":receipt},"rule_version":RULE})).await?;
+            event(tx,"relationship_experienced","observer",&receipt,json!({"participant_id":sender,"evidence":{"kind":"message","receipt_id":receipt},"rule_version":RULE})).await?;
         }
         Ok(())
     }
@@ -125,7 +143,7 @@ impl Store {
         tx: &mut Transaction<'_, Sqlite>,
         receipt: &str,
         appraisal: &RelationshipAppraisal,
-    ) -> Result<()> {
+    ) -> Result<Option<&'static str>> {
         if appraisal.reason.trim().is_empty()
             || appraisal.reason.len() > 512
             || !appraisal.trust_delta.is_finite()
@@ -135,7 +153,7 @@ impl Store {
             || appraisal.affection_delta.abs() > 0.05
             || appraisal.attachment_delta.abs() > 0.05
         {
-            return Err(Error::Invalid);
+            return Ok(Some("invalid_reason_or_delta"));
         }
         let life = state(tx).await?;
         let (kind, id) = match &appraisal.evidence {
@@ -150,14 +168,14 @@ impl Store {
             .iter()
             .any(|o| o["participant_id"] == appraisal.participant_id && o["evidence"] == evidence)
         {
-            return Err(Error::Invalid);
+            return Ok(Some("evidence_not_available"));
         }
         let (trust_used,affection_used,attachment_used): (f64,f64,f64)=sqlx::query_as("SELECT COALESCE(SUM(ABS(trust_delta)),0.0),COALESCE(SUM(ABS(affection_delta)),0.0),COALESCE(SUM(ABS(attachment_delta)),0.0) FROM relationship_appraisals WHERE participant_id=? AND active_ms>?").bind(&appraisal.participant_id).bind(life.active_ms.saturating_sub(DAY)).fetch_one(&mut **tx).await?;
         if trust_used + appraisal.trust_delta.abs() > 0.2 + 1e-9
             || affection_used + appraisal.affection_delta.abs() > 0.1 + 1e-9
             || attachment_used + appraisal.attachment_delta.abs() > 0.1 + 1e-9
         {
-            return Err(Error::Invalid);
+            return Ok(Some("daily_delta_limit"));
         }
         let (trust, affection, attachment): (f64, f64, f64) = sqlx::query_as(
             "SELECT trust,affection,attachment FROM relationships WHERE participant_id=?",
@@ -186,6 +204,6 @@ impl Store {
             .await?;
         sqlx::query("UPDATE relationships SET trust=?,affection=?,attachment=?,updated_active_ms=?,last_experience_active_ms=? WHERE participant_id=?").bind(next.0).bind(next.1).bind(next.2).bind(life.active_ms).bind(life.active_ms).bind(&appraisal.participant_id).execute(&mut **tx).await?;
         event(tx,"relationship_appraised","observer",receipt,json!({"participant_id":appraisal.participant_id,"evidence":appraisal.evidence,"trust":next.0,"affection":next.1,"attachment":next.2,"reason":appraisal.reason,"rule_version":RULE,"independent_evidence":false})).await?;
-        Ok(())
+        Ok(None)
     }
 }

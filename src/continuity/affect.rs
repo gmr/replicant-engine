@@ -46,11 +46,25 @@ impl Store {
             "curiosity": if curiosity < 0.25 {"low"} else if curiosity > 0.5 {"strong"} else {"present"}})
     }
 
+    pub(super) async fn reading_appraisal_input(
+        tx: &mut Transaction<'_, Sqlite>,
+        receipt: &str,
+    ) -> Result<Option<(String, bool)>> {
+        Ok(sqlx::query_as(
+            "SELECT e.encounter_id, COALESCE(p.page = p.page_count, 1)
+             FROM wake_inputs i JOIN encounters e ON e.encounter_id=i.cause_id
+             LEFT JOIN encounter_pages p USING (encounter_id) WHERE i.receipt_id=?",
+        )
+        .bind(receipt)
+        .fetch_optional(&mut **tx)
+        .await?)
+    }
+
     pub(super) async fn apply_appraisal(
         tx: &mut Transaction<'_, Sqlite>,
         receipt: &str,
         appraisal: &Appraisal,
-    ) -> Result<()> {
+    ) -> Result<Option<&'static str>> {
         if [
             &appraisal.valence_impulse,
             &appraisal.arousal_impulse,
@@ -59,16 +73,20 @@ impl Store {
         .iter()
         .any(|v| !v.is_finite() || !(-0.25..=0.25).contains(*v))
         {
-            return Err(Error::Invalid);
+            return Ok(Some("impulse_out_of_bounds"));
         }
-        let source: Option<(String, String)> =
-            sqlx::query_as("SELECT work_id, revision FROM encounters WHERE encounter_id = ?")
+        let source: Option<(String, String, bool)> =
+            sqlx::query_as("SELECT e.work_id, e.revision, COALESCE(p.page = p.page_count, 1)
+                FROM encounters e LEFT JOIN encounter_pages p USING (encounter_id) WHERE e.encounter_id = ?")
                 .bind(&appraisal.encounter_id)
                 .fetch_optional(&mut **tx)
                 .await?;
-        let Some((work_id, revision)) = source else {
-            return Err(Error::Invalid);
+        let Some((work_id, revision, complete)) = source else {
+            return Ok(Some("unknown_encounter"));
         };
+        if !complete {
+            return Ok(Some("reading_incomplete"));
+        }
         // Reuse the exact grant, provenance and expiry gate for subjective opinions.
         if Self::reading_evidence(
             tx,
@@ -82,7 +100,7 @@ impl Store {
         .await?
         .is_none()
         {
-            return Err(Error::Invalid);
+            return Ok(Some("source_revoked_or_expired"));
         }
         let used: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM appraisals WHERE encounter_id = ?")
@@ -90,7 +108,7 @@ impl Store {
                 .fetch_one(&mut **tx)
                 .await?;
         if used != 0 {
-            return Err(Error::Conflict);
+            return Ok(Some("encounter_already_appraised"));
         }
         let now = state(tx).await?.active_ms;
         let before = Self::affect_snapshot(tx, now).await?;
@@ -126,6 +144,6 @@ impl Store {
         event(tx, "appraisal_applied", "observer", receipt,
             json!({"encounter_id": appraisal.encounter_id, "appraisal": appraisal, "before": before, "after": after,
                 "origin": "provider_appraisal", "stable_traits_changed": false})).await?;
-        Ok(())
+        Ok(None)
     }
 }

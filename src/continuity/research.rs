@@ -396,7 +396,7 @@ impl Store {
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<()> {
         let prompt: Value = serde_json::from_str(&request.prompt)?;
-        if prompt.get("creator_chat").is_none() {
+        if prompt.get("creator_chat").is_none() || prompt.get("creator_reply_followup").is_some() {
             return Ok(());
         }
         let Some(research) = prompt["message"]
@@ -514,8 +514,14 @@ impl Store {
             body: download.text,
         };
         work.work_id = format!("web-{}", work.revision());
-        let mut result =
-            Self::record_work(&mut tx, &work, &job.receipt_id, self.now(), false).await?;
+        let mut result = Self::record_work(
+            &mut tx,
+            &work,
+            &job.receipt_id,
+            self.now(),
+            super::reading::WorkGrant::Research,
+        )
+        .await?;
         tx.commit().await?;
         result["title"] = json!(work.title);
         result["url"] = json!(work.provenance);
@@ -538,7 +544,10 @@ impl Store {
         .bind(&job.reservation_id)
         .fetch_one(&mut **tx)
         .await?;
-        let creator_turn = super::chat::creator_turn(tx, &life, &job.receipt_id).await?;
+        let creator_turn = super::chat::creator_turn(tx, &life, &job.receipt_id).await?
+            || Self::deferred_creator_source(tx, &job.receipt_id)
+                .await?
+                .is_some();
         if life.status != "running"
             || life.epoch != job.epoch
             || !claimed

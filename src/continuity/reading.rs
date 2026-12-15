@@ -40,6 +40,13 @@ impl WorkInput {
     }
 }
 
+#[derive(PartialEq, Eq)]
+pub(super) enum WorkGrant {
+    Operator,
+    Attachment,
+    Research,
+}
+
 struct Page {
     page: i64,
     page_count: i64,
@@ -146,7 +153,8 @@ impl Store {
         if let Some(prior) = replay(&mut tx, &cid, &hash).await? {
             return Ok(prior);
         }
-        let result = Self::record_work(&mut tx, work, &cid, self.now(), true).await?;
+        let result =
+            Self::record_work(&mut tx, work, &cid, self.now(), WorkGrant::Operator).await?;
         save_command(&mut tx, &cid, &hash, &result).await?;
         tx.commit().await?;
         Ok(result)
@@ -157,7 +165,7 @@ impl Store {
         work: &WorkInput,
         cause: &str,
         now: i64,
-        operator_grant: bool,
+        origin: WorkGrant,
     ) -> Result<Value> {
         work.validate()?;
         let revision = work.revision();
@@ -169,7 +177,7 @@ impl Store {
         if existing.as_ref().is_some_and(|(r, _)| r != &revision) {
             return Err(Error::Conflict);
         }
-        if !operator_grant && existing.as_ref().is_some_and(|(_, granted)| !granted) {
+        if origin == WorkGrant::Research && existing.as_ref().is_some_and(|(_, granted)| !granted) {
             return Err(Error::Denied);
         }
         let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM works")
@@ -185,7 +193,7 @@ impl Store {
         if changed {
             tick(tx, now).await?;
             event(tx, "work_granted", "observer", cause, result.clone()).await?;
-            if operator_grant {
+            if origin == WorkGrant::Operator {
                 Self::schedule_wake(tx, cause, 0).await?;
             }
         }
@@ -671,7 +679,7 @@ impl Store {
                 event(tx, "work_read", "observer", receipt, json!({
                     "work_id": work_id, "revision": revision, "encounter_id": receipt,
                     "extent": if page.page_count == 1 { "full_text" } else { "page" },
-                    "page": page.page, "page_count": page.page_count, "bytes": page.end_byte - page.start_byte
+                    "page": page.page, "page_count": page.page_count, "completed": page.page == page.page_count, "bytes": page.end_byte - page.start_byte
                 })).await?;
                 Self::observe_effect(tx, &life.id, receipt).await?;
             }

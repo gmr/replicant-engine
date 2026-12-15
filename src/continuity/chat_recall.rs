@@ -251,7 +251,10 @@ impl Store {
         let Some(query) = selection.chat_query.as_deref() else {
             return Ok(());
         };
-        let cutoff = super::compaction::source_cutoff(tx, &job.receipt_id).await?;
+        let source = Self::deferred_creator_source(tx, &job.receipt_id).await?;
+        let cutoff =
+            super::compaction::source_cutoff(tx, source.as_deref().unwrap_or(&job.receipt_id))
+                .await?;
         let conversation_memories =
             Self::recalled_conversation_memories(tx, life, query, cutoff).await?;
         let chat = older_chat(tx, life, oldest_recent, query).await?;

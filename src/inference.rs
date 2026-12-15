@@ -253,6 +253,8 @@ pub enum InferenceError {
     ScriptMismatch,
     #[error("invalid structured decision; output withheld")]
     InvalidDecision,
+    #[error("the engine rejected the proposed decision: {0}")]
+    RejectedDecision(&'static str),
 }
 
 pub trait Provider: Send + Sync {

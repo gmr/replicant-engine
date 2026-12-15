@@ -4,11 +4,61 @@ use super::*;
 pub(super) const BACKGROUND_AGING_MS: i64 = 30_000;
 
 impl Store {
+    pub(super) async fn deferred_creator_source(
+        tx: &mut Transaction<'_, Sqlite>,
+        receipt: &str,
+    ) -> Result<Option<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT w.cause_id FROM wake_inputs w JOIN inbox i ON i.receipt_id=w.receipt_id
+             WHERE w.receipt_id=? AND i.body='' AND i.sender_id=(SELECT creator_id FROM identity)",
+        )
+        .bind(receipt)
+        .fetch_optional(&mut **tx)
+        .await?)
+    }
+
+    pub(super) async fn schedule_creator_followup(
+        tx: &mut Transaction<'_, Sqlite>,
+        life: &Life,
+        source: &str,
+        receipt: &str,
+        delay_seconds: u64,
+    ) -> Result<()> {
+        let next = Uuid::new_v4().to_string();
+        let due = life.active_ms.saturating_add((delay_seconds * 1000) as i64);
+        sqlx::query(
+            "INSERT INTO inbox (receipt_id,sender_id,body,job_status) VALUES (?,?,'','pending')",
+        )
+        .bind(&next)
+        .bind(&life.creator_id)
+        .execute(&mut **tx)
+        .await?;
+        sqlx::query("INSERT INTO wake_inputs VALUES (?,?)")
+            .bind(&next)
+            .bind(source)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("INSERT INTO inbox_attempts (receipt_id,reservation_id,retry_after_active_ms) VALUES (?, ?, ?)")
+            .bind(&next).bind(&next).bind(due).execute(&mut **tx).await?;
+        event(
+            tx,
+            "wake_scheduled",
+            "observer",
+            receipt,
+            json!({"kind":"creator_reply_followup","due_active_ms":due}),
+        )
+        .await?;
+        Ok(())
+    }
+
     pub(super) async fn record_creator_reply_context(
         tx: &mut Transaction<'_, Sqlite>,
         job: &Job,
     ) -> Result<()> {
-        let through = super::compaction::source_cutoff(tx, &job.receipt_id).await?;
+        let source = Self::deferred_creator_source(tx, &job.receipt_id).await?;
+        let through =
+            super::compaction::source_cutoff(tx, source.as_deref().unwrap_or(&job.receipt_id))
+                .await?;
         sqlx::query("INSERT OR IGNORE INTO creator_reply_contexts VALUES (?,?)")
             .bind(&job.reservation_id)
             .bind(through)
@@ -60,18 +110,31 @@ impl Store {
         else {
             return Ok(false);
         };
+        let deferred = Self::deferred_creator_source(tx, &job.receipt_id)
+            .await?
+            .is_some();
         let latest: Option<i64> = sqlx::query_scalar(
             "SELECT MAX(e.event_seq) FROM events e JOIN unmuted_inbox i ON i.receipt_id=e.cause_id
              WHERE e.event_kind='message' AND e.audience='participant'
-               AND i.sender_id=? AND i.job_status='pending' AND e.event_seq>?",
+               AND i.sender_id=? AND (i.job_status='pending' OR ?) AND e.event_seq>?",
         )
         .bind(&life.creator_id)
+        .bind(deferred)
         .bind(through)
         .fetch_one(&mut **tx)
         .await?;
         let Some(latest) = latest else {
             return Ok(false);
         };
+        if deferred {
+            sqlx::query("UPDATE inbox SET job_status='done',claim_epoch=NULL WHERE receipt_id=?")
+                .bind(&job.receipt_id)
+                .execute(&mut **tx)
+                .await?;
+            event(tx, "creator_reply_superseded", "observer", &job.receipt_id,
+                json!({"saw_through_sequence":through,"newer_creator_sequence":latest,"deferred_followup":true})).await?;
+            return Ok(true);
+        }
         let previous: Option<(i64, i64)> =
             sqlx::query_as("SELECT stale_attempts,retry_after_active_ms FROM creator_reply_state")
                 .fetch_optional(&mut **tx)
@@ -173,6 +236,14 @@ mod tests {
     ) -> crate::inference::Response {
         let mut decision = fixture_decision(&job.creator_id);
         decision.action = action;
+        scripted(job, request, decision).await
+    }
+
+    async fn scripted(
+        job: &Job,
+        request: crate::inference::Request,
+        decision: crate::inference::Decision,
+    ) -> crate::inference::Response {
         ScriptedProvider::new([Script {
             life_id: job.life_id.clone(),
             prompt: request.prompt.clone(),
@@ -189,6 +260,317 @@ mod tests {
             recipient: "creator".into(),
             body: text.into(),
         }
+    }
+
+    #[tokio::test]
+    async fn chat_and_autonomy_share_state_and_chat_sees_new_appraisal_and_goal() {
+        use crate::inference::{Appraisal, GoalChange};
+        let (_dir, store, _clock, id) = fixture(4194304).await;
+        let work = crate::reading_demo::story();
+        store
+            .grant_work(&owner(), &id, "short-work", &work)
+            .await
+            .unwrap();
+        let first = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&first).await.unwrap();
+        let read = Action::Read {
+            work_id: work.work_id.clone(),
+            revision: work.revision(),
+        };
+        store
+            .finish_response(&first, choose(&first, request, read).await)
+            .await
+            .unwrap();
+
+        let observation = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&observation).await.unwrap();
+        let autonomous: Value = serde_json::from_str(&request.prompt).unwrap();
+        assert_eq!(
+            autonomous["appraisal_opportunity"]["encounter_id"],
+            first.receipt_id
+        );
+        store.release(&observation).await.unwrap();
+        say(&store, &id, "before", "How are you doing?").await;
+        let chat = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&chat).await.unwrap();
+        let before: Value = serde_json::from_str(&request.prompt).unwrap();
+        for key in [
+            "identity",
+            "felt_state",
+            "drives",
+            "goals",
+            "notebook",
+            "relationships",
+            "commitments",
+            "recent_activity",
+            "tendencies",
+        ] {
+            assert_eq!(autonomous[key], before[key], "{key}");
+        }
+        for key in [
+            "expanded_seed",
+            "baseline_valence",
+            "reactivity",
+            "sensitivity",
+            "reasoning",
+            "experiment",
+        ] {
+            assert!(!request.prompt.contains(&format!(r#""{key}""#)));
+        }
+        store
+            .finish_response(&chat, choose(&chat, request, Action::DeclineReply {}).await)
+            .await
+            .unwrap();
+
+        let observation = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&observation).await.unwrap();
+        let mut decision = fixture_decision("creator");
+        decision.action = Action::Wait {};
+        decision.appraisal = Some(Appraisal {
+            encounter_id: first.receipt_id.clone(),
+            valence_impulse: -0.25,
+            arousal_impulse: 0.25,
+            curiosity_delta: 0.0,
+        });
+        decision.goal = Some(GoalChange::SetReading {
+            encounter_id: first.receipt_id,
+            intention: "Revisit the ending".into(),
+            expires_after_seconds: 3600,
+        });
+        store
+            .finish_response(
+                &observation,
+                scripted(&observation, request, decision).await,
+            )
+            .await
+            .unwrap();
+        say(&store, &id, "after", "And now?").await;
+        let chat = store.claim().await.unwrap().unwrap();
+        let prompt: Value =
+            serde_json::from_str(&store.inference_request(&chat).await.unwrap().prompt).unwrap();
+        assert_ne!(
+            before["felt_state"]["arousal"],
+            prompt["felt_state"]["arousal"]
+        );
+        assert_eq!(prompt["goals"][0]["intention"], "Revisit the ending");
+        assert_eq!(prompt["recent_activity"][0]["kind"], "goal_created");
+
+        let events = store.events(&owner(), &id, 0).await.unwrap();
+        assert!(
+            events
+                .iter()
+                .any(|e| e.kind == "policy_audit" && e.payload["creator_response"] == "declined")
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|e| e.kind == "message" && e.payload["sender_id"] == id)
+        );
+    }
+
+    #[tokio::test]
+    async fn creator_relationship_opportunities_and_bounds_apply_even_without_a_reply() {
+        use crate::inference::{RelationshipAppraisal, RelationshipEvidence};
+        let (_dir, store, _clock, id) = fixture(4194304).await;
+        let earlier = say(&store, &id, "earlier", "Another moment in the same burst.").await;
+        for n in 0..3 {
+            say(
+                &store,
+                &id,
+                &format!("chat-{n}"),
+                "This changes how I see things.",
+            )
+            .await;
+            let job = store.claim().await.unwrap().unwrap();
+            let request = store.inference_request(&job).await.unwrap();
+            let prompt: Value = serde_json::from_str(&request.prompt).unwrap();
+            let source = if n == 0 { &earlier } else { &job.receipt_id };
+            assert!(
+                prompt["relationship_opportunities"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|o| o["evidence"]["receipt_id"] == *source)
+            );
+            let mut decision = fixture_decision("creator");
+            decision.action = Action::Wait {};
+            decision.relationship = Some(RelationshipAppraisal {
+                participant_id: "creator".into(),
+                evidence: RelationshipEvidence::Message {
+                    receipt_id: source.clone(),
+                },
+                trust_delta: -0.1,
+                affection_delta: 0.05,
+                attachment_delta: 0.05,
+                reason: "I appreciated hearing that.".into(),
+            });
+            store
+                .finish_response(&job, scripted(&job, request, decision).await)
+                .await
+                .unwrap();
+        }
+        let events = store.events(&owner(), &id, 0).await.unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| e.kind == "relationship_appraised")
+                .count(),
+            2
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| e.kind == "relationship_appraisal_rejected"
+                    && e.payload["reason"] == "daily_delta_limit")
+        );
+        let current = store.inspect_status(&owner(), &id).await.unwrap();
+        let relationship = &current["relationships"]["items"][0];
+        assert!((relationship["trust"].as_f64().unwrap() - 0.55).abs() < 1e-9);
+        assert_eq!(relationship["attachment"], 0.1);
+    }
+
+    #[tokio::test]
+    async fn deferred_replies_keep_the_original_input_and_respect_new_messages_pause_mute_and_block()
+     {
+        for case in ["deliver", "pause", "mute", "block", "newer"] {
+            let (_dir, store, clock, id) = fixture(4194304).await;
+            let original = format!("Original message for {case}");
+            say(&store, &id, case, &original).await;
+            let job = store.claim().await.unwrap().unwrap();
+            let request = store.inference_request(&job).await.unwrap();
+            let mut decision = fixture_decision("creator");
+            decision.action = Action::Wait {};
+            decision.next_wake_seconds = Some(60);
+            store
+                .finish_response(&job, scripted(&job, request, decision).await)
+                .await
+                .unwrap();
+            let status = store.inspect_status(&owner(), &id).await.unwrap();
+            assert_eq!(
+                status["last_creator_turn"]["creator_response"], "deferred",
+                "{case}"
+            );
+            assert_eq!(status["work_state"], "awaiting_followup");
+            assert!(store.claim().await.unwrap().is_none());
+            clock.advance(Duration::from_secs(61));
+            let followup = store.claim().await.unwrap().unwrap();
+            let request = store.inference_request(&followup).await.unwrap();
+            let prompt: Value = serde_json::from_str(&request.prompt).unwrap();
+            assert_eq!(prompt["message"], original);
+            assert!(prompt["creator_reply_followup"].is_string());
+            assert!(
+                prompt["relationship_opportunities"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty()
+            );
+            match case {
+                "pause" => {
+                    store
+                        .transition(&owner(), &id, "pause-followup", "paused")
+                        .await
+                        .unwrap();
+                }
+                "mute" => {
+                    store
+                        .set_contact_mute(&owner(), &id, "mute-followup", true)
+                        .await
+                        .unwrap();
+                }
+                "block" => {
+                    store
+                        .set_contact_boundary(&owner(), &id, "block-followup", true)
+                        .await
+                        .unwrap();
+                }
+                "newer" => {
+                    say(
+                        &store,
+                        &id,
+                        "new-arrival",
+                        "New message before the delayed reply",
+                    )
+                    .await;
+                }
+                _ => {}
+            }
+            let summary = format!("Follow-up for {case}");
+            let result = store
+                .finish_response(&followup, choose(&followup, request, reply(&summary)).await)
+                .await;
+            if case == "pause" {
+                assert!(matches!(result, Err(Error::Stale)));
+                store
+                    .transition(&owner(), &id, "resume-followup", "running")
+                    .await
+                    .unwrap();
+                let resumed = store.claim().await.unwrap().unwrap();
+                let request = store.inference_request(&resumed).await.unwrap();
+                store
+                    .finish_response(
+                        &resumed,
+                        choose(&resumed, request, Action::DeclineReply {}).await,
+                    )
+                    .await
+                    .unwrap();
+            }
+            if case == "mute" {
+                store
+                    .set_contact_mute(&owner(), &id, "unmute-followup", false)
+                    .await
+                    .unwrap();
+            }
+            if case == "block" {
+                store
+                    .set_contact_boundary(&owner(), &id, "unblock-followup", false)
+                    .await
+                    .unwrap();
+            }
+            let events = store.events(&owner(), &id, 0).await.unwrap();
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|e| e.kind == "message" && e.payload["body"] == summary)
+                    .count(),
+                usize::from(case == "deliver"),
+                "{case}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_life_sees_safe_diagnostics_for_its_own_decision_failure() {
+        use crate::{continuity::inference_feedback, inference::InferenceError};
+        let (_dir, store, _clock, id) = fixture(4194304).await;
+        say(
+            &store,
+            &id,
+            "failed",
+            "A private user message about the river",
+        )
+        .await;
+        let failed = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&failed).await.unwrap();
+        let response = choose(&failed, request.clone(), reply("Personal proposed text")).await;
+        store
+            .fail_inference_with_details(
+                &failed,
+                &InferenceError::RejectedDecision("action failed validation"),
+                inference_feedback::prompt_shape(&request),
+                inference_feedback::decision_shape(&response.decision),
+            )
+            .await
+            .unwrap();
+        say(&store, &id, "after-failure", "Try something else").await;
+        let job = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&job).await.unwrap();
+        let prompt: Value = serde_json::from_str(&request.prompt).unwrap();
+        let failure = &prompt["recent_inference_errors"][0];
+        assert_eq!(failure["stage"], "decision_validation");
+        assert_eq!(failure["output"]["action"], "send");
+        assert!(failure["prompt"]["task_instructions"]["creator_chat"].is_string());
+        assert!(!failure.to_string().contains("Personal proposed text"));
+        assert!(!failure.to_string().contains("message about the river"));
     }
 
     #[tokio::test]
@@ -504,22 +886,27 @@ mod tests {
         };
         let mut invented = memory.clone();
         invented.evidence_quote = "I wanted a chatbot for customer support".into();
-        let action = |candidate| Action::RememberConversation {
-            memories: vec![candidate],
+        let action = Action::RememberConversation {
+            memories: vec![invented, memory],
         };
-        assert!(matches!(
-            store
-                .finish_response(
-                    &review,
-                    choose(&review, request.clone(), action(invented)).await
-                )
-                .await,
-            Err(Error::Invalid)
-        ));
         store
-            .finish_response(&review, choose(&review, request, action(memory)).await)
+            .finish_response(&review, choose(&review, request, action).await)
             .await
             .unwrap();
+        let events = store.events(&owner(), &id, 0).await.unwrap();
+        assert!(
+            events
+                .iter()
+                .any(|e| e.kind == "conversation_memory_candidate_rejected"
+                    && e.payload["reason"] == "quote_not_in_creator_answer_or_invalid_length")
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| e.kind == "conversation_memory_reviewed"
+                    && e.payload["retained"] == 1
+                    && e.payload["rejected"] == 1)
+        );
         assert!(store.claim_conversation_review().await.unwrap().is_none());
         assert!(
             !serde_json::to_string(&store.events(&owner(), &id, 0).await.unwrap())

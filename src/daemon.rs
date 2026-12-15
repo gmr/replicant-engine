@@ -1,5 +1,5 @@
 //! Loopback-only M1 HTTP interface. Payloads never enter ordinary logs.
-use crate::continuity::{Error, Principal, Store};
+use crate::continuity::{Error, Principal, Store, inference_feedback};
 use axum::{
     Json, Router,
     body::Bytes,
@@ -236,6 +236,7 @@ impl App {
                             *self.active.lock().await = None;
                             continue;
                         }
+                        let mut prompt_shape = inference_feedback::prompt_shape(&request);
                         let result =
                             generate_decision(&provider, request.clone(), &cancel, !memory_review)
                                 .await;
@@ -267,6 +268,7 @@ impl App {
                                     .await
                                 {
                                     Ok(reservation) => {
+                                        prompt_shape = inference_feedback::prompt_shape(&request);
                                         let result =
                                             generate_decision(&provider, request, &cancel, true)
                                                 .await;
@@ -294,26 +296,54 @@ impl App {
                             Ok((response, reasoning)) => {
                                 if cancel.is_cancelled() {
                                     let _ = self.store.release(&job).await;
-                                } else if self
-                                    .store
-                                    .finish_recorded_response(&job, response, reasoning)
-                                    .await
-                                    .is_err()
-                                {
-                                    let _ = self
+                                } else {
+                                    let output =
+                                        inference_feedback::decision_shape(&response.decision);
+                                    if let Err(error) = self
                                         .store
-                                        .fail_inference(
-                                            &job,
-                                            &crate::inference::InferenceError::InvalidDecision,
-                                        )
-                                        .await;
+                                        .finish_recorded_response(&job, response, reasoning)
+                                        .await
+                                    {
+                                        let reason = match error {
+                                            Error::Invalid => {
+                                                "action, evidence or decision fields failed validation"
+                                            }
+                                            Error::Conflict => "the evidence was already used",
+                                            Error::Stale => {
+                                                "the claimed input or lifecycle state changed"
+                                            }
+                                            Error::Denied => "the action was denied",
+                                            _ => "the engine could not commit the decision",
+                                        };
+                                        let error =
+                                            crate::inference::InferenceError::RejectedDecision(
+                                                reason,
+                                            );
+                                        let _ = self
+                                            .store
+                                            .fail_inference_with_details(
+                                                &job,
+                                                &error,
+                                                prompt_shape,
+                                                output,
+                                            )
+                                            .await;
+                                    }
                                 }
                             }
                             Err(crate::inference::InferenceError::Cancelled) => {
                                 let _ = self.store.release(&job).await;
                             }
                             Err(error) => {
-                                let _ = self.store.fail_inference(&job, &error).await;
+                                let _ = self
+                                    .store
+                                    .fail_inference_with_details(
+                                        &job,
+                                        &error,
+                                        prompt_shape,
+                                        Value::Null,
+                                    )
+                                    .await;
                             }
                         }
                     } else {
@@ -422,7 +452,9 @@ pub fn router(app: App) -> Router {
         .route("/v1/replicants/{id}/drafts", get(drafts))
         .route("/v1/replicants/{id}/drafts/{draft}", get(draft_revisions))
         .route("/v1/replicants/{id}/search", post(search_memories))
-        .route("/v1/threads/{id}/messages", post(deliver).get(timeline))
+        .route("/v1/threads/{id}/messages", get(timeline).merge(
+            post(deliver).layer(DefaultBodyLimit::max(6 * crate::continuity::MAX_WORK_BYTES + 4096))
+        ))
         .route("/v1/events", get(stream))
         .route(
             "/v1/operator/replicants/{id}/decisions/{decision}/reasoning",

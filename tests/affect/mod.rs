@@ -506,3 +506,107 @@ async fn policy_denial_does_not_consume_appraisal_and_expired_sources_cannot_upd
     );
     store.close().await;
 }
+
+#[tokio::test]
+async fn final_page_appraises_once_per_visit_and_a_reread_settles_in_active_time() {
+    use replicant_engine::inference::{Provider, Script, ScriptedProvider};
+    let dir = tempfile::tempdir().unwrap();
+    let clock = Arc::new(TestClock::default());
+    let store = Store::with_clock(dir.path(), clock.clone()).await.unwrap();
+    let id = create(&store, "paginated", SEED).await;
+    let mut work = story();
+    work.body = "A complete sentence.\n".repeat(500);
+    store
+        .grant_work(&owner(), &id, "reading", &work)
+        .await
+        .unwrap();
+
+    let choose = |page| Action::ReadPage {
+        work_id: work.work_id.clone(),
+        revision: work.revision(),
+        page,
+    };
+    let mut action = choose(1);
+    let mut final_encounter = None;
+    for turn in 0..4 {
+        let job = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&job).await.unwrap();
+        let prompt: Value = serde_json::from_str(&request.prompt).unwrap();
+        let proposal = match turn {
+            0 => response(&job, action.clone(), None),
+            1 => {
+                assert_eq!(prompt["reading"]["read_result"]["page"], 1);
+                assert_eq!(prompt["reading"]["read_result"]["page_count"], 2);
+                assert!(prompt.get("appraisal_opportunity").is_none());
+                action = choose(2);
+                response(&job, action.clone(), None)
+            }
+            2 => {
+                let encounter = prompt["appraisal_opportunity"]["encounter_id"]
+                    .as_str()
+                    .unwrap();
+                final_encounter = Some(encounter.to_owned());
+                response(&job, action.clone(), Some(appraisal(encounter)))
+            }
+            _ => {
+                let encounter = prompt["appraisal_opportunity"]["encounter_id"]
+                    .as_str()
+                    .unwrap();
+                assert_ne!(Some(encounter), final_encounter.as_deref());
+                response(&job, Action::Wait {}, Some(appraisal(encounter)))
+            }
+        };
+        let result = ScriptedProvider::new([Script {
+            life_id: job.life_id.clone(),
+            prompt: request.prompt.clone(),
+            output: serde_json::to_string(&proposal.decision).unwrap(),
+            delay: Duration::ZERO,
+        }])
+        .generate(request, tokio_util::sync::CancellationToken::new())
+        .await
+        .unwrap();
+        store.finish_response(&job, result).await.unwrap();
+        if turn == 2 {
+            close_to(&state(&store, &id).await["mood"]["valence"], -0.02);
+        }
+    }
+    let events = store.events(&owner(), &id, 0).await.unwrap();
+    let applied: Vec<_> = events
+        .iter()
+        .filter(|event| event.kind == "appraisal_applied")
+        .collect();
+    assert_eq!(applied.len(), 2);
+    assert_ne!(
+        applied[0].payload["encounter_id"],
+        applied[1].payload["encounter_id"]
+    );
+    assert!(events.iter().any(|event| event.kind == "appraisal_skipped"
+        && event.payload["reason"] == "reading_incomplete"));
+    close_to(&state(&store, &id).await["mood"]["valence"], -0.14);
+    clock.advance(Duration::from_secs(90 * 60));
+    close_to(&state(&store, &id).await["mood"]["valence"], -0.02);
+
+    store
+        .deliver(
+            &owner(),
+            &id,
+            "rejected-appraisal",
+            "Reconsider the same encounter",
+        )
+        .await
+        .unwrap();
+    let job = store.claim().await.unwrap().unwrap();
+    let source = final_encounter.unwrap();
+    assert!(matches!(
+        store
+            .finish_response(
+                &job,
+                response(&job, Action::Wait {}, Some(appraisal(&source)))
+            )
+            .await,
+        Err(Error::Conflict)
+    ));
+    let events = store.events(&owner(), &id, 0).await.unwrap();
+    assert!(events.iter().any(|event| event.kind == "appraisal_rejected"
+        && event.payload["reason"] == "encounter_already_appraised"));
+}

@@ -2098,21 +2098,23 @@
       "Message": {
         "type": "object",
         "additionalProperties": false,
-        "required": [
-          "body"
-        ],
+        "required": ["body"],
         "properties": {
           "body": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 16384
+            "description": "UTF-8 text. The byte limit is 16384 for an ordinary message and 262144 for an uploaded file."
           },
           "file_name": {
             "type": "string",
+            "minLength": 1,
             "maxLength": 255,
-            "description": "Optional base name for a UTF-8 text attachment. Requires the scoped operator who owns the creator conversation. With this field, body is file text limited to 15 KiB in UTF-8."
+            "description": "Optional basename. The scoped operator who owns the creator conversation can upload body to the life's private reading library. The message carries a reference to the work."
           }
-        }
+        },
+        "if": { "required": ["file_name"] },
+        "then": { "properties": { "body": { "maxLength": 262144 } } },
+        "else": { "properties": { "body": { "maxLength": 16384 } } }
       },
       "Life": {
         "type": "object",
@@ -2324,6 +2326,7 @@
               "budget_exhausted",
               "host_budget_exhausted",
               "retry_backoff",
+              "awaiting_followup",
               "asleep"
             ]
           },
@@ -2401,6 +2404,11 @@
               }
             }
           },
+          "next_creator_followup_active_ms": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "description": "Next pending creator follow-up in life active time."
+          },
           "last_creator_turn": {
             "type": ["object", "null"],
             "description": "Latest creator message outcome. Contains no message body or private reasoning.",
@@ -2410,6 +2418,7 @@
               "queued_behind": { "type": "integer", "minimum": 0, "description": "Tasks pending or processing when the message arrived." },
               "action_kind": { "type": ["string", "null"] },
               "replied": { "type": "boolean" },
+              "creator_response": { "enum": ["reply", "wait", "deferred", "declined", "other_action", "denied", null] },
               "verdict": { "type": ["string", "null"] },
               "error": { "type": ["string", "null"] }
             }
@@ -2441,7 +2450,7 @@
                   },
                   "result": {
                     "type": "object",
-                    "description": "Host policy audit or safe provider error; contains no raw provider output."
+                    "description": "Policy audit or safe inference error. Failure results may include the task, failure stage, prompt section names, task instructions and decoded output shape. No raw model output or private reasoning."
                   }
                 }
               },
@@ -2585,7 +2594,7 @@
           },
           "result": {
             "type": "object",
-            "description": "Host policy audit or safe provider error; contains no raw provider output."
+            "description": "Policy audit or safe inference error. Failure results may include the task, failure stage, prompt section names, task instructions and decoded output shape. No raw model output or private reasoning."
           },
           "decision_id": {
             "type": "string"

@@ -93,10 +93,12 @@ impl TimelineEntry {
             "created" => ("Created".into(), text("name").into()),
             "lifecycle" => ("Lifecycle".into(), label(text("status"))),
             "policy_audit" => (
-                if text("action_kind").is_empty() {
-                    "Decision".into()
-                } else {
-                    format!("Decided to {}", label(text("action_kind")))
+                match text("creator_response") {
+                    "declined" => "Declined to reply".into(),
+                    "deferred" => "Deferred reply".into(),
+                    "wait" => "Chose silence".into(),
+                    _ if text("action_kind").is_empty() => "Decision".into(),
+                    _ => format!("Decided to {}", label(text("action_kind"))),
                 },
                 [label(text("verdict")), text("reason").into()]
                     .into_iter()
@@ -111,11 +113,29 @@ impl TimelineEntry {
             "inference_failed" => (
                 "Inference failed".into(),
                 if p["retry_scheduled"] == true {
-                    format!("{} · Retry scheduled", text("error"))
+                    let task = label(text("task"));
+                    if task.is_empty() {
+                        format!("{} · Retry scheduled", text("error"))
+                    } else {
+                        format!("{task} · {} · Retry scheduled", text("error"))
+                    }
                 } else {
                     text("error").into()
                 },
             ),
+            "appraisal_skipped" => ("Reading appraisal skipped".into(), label(text("reason"))),
+            "appraisal_rejected" => ("Reading appraisal rejected".into(), label(text("reason"))),
+            "relationship_appraisal_skipped" => (
+                "Relationship appraisal skipped".into(),
+                label(text("reason")),
+            ),
+            "relationship_appraisal_rejected" => (
+                "Relationship appraisal rejected".into(),
+                label(text("reason")),
+            ),
+            "conversation_memory_candidate_rejected" => {
+                ("Memory candidate rejected".into(), label(text("reason")))
+            }
             "work_read" => (
                 "Read".into(),
                 match (p["page"].as_u64(), p["page_count"].as_u64()) {

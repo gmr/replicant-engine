@@ -35,8 +35,8 @@ reproducible run using injected time. See the retained
 
 ## Update contract
 
-A decision may include this optional field; earlier provider output without it
-continues to work:
+A final-page observation asks the provider for this top-level field.
+Use zero for each dimension that did not change:
 
 ```json
 {
@@ -51,10 +51,19 @@ continues to work:
 
 All three numeric values must be finite and within [−0.25, 0.25]. The encounter
 must belong to this life, remain granted and have unexpired recall eligibility.
-Reflections, opinions, incoming-message labels and invented tool outcomes are
-not eligible encounter evidence. Each encounter can be consumed once for an
-appraisal, even under a different decision ID. Invalid appraisals fail the whole
-allowed decision transaction; a policy-denied action cannot apply its appraisal.
+Completion means visiting the final page of a granted revision. A single-page
+work completes on its only page. Returning to an already available final page through explicit navigation also
+counts. Pagination unlocks pages in order. Intermediate pages and a notebook operation that reopens
+the same encounter do not create completion opportunities. Each later visit
+to the final page creates a new encounter, including a reread. Historical
+unpaginated, full-text encounters remain eligible.
+
+Reflections, opinions, incoming-message labels and invented tool outcomes
+cannot serve as encounter evidence. Each completed encounter can be appraised
+once. An omitted, rejected or policy-withheld appraisal is journaled with a
+reason. An invalid appraisal rejects an ordinary autonomous decision before
+its action commits. During creator chat an invalid appraisal is dropped and
+audited so an independently valid action can proceed.
 
 The versioned rule is `reading-affect-v1`:
 
@@ -85,7 +94,7 @@ or erase its authorized audit. Aggregate mood contains no source text.
 
 ## Context and remaining work
 
-Provider context (currently `visible-event-v19`) includes `felt_state`, with qualitative
+Waking decisions and creator chat share `felt_state`, with qualitative
 valence (unpleasant/neutral/pleasant), arousal (settled/moderate/activated) and
 curiosity (low/present/strong). Thresholds are ±0.1 for valence, 0.33/0.66 for
 arousal and 0.25/0.5 for curiosity pressure. It excludes numeric traits, seed
@@ -93,7 +102,7 @@ weights, baselines, reactivity and raw appraisal audits. Existing prompt budgets
 still apply. The scripted demo does not yet alter its choices in response to
 these labels.
 
-Life schema 8 introduced `affect` and `appraisals`; the current schema is 23,
+Life schema 8 introduced `affect` and `appraisals`; the current schema is 32,
 including separate learned trait state. Host schema remains 2. Migration
 initializes baseline state without inventing appraisals or replaying historical
 encounters. The current policy revision is `m4-policy-v5`.

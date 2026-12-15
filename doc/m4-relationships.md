@@ -33,6 +33,8 @@ one evidence item, three deltas and a short subjective reason. Model context
 supplies eligible `relationship_opportunities`:
 
 - The currently perceived message can support a judgment about its sender.
+  A creator turn may offer up to eight newly perceived receipts from its
+  pending burst. A deferred follow-up does not perceive the old message again.
 - A visible invitation can support a judgment about its introducer. It cannot
   establish trust in a person the life has not met.
 
@@ -45,8 +47,11 @@ Per appraisal, absolute changes are limited to 0.1 trust and 0.05 each for
 affection and attachment. Rolling 24-active-hour absolute totals per participant
 are limited to 0.2, 0.1 and 0.1 respectively, including changes later clipped at a
 range boundary. Trust and affection remain within [-1, 1]; attachment within
-[0, 1]. Invalid fields, excessive changes or unavailable evidence roll back the
-whole decision. Replaying a completed decision applies nothing twice.
+[0, 1]. The engine journals omitted and rejected appraisals with reasons. Invalid
+fields, excessive deltas, or unavailable evidence reject an ordinary autonomous
+decision. In creator chat, the invalid appraisal is rejected independently so
+a valid reply, wait, defer, or decline can still commit. Replaying a completed
+decision applies nothing twice.
 
 Waking context receives qualitative feelings, eligible source IDs and existing
 boundaries. Those feelings can inform choices but never grant contact, proactive

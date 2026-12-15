@@ -41,6 +41,7 @@ pub fn summarize(status: &Value) -> String {
         "asleep" => "Asleep.",
         "processing" => "Processing a message or a scheduled activity.",
         "queued" => "Work is queued and waiting for the worker.",
+        "awaiting_followup" => "Waiting for a planned creator follow-up.",
         "retry_backoff" => "Waiting to retry after an inference failure.",
         "budget_exhausted" => "Waiting for this replicant’s inference budget to renew.",
         "host_budget_exhausted" => "Waiting for the shared inference budget to renew.",
@@ -78,6 +79,10 @@ pub fn summarize(status: &Value) -> String {
             ("done", Some(_), Some("deny" | "hold_for_review"), _) => {
                 "The proposed action was withheld by policy.".into()
             }
+            _ if turn["creator_response"] == "deferred" => {
+                "Deferred the reply for reconsideration.".into()
+            }
+            _ if turn["creator_response"] == "declined" => "Chose not to reply.".into(),
             ("done", Some("wait"), _, _) => "Chose to wait.".into(),
             ("done", Some("read" | "read_page"), _, _) => {
                 "Read from the library without sending a reply.".into()
@@ -106,6 +111,9 @@ pub fn summarize(status: &Value) -> String {
         && let Some(wake) = deadline(&status["sleep"]["due_active_ms"], now, paused)
     {
         lines.push(format!("Sleep ends    {wake}"));
+    }
+    if let Some(followup) = deadline(&status["next_creator_followup_active_ms"], now, paused) {
+        lines.push(format!("Creator follow-up  {followup}"));
     }
     let wake = deadline(&status["next_wake_active_ms"], now, paused);
     lines.push(format!(

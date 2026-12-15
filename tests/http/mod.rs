@@ -51,6 +51,12 @@ async fn call(
 }
 async fn fixture() -> (tempfile::TempDir, Arc<Store>, String, App, Router, String) {
     let dir = tempfile::tempdir().unwrap();
+    fixture_at(dir).await
+}
+
+async fn fixture_at(
+    dir: tempfile::TempDir,
+) -> (tempfile::TempDir, Arc<Store>, String, App, Router, String) {
     let store = Store::open(dir.path()).await.unwrap();
     let token = store.issue_credential(&owner()).await.unwrap();
     let app = App::new(store.clone(), Duration::from_secs(60));
@@ -1408,7 +1414,15 @@ async fn transcript_cli_reads_all_pages_without_exporting_private_events() {
 
 #[tokio::test]
 async fn creator_file_attachment_requires_the_scoped_operator_and_reaches_context() {
-    let (_dir, store, token, _app, router, id) = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("engine.toml"),
+        "life_tokens_per_active_hour=4194304
+host_tokens_per_wall_hour=4194304
+",
+    )
+    .unwrap();
+    let (_dir, store, token, _app, router, id) = fixture_at(dir).await;
     let participant = store
         .issue_credential(&Principal {
             role: Role::Participant,
@@ -1418,7 +1432,10 @@ async fn creator_file_attachment_requires_the_scoped_operator_and_reaches_contex
         .await
         .unwrap();
     let path = format!("/v1/threads/{id}/messages");
-    let text = "OPEN FILE SOURCE\nSecond line.\n";
+    let text = format!(
+        "OPEN FILE SOURCE\n{}\nLAST PAGE MARKER",
+        "α β γ δ ε f z ".repeat(8500)
+    );
     let body = json!({"file_name":"draft.txt","body":text});
     assert_eq!(
         call(
@@ -1466,9 +1483,79 @@ async fn creator_file_attachment_requires_the_scoped_operator_and_reaches_contex
     let prompt: Value =
         serde_json::from_str(&store.inference_request(&job).await.unwrap().prompt).unwrap();
     let input = prompt["message"].as_str().unwrap();
-    assert!(
-        input.contains("draft.txt")
-            && input.contains(text)
-            && input.contains("quoted source material")
+    assert!(input.contains("draft.txt"));
+    assert!(!prompt.to_string().contains("OPEN FILE SOURCE"));
+    let attachment = &prompt["file_attachment"];
+    assert_eq!(attachment["file_name"], "draft.txt");
+    let work_id = attachment["work_id"].as_str().unwrap().to_owned();
+    let revision = attachment["revision"].as_str().unwrap().to_owned();
+    assert_eq!(
+        store.inspect_library(&owner(), &id).await.unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
     );
+
+    use replicant_engine::inference::{Response, Usage, fixture_decision};
+    use replicant_engine::policy::Action;
+    let read = |job: &replicant_engine::continuity::Job, action| {
+        let mut decision = fixture_decision("creator");
+        decision.action = action;
+        Response {
+            life_id: id.clone(),
+            epoch: job.epoch as u64,
+            decision,
+            usage: Usage {
+                input_tokens: 0,
+                output_tokens: 0,
+            },
+        }
+    };
+    store
+        .finish_response(
+            &job,
+            read(
+                &job,
+                Action::Read {
+                    work_id: work_id.clone(),
+                    revision: revision.clone(),
+                },
+            ),
+        )
+        .await
+        .unwrap();
+    let mut page = store.claim().await.unwrap().unwrap();
+    let mut prompt: Value =
+        serde_json::from_str(&store.inference_request(&page).await.unwrap().prompt).unwrap();
+    let count = prompt["reading"]["read_result"]["page_count"]
+        .as_u64()
+        .unwrap() as u32;
+    assert!(count > 2);
+    let mut assembled = String::new();
+    for number in 1..=count {
+        let result = &prompt["reading"]["read_result"];
+        assert_eq!(result["page"], number);
+        assembled.push_str(result["text"].as_str().unwrap());
+        if number < count {
+            store
+                .finish_response(
+                    &page,
+                    read(
+                        &page,
+                        Action::ReadPage {
+                            work_id: work_id.clone(),
+                            revision: revision.clone(),
+                            page: number + 1,
+                        },
+                    ),
+                )
+                .await
+                .unwrap();
+            page = store.claim().await.unwrap().unwrap();
+            prompt = serde_json::from_str(&store.inference_request(&page).await.unwrap().prompt)
+                .unwrap();
+        }
+    }
+    assert_eq!(assembled, text);
 }

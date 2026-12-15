@@ -34,10 +34,15 @@ impl Store {
             sqlx::query_scalar("SELECT COUNT(*) FROM inbox WHERE job_status = 'processing'")
                 .fetch_one(&mut *tx)
                 .await?;
-        let delayed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM unmuted_inbox JOIN inbox_attempts USING (receipt_id) WHERE job_status = 'pending' AND retry_after_active_ms > ?")
+        let delayed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM unmuted_inbox JOIN inbox_attempts USING (receipt_id) WHERE job_status = 'pending' AND failure_count > 0 AND retry_after_active_ms > ?")
             .bind(active_ms).fetch_one(&mut *tx).await?;
-        let next_retry: Option<i64> = sqlx::query_scalar("SELECT MIN(retry_after_active_ms) FROM unmuted_inbox JOIN inbox_attempts USING (receipt_id) WHERE job_status = 'pending' AND retry_after_active_ms > ?")
+        let next_retry: Option<i64> = sqlx::query_scalar("SELECT MIN(retry_after_active_ms) FROM unmuted_inbox JOIN inbox_attempts USING (receipt_id) WHERE job_status = 'pending' AND failure_count > 0 AND retry_after_active_ms > ?")
             .bind(active_ms).fetch_one(&mut *tx).await?;
+        let followup_due: Option<i64> = sqlx::query_scalar(
+            "SELECT MIN(a.retry_after_active_ms) FROM unmuted_inbox i JOIN inbox_attempts a USING(receipt_id)
+             JOIN wake_inputs w USING(receipt_id)
+             WHERE i.job_status='pending' AND i.body='' AND i.sender_id=?",
+        ).bind(&life.creator_id).fetch_one(&mut *tx).await?;
         let next_wake: Option<i64> =
             sqlx::query_scalar("SELECT due_active_ms FROM scheduled_wakes")
                 .fetch_optional(&mut *tx)
@@ -61,6 +66,11 @@ impl Store {
             "host_budget_exhausted"
         } else if !wake_due && pending > 0 && delayed == pending {
             "retry_backoff"
+        } else if !wake_due
+            && followup_due.is_some_and(|due| due > active_ms)
+            && pending == delayed + 1
+        {
+            "awaiting_followup"
         } else if pending > 0 || wake_due {
             "queued"
         } else {
@@ -81,9 +91,14 @@ impl Store {
         let creator_turn = sqlx::query(
             "SELECT e.observed_at, i.job_status, json_extract(d.decision, '$.action.kind') AS action_kind,
                 COALESCE(json_extract(e.payload, '$.queued_behind'),0) AS queued_behind,
-                EXISTS(SELECT 1 FROM events reply WHERE reply.cause_id=e.cause_id
+                EXISTS(SELECT 1 FROM events reply WHERE (reply.cause_id=e.cause_id OR reply.cause_id IN (
+                      SELECT receipt_id FROM wake_inputs WHERE cause_id=e.cause_id))
                     AND reply.event_kind='message' AND reply.audience='participant'
                     AND json_extract(reply.payload, '$.sender_id')=?2) AS replied,
+                (SELECT json_extract(a.payload, '$.creator_response') FROM events a
+                    WHERE a.event_kind='policy_audit' AND (a.cause_id=e.cause_id OR a.cause_id IN (
+                      SELECT receipt_id FROM wake_inputs WHERE cause_id=e.cause_id))
+                    ORDER BY a.event_seq DESC LIMIT 1) AS creator_response,
                 (SELECT json_extract(a.payload, '$.verdict') FROM events a
                     WHERE a.cause_id=e.cause_id AND a.event_kind='policy_audit'
                     ORDER BY a.event_seq DESC LIMIT 1) AS verdict,
@@ -104,6 +119,7 @@ impl Store {
             "observed_at": r.get::<String,_>("observed_at"),
             "job_status": r.get::<String,_>("job_status"),
             "action_kind": r.get::<Option<String>,_>("action_kind"),
+            "creator_response": r.get::<Option<String>,_>("creator_response"),
             "replied": r.get::<bool,_>("replied"),
             "verdict": r.get::<Option<String>,_>("verdict"),
             "error": r.get::<Option<String>,_>("error"),
@@ -124,7 +140,7 @@ impl Store {
         Ok(
             json!({"life_id": id, "name": life.name, "lifecycle_status": life.status,
             "epoch": life.epoch, "sequence": life.sequence, "active_ms": active_ms,
-            "next_wake_active_ms": next_wake, "sleep": sleep, "sleep_review": sleep_review, "dream": dream, "development": development, "graph": graph, "contacts": contacts, "relationships": relationships, "contact_waiting": contact_waiting, "drives": drives, "affect": affect, "rest": rest, "daily_routine": daily_routine,
+            "next_wake_active_ms": next_wake, "next_creator_followup_active_ms":followup_due, "sleep": sleep, "sleep_review": sleep_review, "dream": dream, "development": development, "graph": graph, "contacts": contacts, "relationships": relationships, "contact_waiting": contact_waiting, "drives": drives, "affect": affect, "rest": rest, "daily_routine": daily_routine,
             "work_state": work_state, "queue": {"pending": pending, "processing": processing, "delayed": delayed, "next_retry_active_ms": next_retry},
             "budget": {"unit": self.token_unit(), "limit": self.config.life_tokens_per_active_hour,
                 "reserved": reserved, "remaining": remaining, "reservation_per_attempt": self.config.reservation(),

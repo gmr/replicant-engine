@@ -224,7 +224,10 @@ async fn forged_evidence_reuse_invalid_numbers_and_daily_excess_are_atomic_failu
             ),
             "{mode}"
         );
-        assert_eq!(s.get(&owner(), &a).await.unwrap().sequence, before);
+        let events = s.events(&owner(), &a, before).await.unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].kind, "relationship_appraisal_rejected");
+        assert_eq!(relationships(&s, &a).await["items"][0]["trust"], 0.75);
     }
     let valid = response(&first, Some(appraisal(&first)));
     s.finish_response(&first, valid).await.unwrap();

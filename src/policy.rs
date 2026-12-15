@@ -119,6 +119,7 @@ pub struct ConversationMemory {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
     Wait {},
+    DeclineReply {},
     RememberConversation {
         memories: Vec<ConversationMemory>,
     },
@@ -216,7 +217,7 @@ pub enum Action {
 impl Action {
     pub fn kind(&self) -> ActionKind {
         match self {
-            Self::Wait {} => ActionKind::Wait,
+            Self::Wait {} | Self::DeclineReply {} => ActionKind::Wait,
             Self::RememberConversation { .. } => ActionKind::RememberConversation,
             Self::Research { .. } => ActionKind::Research,
             Self::Introduce { .. } => ActionKind::Introduce,

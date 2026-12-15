@@ -54,11 +54,11 @@ fn load_file_for_chat(role: &str, path: &str) -> Result<Value, &'static str> {
     let mut bytes = Vec::new();
     std::fs::File::open(&path)
         .map_err(|_| "Could not open the file.")?
-        .take(15 * 1024 + 1)
+        .take(crate::continuity::MAX_WORK_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| "Could not read the file.")?;
-    if bytes.len() > 15 * 1024 {
-        return Err("Text files must be at most 15 KiB.");
+    if bytes.len() > crate::continuity::MAX_WORK_BYTES {
+        return Err("Text files must be at most 256 KiB.");
     }
     let text = String::from_utf8(bytes).map_err(|_| "The file must be UTF-8 text.")?;
     if text.trim().is_empty() {

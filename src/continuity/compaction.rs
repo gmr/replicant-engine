@@ -7,7 +7,7 @@ const MAX_OLDER_TURNS: i64 = 24;
 const MAX_SUMMARY_BYTES: usize = 4096;
 const VERBATIM_ACTIVE_MS: i64 = 20 * 60 * 1000;
 
-type Message = (i64, String, String);
+type Message = (i64, String, String, Option<String>);
 
 pub(crate) struct ChatCompaction {
     pub request: crate::inference::Request,
@@ -46,7 +46,15 @@ fn message(life: &Life, row: &Message, limit: usize) -> Value {
         "creator"
     };
     let body = &row.2[..row.2.floor_char_boundary(limit)];
-    json!({"role":role,"text":body})
+    let mut message = json!({"role":role,"text":body});
+    if let Some(file) = row
+        .3
+        .as_ref()
+        .and_then(|attachment| serde_json::from_str::<Value>(attachment).ok())
+    {
+        message["attachment"] = file;
+    }
+    message
 }
 
 async fn recent_boundary(
@@ -90,7 +98,10 @@ impl Store {
         };
         let boundary = recent_boundary(tx, life, cutoff).await?;
         let rows: Vec<Message> = sqlx::query_as(
-            "SELECT event_seq,json_extract(payload,'$.sender_id'),json_extract(payload,'$.body')
+            "SELECT event_seq,json_extract(payload,'$.sender_id'),json_extract(payload,'$.body'),
+                CASE WHEN EXISTS (SELECT 1 FROM works w WHERE w.work_id=json_extract(payload,'$.attachment.work_id')
+                  AND w.revision=json_extract(payload,'$.attachment.revision') AND w.granted=1)
+                THEN json_extract(payload,'$.attachment') END
              FROM events WHERE event_seq>=? AND event_seq<? AND event_kind='message'
                AND audience='participant' AND json_extract(payload,'$.sender_id') IN (?,?)
              ORDER BY event_seq",
@@ -123,7 +134,10 @@ impl Store {
         let (before, previous) = current_summary(&mut tx).await?;
         let boundary = recent_boundary(&mut tx, &life, cutoff).await?;
         let rows: Vec<Message> = sqlx::query_as(
-            "SELECT event_seq, json_extract(payload,'$.sender_id'), json_extract(payload,'$.body')
+            "SELECT event_seq, json_extract(payload,'$.sender_id'), json_extract(payload,'$.body'),
+                CASE WHEN EXISTS (SELECT 1 FROM works w WHERE w.work_id=json_extract(payload,'$.attachment.work_id')
+                  AND w.revision=json_extract(payload,'$.attachment.revision') AND w.granted=1)
+                THEN json_extract(payload,'$.attachment') END
              FROM events WHERE event_seq > ? AND event_seq < ? AND event_kind='message'
                AND audience='participant' AND json_extract(payload,'$.sender_id') IN (?,?)
              ORDER BY event_seq LIMIT ?",

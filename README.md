@@ -187,12 +187,14 @@ If delivery is uncertain, Ctrl+R retries the same message with its original ID.
 Unsent drafts and retry IDs last only for this session.
 
 Operators who are also the selected life’s creator can type `/file <path>` in
-chat to send a local UTF-8 text file of up to 15 KiB as quoted material.
+chat to upload a local UTF-8 text file of up to 256 KiB to the private library.
+The life can open it, page through it, and leave marginal notes.
 
 Creator chat groups pending messages into one turn. A result is discarded if newer
 creator input arrived before commit, and a fresh generation uses the normal
 inference budget. Human input gets priority, with aging for unattended activity.
-The status view distinguishes queue time from a deliberate wait. The last 20
+Creator replies use the same qualitative state as autonomous decisions. The
+status view distinguishes queue time, deliberate silence, and a deferred reply. The last 20
 active minutes of conversation remain verbatim when older turns are compacted,
 subject to the checkpoint's input capacity.
 
