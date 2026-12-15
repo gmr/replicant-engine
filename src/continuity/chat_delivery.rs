@@ -882,6 +882,60 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn chat_read_gets_a_reply_turn_after_its_result() {
+        let (_dir, store, clock, id) = fixture(4194304).await;
+        let work = crate::reading_demo::story();
+        store
+            .grant_work(&owner(), &id, "work", &work)
+            .await
+            .unwrap();
+        say(&store, &id, "read-it", "Read the story, then tell me.").await;
+        let job = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&job).await.unwrap();
+        let read = Action::Read {
+            work_id: work.work_id.clone(),
+            revision: work.revision(),
+        };
+        store
+            .finish_response(&job, choose(&job, request, read).await)
+            .await
+            .unwrap();
+        // The read result comes first, as a background wake.
+        let result = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&result).await.unwrap();
+        let prompt: Value = serde_json::from_str(&request.prompt).unwrap();
+        assert!(prompt["reading"]["read_result"].is_object());
+        assert!(prompt.get("creator_chat").is_none());
+        store
+            .finish_response(&result, choose(&result, request, Action::Wait {}).await)
+            .await
+            .unwrap();
+        // Then a creator turn on the original message, which can send.
+        clock.advance(Duration::from_secs(2));
+        let reply = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&reply).await.unwrap();
+        let prompt: Value = serde_json::from_str(&request.prompt).unwrap();
+        assert!(prompt["creator_reply_followup"].is_string());
+        assert_eq!(prompt["message"], "Read the story, then tell me.");
+        let send = Action::Send {
+            recipient: reply.creator_id.clone(),
+            body: "I read it.".into(),
+        };
+        store
+            .finish_response(&reply, choose(&reply, request, send).await)
+            .await
+            .unwrap();
+        let sent: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM events WHERE event_kind='message' AND cause_id=?",
+        )
+        .bind(&reply.receipt_id)
+        .fetch_one(&store.pool(&id).await.unwrap())
+        .await
+        .unwrap();
+        assert_eq!(sent, 1);
+    }
+
+    #[tokio::test]
     async fn commitments_survive_restart_and_elapsed_time_and_close_cleanly() {
         let (dir, store, clock, id) = fixture(4194304).await;
         let commitment = say(&store, &id, "commit", "Please tell me when you're blocked.").await;
@@ -901,6 +955,15 @@ mod tests {
         drop(store);
         clock.advance(Duration::from_secs(14 * 24 * 3600));
         let store = Store::with_clock(dir.path(), clock).await.unwrap();
+        // The commitment turn earned a reply turn after its result.
+        let job = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&job).await.unwrap();
+        let prompt: Value = serde_json::from_str(&request.prompt).unwrap();
+        assert!(prompt["creator_reply_followup"].is_string());
+        store
+            .finish_response(&job, choose(&job, request, Action::Wait {}).await)
+            .await
+            .unwrap();
         say(&store, &id, "close", "We can close that commitment.").await;
         let job = store.claim().await.unwrap().unwrap();
         let request = store.inference_request(&job).await.unwrap();
