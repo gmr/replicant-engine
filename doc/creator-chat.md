@@ -22,7 +22,12 @@ and private reasoning are excluded.
 The life can send a reply, act on the request, wait in silence, decline, or
 defer by choosing wait with a follow-up delay. Each outcome is recorded in the
 decision journal. A deferred wake revisits the original message in active
-time, and a newer creator message supersedes it. Lifecycle epoch, recipient,
+time, and a newer creator message supersedes it. A reply can also set a
+follow-up delay to keep working on the same message. A read, read_page or
+notebook action always gets one follow-up turn after its result, so the life
+can report back. A new creator message runs before any pending follow-up.
+Follow-ups are limited by the life's token budget, not by a fixed count.
+Lifecycle epoch, recipient,
 mute, block and thread-sequence checks still govern delivery. Direct creator
 replies use the existing policy and delivery rules. Older
 `[creator_chat_review]` settings can be removed.

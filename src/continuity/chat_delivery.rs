@@ -882,6 +882,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reply_can_ask_for_another_turn_and_new_messages_come_first() {
+        let (_dir, store, clock, id) = fixture(4194304).await;
+        let original = "Write the notes, then tell me.";
+        say(&store, &id, "notes", original).await;
+        let job = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&job).await.unwrap();
+        let mut decision = fixture_decision(&job.creator_id);
+        decision.action = Action::Send {
+            recipient: job.creator_id.clone(),
+            body: "On it; that's next.".into(),
+        };
+        decision.next_wake_seconds = Some(1);
+        store
+            .finish_response(&job, scripted(&job, request, decision).await)
+            .await
+            .unwrap();
+        // A new creator message arrives before the turn is due and goes first.
+        let newer = say(&store, &id, "newer", "Also, good morning.").await;
+        clock.advance(Duration::from_secs(2));
+        let next = store.claim().await.unwrap().unwrap();
+        assert_eq!(next.receipt_id, newer);
+        let request = store.inference_request(&next).await.unwrap();
+        store
+            .finish_response(&next, choose(&next, request, Action::Wait {}).await)
+            .await
+            .unwrap();
+        // Then the requested turn runs on the original message.
+        let turn = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&turn).await.unwrap();
+        let prompt: Value = serde_json::from_str(&request.prompt).unwrap();
+        assert!(prompt["creator_reply_followup"].is_string());
+        assert_eq!(prompt["message"], original);
+    }
+
+    #[tokio::test]
     async fn chat_read_gets_a_reply_turn_after_its_result() {
         let (_dir, store, clock, id) = fixture(4194304).await;
         let work = crate::reading_demo::story();
