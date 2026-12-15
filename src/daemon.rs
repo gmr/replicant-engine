@@ -208,6 +208,29 @@ impl App {
                         let memory_review = prompt_type
                             .as_ref()
                             .is_ok_and(|prompt| prompt.get("conversation_memory_review").is_some());
+                        let name = if crate::verbose::on() {
+                            let task = match &prompt_type {
+                                Ok(p) if p.get("creator_chat").is_some() => "creator_chat",
+                                Ok(p) if p.get("conversation_memory_review").is_some() => {
+                                    "memory_review"
+                                }
+                                Ok(p) if p.get("sleep_review").is_some() => "sleep_review",
+                                _ => "wake",
+                            };
+                            let name = self.store.life_name(&job.life_id).await;
+                            crate::verbose::line(
+                                &name,
+                                "claim",
+                                &format!(
+                                    "receipt={} task={task}",
+                                    crate::verbose::short(&job.receipt_id)
+                                ),
+                            );
+                            name
+                        } else {
+                            String::new()
+                        };
+                        let started = tokio::time::Instant::now();
                         if prompt_type.is_ok_and(|prompt| prompt.get("creator_chat").is_some())
                             && let Ok(Some(plan)) = self.store.plan_chat_compaction(&job).await
                             && let (Ok((summary, _)), _) = generate_decision(
@@ -322,6 +345,24 @@ impl App {
                             }
                             result => result,
                         };
+                        let elapsed = started.elapsed().as_secs_f64();
+                        match &result {
+                            Ok((response, _)) => crate::verbose::line(
+                                &name,
+                                "inference",
+                                &format!(
+                                    "ok {elapsed:.1}s in={} out={} action={}",
+                                    response.usage.input_tokens,
+                                    response.usage.output_tokens,
+                                    crate::verbose::action_kind(&response.decision)
+                                ),
+                            ),
+                            Err(error) => crate::verbose::line(
+                                &name,
+                                "failed",
+                                &format!("{elapsed:.1}s {}", crate::verbose::describe(error)),
+                            ),
+                        }
                         match result {
                             Ok((response, reasoning)) => {
                                 if cancel.is_cancelled() {
@@ -338,11 +379,19 @@ impl App {
                                         ),
                                         reasoning: reasoning.clone(),
                                     });
-                                    if let Err(error) = self
+                                    let kind = crate::verbose::action_kind(&response.decision);
+                                    let finished = self
                                         .store
                                         .finish_recorded_response(&job, response, reasoning)
-                                        .await
-                                    {
+                                        .await;
+                                    if finished.is_ok() {
+                                        crate::verbose::line(
+                                            &name,
+                                            "commit",
+                                            &format!("action={kind}"),
+                                        );
+                                    }
+                                    if let Err(error) = finished {
                                         let rejection = match error {
                                             Error::Rejected(rejection) => Some(rejection),
                                             _ => None,
@@ -363,6 +412,11 @@ impl App {
                                                 reason,
                                                 rejection,
                                             };
+                                        crate::verbose::line(
+                                            &name,
+                                            "rejected",
+                                            &crate::verbose::describe(&error),
+                                        );
                                         let _ = self
                                             .store
                                             .fail_inference_with_details(
@@ -377,6 +431,7 @@ impl App {
                                 }
                             }
                             Err(crate::inference::InferenceError::Cancelled) => {
+                                crate::verbose::line(&name, "released", "cancelled");
                                 let _ = self.store.release(&job).await;
                             }
                             Err(error) => {
@@ -432,6 +487,18 @@ impl App {
                 .store
                 .settle_local_usage(job, &call.reservation_id, response.usage)
                 .await;
+        }
+        if crate::verbose::on() {
+            let outcome = match &result {
+                Ok(_) => "ok".into(),
+                Err(error) => format!("fallback ({})", crate::verbose::describe(error)),
+            };
+            let name = self.store.life_name(&job.life_id).await;
+            crate::verbose::line(
+                &name,
+                "recall",
+                &format!("plan {outcome} {} ms", started.elapsed().as_millis()),
+            );
         }
         let _ = self
             .store

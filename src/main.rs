@@ -8,7 +8,12 @@ use tokio_util::sync::CancellationToken;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<_> = std::env::args().skip(1).collect();
+    let mut args: Vec<_> = std::env::args().skip(1).collect();
+    // `--verbose` prints progress lines (codes, IDs, counts) on stdout.
+    if args.iter().any(|a| a == "--verbose") {
+        args.retain(|a| a != "--verbose");
+        replicant_engine::verbose::enable();
+    }
     match args
         .iter()
         .map(String::as_str)
@@ -209,7 +214,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
         [] | ["--help"] => println!(
-            "replicant-engine\n  backup-key <new-key-file>\n  backup <stopped-data-dir> <paused-life-id> <new-archive> <backup-key>\n  restore <archive> <backup-key> <reasoning-key> <new-data-dir>\n  reading-demo <new-demo-directory> <loopback-address:port>\n  init <data-dir> <new-token-file>\n  serve <data-dir> <loopback-address:port> [scripted-delay-ms]\n  tui <http://127.0.0.1:port> <token-file>\n  transcript <name-or-life-id> [url] [token-file]\n  credential <data-dir> <role> <comma-separated-life-ids-or-*> <actor-id> <new-token-file>\n  config-check <engine.toml>\n  seed-check <seed.toml>\n  demo\n  graph-probe <new-directory>"
+            "replicant-engine\n  backup-key <new-key-file>\n  backup <stopped-data-dir> <paused-life-id> <new-archive> <backup-key>\n  restore <archive> <backup-key> <reasoning-key> <new-data-dir>\n  reading-demo <new-demo-directory> <loopback-address:port>\n  init <data-dir> <new-token-file>\n  serve <data-dir> <loopback-address:port> [scripted-delay-ms] [--verbose]\n  tui <http://127.0.0.1:port> <token-file>\n  transcript <name-or-life-id> [url] [token-file]\n  credential <data-dir> <role> <comma-separated-life-ids-or-*> <actor-id> <new-token-file>\n  config-check <engine.toml>\n  seed-check <seed.toml>\n  demo\n  graph-probe <new-directory>"
         ),
         _ => return Err("unknown command; use --help".into()),
     }

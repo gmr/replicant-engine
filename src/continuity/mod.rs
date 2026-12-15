@@ -757,6 +757,15 @@ impl Store {
     pub fn local_worker(&self) -> Option<crate::local_worker::WorkerLaunch> {
         self.config.local_worker.clone()
     }
+    /// A life's seed name for operator diagnostics, or its short ID.
+    pub async fn life_name(&self, id: &str) -> String {
+        let name = async {
+            let mut tx = self.pool(id).await?.begin().await?;
+            Ok::<_, Error>(state(&mut tx).await?.name)
+        };
+        name.await
+            .unwrap_or_else(|_| crate::verbose::short(id).into())
+    }
     pub fn capture_rejected_decision(&self) -> bool {
         self.config.reasoning.capture_rejected_decision
     }

@@ -26,6 +26,7 @@ pub mod evaluation;
 
 pub mod basalt;
 pub mod ollama;
+pub mod verbose;
 
 mod brave;
 

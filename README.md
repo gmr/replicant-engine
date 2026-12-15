@@ -73,6 +73,8 @@ Run `just initialize` once to create `data/engine` and `data/operator.token`;
 it refuses to overwrite an existing token. Custom paths can be supplied with
 `just initialize <data-dir> <token-file>`.
 `just daemon` stays in the foreground until Ctrl-C.
+`just daemon-verbose` also prints one line per step on stdout: claims, recall
+plans, inference results with latency and tokens, commits and failure codes.
 With the local MLX worker, startup verifies and loads the checkpoint and runs a
 small prefill before taking the first inference job. Wait for `local model ready`
 on stdout before sending the first message.
