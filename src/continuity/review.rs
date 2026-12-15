@@ -93,10 +93,10 @@ impl Store {
         };
         let rows = sqlx::query("SELECT e.encounter_id, e.work_id, e.revision, e.active_ms, w.title, m.deferrals, (SELECT assessment FROM opinions o WHERE o.encounter_id = e.encounter_id ORDER BY o.active_ms DESC, o.rowid DESC LIMIT 1) AS assessment FROM sleep_review_items i JOIN encounters e USING (encounter_id) JOIN memory_state m USING (encounter_id) JOIN works w ON w.work_id = e.work_id AND w.revision = e.revision WHERE i.cycle_id = ? AND w.granted = 1 AND m.stage = 'short_term' ORDER BY e.rowid")
             .bind(&cycle).fetch_all(&mut **tx).await?;
-        let items: Vec<Value> = rows.iter().map(|r| json!({"encounter_id": r.get::<String,_>("encounter_id"),
+        let items: Vec<Value> = rows.iter().map(|r| { let mut item = json!({"encounter_id": r.get::<String,_>("encounter_id"),
             "work_id": r.get::<String,_>("work_id"), "revision": r.get::<String,_>("revision"),
             "title": r.get::<String,_>("title"), "active_ms": r.get::<i64,_>("active_ms"),
-            "assessment": r.get::<Option<String>,_>("assessment"), "prior_deferrals": r.get::<i64,_>("deferrals")})).collect();
+            "assessment": r.get::<Option<String>,_>("assessment"), "prior_deferrals": r.get::<i64,_>("deferrals")}); super::reading::excerpt_assessment(&mut item); item }).collect();
         Ok(Some(
             json!({"cycle_id": cycle, "items": items, "rule_version": "sleep-review-v1"}),
         ))

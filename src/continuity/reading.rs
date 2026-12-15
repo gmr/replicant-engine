@@ -27,6 +27,17 @@ pub(super) fn assessment_check(action: &Action, evidence_valid: bool) -> Option<
     Some(json!({"bytes":assessment.len(),"max_bytes":MAX_ASSESSMENT_BYTES,"issue":issue}))
 }
 
+/// Shortens a prompt item's assessment to the legacy size, so that the
+/// larger opinion limit does not grow memory, dream or review prompts.
+pub(super) fn excerpt_assessment(item: &mut Value) {
+    if let Some(text) = item["assessment"].as_str()
+        && text.len() > LEGACY_ASSESSMENT_BYTES
+    {
+        item["assessment"] = text[..text.floor_char_boundary(LEGACY_ASSESSMENT_BYTES)].into();
+        item["assessment_truncated"] = true.into();
+    }
+}
+
 pub(super) fn legacy_assessment_check(bytes: i64) -> Option<Value> {
     (bytes > LEGACY_ASSESSMENT_BYTES as i64).then(|| {
         json!({
@@ -495,6 +506,7 @@ impl Store {
         let mut bytes = 0;
         memories.retain_mut(|m| {
             m.as_object_mut().expect("object").remove("strength");
+            excerpt_assessment(m);
             bytes += m.to_string().len();
             bytes <= 8192
         });
@@ -750,5 +762,24 @@ impl Store {
             _ => {}
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn excerpt_assessment_cuts_at_char_boundary() {
+        let mut short = json!({"assessment": "fine"});
+        excerpt_assessment(&mut short);
+        assert_eq!(short, json!({"assessment": "fine"}));
+        let mut long = json!({"assessment": "é".repeat(MAX_ASSESSMENT_BYTES / 2)});
+        excerpt_assessment(&mut long);
+        assert_eq!(
+            long["assessment"].as_str().unwrap().len(),
+            LEGACY_ASSESSMENT_BYTES
+        );
+        assert_eq!(long["assessment_truncated"], true);
     }
 }

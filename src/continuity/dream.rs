@@ -71,8 +71,10 @@ impl Store {
             if Self::memory_strength(tx, &id, now).await?.0 < 0.05 {
                 continue;
             }
-            items.push(json!({"encounter_id": id, "title": r.get::<String,_>("title"), "work_id": r.get::<String,_>("work_id"),
-                "revision": r.get::<String,_>("revision"), "assessment": r.get::<Option<String>,_>("assessment")}));
+            let mut item = json!({"encounter_id": id, "title": r.get::<String,_>("title"), "work_id": r.get::<String,_>("work_id"),
+                "revision": r.get::<String,_>("revision"), "assessment": r.get::<Option<String>,_>("assessment")});
+            super::reading::excerpt_assessment(&mut item);
+            items.push(item);
         }
         Ok(Some(
             json!({"cycle_id": cycle, "sources": items, "origin": "dream", "independent_evidence": false, "rule_version": "dream-v1"}),
