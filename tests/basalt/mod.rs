@@ -27,7 +27,8 @@ fn request(prompt: &str) -> Request {
 fn basalt_is_explicit_and_exclusive() {
     let config = include_str!("../../examples/basalt.toml");
     assert!(EngineConfig::parse(config).is_ok());
-    assert!(EngineConfig::parse(&config.replace("127.0.0.1", "192.0.2.1")).is_err());
+    assert!(EngineConfig::parse(&config.replace("127.0.0.1", "192.0.2.1")).is_ok());
+    assert!(EngineConfig::parse(&config.replace("127.0.0.1", "0.0.0.0")).is_err());
     assert!(EngineConfig::parse(&format!("{config}\n[local_worker]\nexecutable='/bin/false'\narguments=[]\nmodel='m'\nrevision='r'")).is_err());
 }
 #[tokio::test]

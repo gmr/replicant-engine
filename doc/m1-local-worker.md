@@ -137,9 +137,8 @@ decoded object, the engine names the failing schema path, for example
 `missing_field:decision.action.body`.
 
 Protocol `mlx-worker-v8` adds `capture_rejected` to the request. The engine
-sends it only when the operator sets `[reasoning] capture_rejected_decision =
-true`. It is off by default, and without it the protocol is unchanged. With
-it, an `invalid_decision` reply also carries `raw_output` (`text`,
+sends it when `[reasoning] capture_rejected_decision` is on (the default) or
+the daemon runs with `--verbose`. With it, an `invalid_decision` reply also carries `raw_output` (`text`,
 `truncated`), the answer as generated and cut at 48,000 bytes, and any
 reasoning segment. The engine rejects a reply that has `raw_output` without
 the request. This option goes beyond the reasoning-only retention rule. The

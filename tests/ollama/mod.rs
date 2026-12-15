@@ -38,7 +38,6 @@ async fn serve(thinking: bool) -> (Ollama, tokio::task::JoinHandle<()>) {
         model: "test:8b".into(),
         revision: "a2af6cc3eb7f".into(),
         thinking,
-        allow_network: false,
     })
     .unwrap();
     let app = Router::new()
@@ -80,7 +79,7 @@ fn ollama_is_explicit_loopback_and_exclusive() {
     let config = include_str!("../../examples/ollama.toml");
     assert!(EngineConfig::parse(config).is_ok());
     for bad in [
-        config.replace("127.0.0.1", "192.0.2.1"),
+        config.replace("127.0.0.1", "0.0.0.0"),
         config.replace("0123456789ab", "short"),
         config.replace("0123456789ab", "not-hex-digest"),
         format!("{config}\n[basalt]\naddress='127.0.0.1:1'\nmodel='m'\nrevision='r'"),
@@ -90,12 +89,7 @@ fn ollama_is_explicit_loopback_and_exclusive() {
     ] {
         assert!(EngineConfig::parse(&bad).is_err(), "{bad}");
     }
-    let lan = config
-        .replace("127.0.0.1", "192.168.1.20")
-        .replace("# allow_network = true", "allow_network = true");
-    assert!(EngineConfig::parse(&lan).is_ok());
-    let unspecified = lan.replace("192.168.1.20", "0.0.0.0");
-    assert!(EngineConfig::parse(&unspecified).is_err());
+    assert!(EngineConfig::parse(&config.replace("127.0.0.1", "192.168.1.20")).is_ok());
 }
 
 #[tokio::test]
@@ -190,7 +184,6 @@ async fn thinking_is_kept_apart_and_digest_is_verified() {
         model: "test:8b".into(),
         revision: "ffffffffffff".into(),
         thinking: false,
-        allow_network: false,
     })
     .unwrap();
     let app = Router::new().route(

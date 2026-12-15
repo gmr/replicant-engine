@@ -707,7 +707,8 @@
           }
         },
         "x-roles": [
-          "reasoning"
+          "reasoning",
+          "operator"
         ]
       },
       "delete": {
@@ -761,7 +762,8 @@
           }
         },
         "x-roles": [
-          "reasoning"
+          "reasoning",
+          "operator"
         ]
       }
     },
@@ -822,7 +824,8 @@
           }
         },
         "x-roles": [
-          "reasoning"
+          "reasoning",
+          "operator"
         ]
       },
       "delete": {
@@ -884,7 +887,8 @@
           }
         },
         "x-roles": [
-          "reasoning"
+          "reasoning",
+          "operator"
         ]
       }
     },

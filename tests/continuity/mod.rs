@@ -291,8 +291,14 @@ async fn encrypted_reasoning_requires_dedicated_grant_and_audits_reads() {
         .await
         .unwrap();
     store.finish_scripted(&job).await.unwrap();
+    assert_eq!(
+        store
+            .read_reasoning(&owner(), &life.id, &job.receipt_id)
+            .await
+            .unwrap()["text"],
+        json!("PRIVATE_REASONING_CANARY")
+    );
     for principal in [
-        owner(),
         scoped(&life.id, Role::Observer),
         scoped(&life.id, Role::Participant),
     ] {
@@ -320,7 +326,7 @@ async fn encrypted_reasoning_requires_dedicated_grant_and_audits_reads() {
             .iter()
             .filter(|e| e.kind == "reasoning_access")
             .count(),
-        1
+        2
     );
     let pool = sqlx::SqlitePool::connect(&format!(
         "sqlite:{}",

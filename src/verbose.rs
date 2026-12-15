@@ -1,6 +1,6 @@
-//! Opt-in progress lines on stdout (`serve --verbose`). A line holds only
-//! engine codes, IDs, counts and timings: never a prompt, model output,
-//! reasoning or message text.
+//! Opt-in progress lines on stdout (`serve --verbose`): each step with its
+//! codes, IDs, counts and timings, plus the incoming message, the committed
+//! decision and the raw output of a rejected or undecodable answer.
 use crate::inference::{Decision, InferenceError};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -19,6 +19,16 @@ pub(crate) fn line(life: &str, step: &str, detail: &str) {
     if on() {
         let now = chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now());
         println!("{} {life:<12} {step:<9} {detail}", now.format("%H:%M:%SZ"));
+    }
+}
+
+/// Print text under the previous line, indented, when verbose mode is on.
+pub(crate) fn text(label: &str, body: &str) {
+    if on() {
+        println!(
+            "           {label}: {}",
+            body.replace('\n', "\n             ")
+        );
     }
 }
 

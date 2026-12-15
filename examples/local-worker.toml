@@ -15,7 +15,7 @@ arguments = [
 model = "gavinmroy/Qwen4-35B-A3B-Uncensored-MLX-8bit"
 revision = "e63570ca6709da9a7fc90073b114a12553f48479"
 
-# Operator opt-in: keep encrypted, audited model output of attempts that
-# did not commit. Read only with the reasoning grant. Off by default.
+# The engine keeps the model output of attempts that did not commit, readable
+# by operators. Set this to false to keep nothing.
 # [reasoning]
-# capture_rejected_decision = true
+# capture_rejected_decision = false

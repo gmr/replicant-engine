@@ -1,7 +1,7 @@
 //! Encrypted private model output, one row per provider attempt. Reasoning is
 //! kept under the reasoning policy. Output of an attempt that did not commit
-//! is kept only when the operator enables `[reasoning] capture_rejected_decision`.
-//! Both are read only with the reasoning grant, and every read is audited.
+//! is kept unless the operator sets `[reasoning] capture_rejected_decision = false`.
+//! Operators and reasoning credentials can read both; every read is audited.
 use super::*;
 use crate::inference::{InferenceError, ReasoningSegment, RejectedOutput};
 
@@ -227,7 +227,7 @@ impl Store {
         decision: &str,
         attempt: Option<&str>,
     ) -> Result<Value> {
-        p.allows(id, &[Role::Reasoning])?;
+        p.allows(id, &[Role::Reasoning, Role::Operator])?;
         let pool = self.pool(id).await?;
         let mut tx = pool.begin().await?;
         if state(&mut tx).await?.status == "removed" {
@@ -323,7 +323,7 @@ impl Store {
         attempt: Option<&str>,
         key: &str,
     ) -> Result<Value> {
-        p.allows(id, &[Role::Reasoning])?;
+        p.allows(id, &[Role::Reasoning, Role::Operator])?;
         let pool = self.pool(id).await?;
         let mut tx = pool.begin().await?;
         if state(&mut tx).await?.status == "removed" {
@@ -520,7 +520,7 @@ mod tests {
         let attempt = attempt.as_str();
         assert_ne!(raw.as_str(), Some(attempt));
 
-        for role in [Role::Operator, Role::Observer, Role::Participant] {
+        for role in [Role::Observer, Role::Participant] {
             let reader = principal(&id, role);
             let events = store.events(&reader, &id, 0).await.unwrap_or_default();
             let status = store.inspect_status(&reader, &id).await.ok();

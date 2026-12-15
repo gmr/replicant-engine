@@ -140,12 +140,13 @@ async fn encrypted_backup_restores_one_paused_life_without_credentials_dispatch_
             .unwrap()["items"][0]["body"],
         "DRAFT_CANARY"
     );
-    assert!(matches!(
+    // Operators can read reasoning, including after a restore.
+    assert!(
         restored
             .read_reasoning(&owner(), &life.id, &job.receipt_id)
-            .await,
-        Err(Error::Denied)
-    ));
+            .await
+            .is_ok()
+    );
     let reasoning = Principal {
         role: Role::Reasoning,
         life_scope: life.id.clone(),

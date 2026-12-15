@@ -20,14 +20,17 @@ block progress on the deterministic engine. Do not silently substitute a model.
   authorize every scoped API operation; client-supplied actor IDs confer no trust.
 - Policy enforces the immutable ordered Laws 0, 1 and 2. Model output cannot grant
   capabilities, override policy, or establish its own risk evidence.
-- Private model reasoning requires a separate grant, encrypted storage and audited
-  access. Exclude it from ordinary logs, prompts, timelines and operational views.
+- This is a personal experiment run by its operator on their own machine. Prefer
+  convenient defaults and visible diagnostics over hardening; offer hardening as an
+  option. Model reasoning and rejected output are stored encrypted and readable by
+  operators; keep them out of model prompts so they never feed back into a life.
   Model-visible context also excludes numeric seed traits and experiment metadata.
 - Ordinary operational observation must not wake a life, reserve inference, or
-  create domain events. Dedicated reasoning access still requires an audit.
+  create domain events. Reasoning reads are still audited.
   Keep pause and removal independent of provider responsiveness and work budgets.
-- Human clients use the scoped HTTP API. Keep the service loopback-only and avoid
-  logging credentials, raw prompts, private reasoning or rejected provider output.
+- Human clients use the scoped HTTP API, which binds to loopback. Never log
+  credentials. Verbose mode (`serve --verbose`) may print messages, decisions and
+  model output to stdout; default output stays brief.
 
 ## Code organization
 

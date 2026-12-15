@@ -1,5 +1,4 @@
-//! Stateless chat over Ollama's native API on a loopback socket or an
-//! operator's SSH tunnel. The native API sets the context window per request,
+//! Stateless chat over Ollama's native API. The native API sets the context window per request,
 //! keeps thinking in a separate field and forces a JSON answer.
 use crate::inference::{
     Attempt, Capabilities, InferenceError as Error, Provider, ReasoningSegment, RejectedOutput,
@@ -30,16 +29,13 @@ pub struct OllamaConfig {
     /// Ask the model to think and keep that text as private reasoning.
     #[serde(default)]
     pub thinking: bool,
-    /// Allow a non-loopback address. Ollama has no authentication or TLS, so
-    /// every life's private context crosses the network unencrypted.
-    #[serde(default)]
-    pub allow_network: bool,
 }
 
 impl OllamaConfig {
     pub fn valid(&self) -> bool {
         let ip = self.address.ip();
-        (ip.is_loopback() || (self.allow_network && !ip.is_unspecified() && !ip.is_multicast()))
+        !ip.is_unspecified()
+            && !ip.is_multicast()
             && self.address.port() != 0
             && !self.model.trim().is_empty()
             && self.model.len() <= 256

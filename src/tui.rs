@@ -312,7 +312,7 @@ fn run_commands_view(
                         detail = Some((
                             " Private reasoning · Audited access · Esc closes ",
                             read_timeline_reasoning(
-                                &client, &parsed, &selected, decision, attempt, arg,
+                                &client, &parsed, &selected, decision, attempt, arg, &token,
                             ),
                         ));
                         detail_scroll = 0;
@@ -341,7 +341,7 @@ fn run_commands_view(
                         continue;
                     }
                     if cmd == "help" {
-                        output = "list | host | create <seed.toml> | select <id>\nsay <text> | timeline | decisions | more | status\nTimeline: ↑↓ select, Enter opens the full event, End follows the latest. Use timeline all and more to page through history. Select a decision, then type reasoning <token-file> for audited reasoning.\nlibrary | import <work.json> | revoke <work-id>\nshare-permissions | approve-share <peer> <work> <revision> | revoke-share <permission>\ngoals | self | graph | contacts | invitations | introduce <other-id> <note> | block | unblock | mute | unmute | drafts | draft <id> | memories | search <words> | search-options <JSON> (scoped recall; use graph <graph_node> on a hit)\ngraph [node-id] | graph-at <sequence> | rebuild-graph\npause | resume | remove | pending | retry <id> | quit\nReads never wake a life. PgUp/PgDn scroll. Provider shown above.".into();
+                        output = "list | host | create <seed.toml> | select <id>\nsay <text> | timeline | decisions | more | status\nTimeline: ↑↓ select, Enter opens the full event, End follows the latest. Use timeline all and more to page through history. Select a decision or failed inference, then type reasoning for its reasoning and model output.\nlibrary | import <work.json> | revoke <work-id>\nshare-permissions | approve-share <peer> <work> <revision> | revoke-share <permission>\ngoals | self | graph | contacts | invitations | introduce <other-id> <note> | block | unblock | mute | unmute | drafts | draft <id> | memories | search <words> | search-options <JSON> (scoped recall; use graph <graph_node> on a hit)\ngraph [node-id] | graph-at <sequence> | rebuild-graph\npause | resume | remove | pending | retry <id> | quit\nReads never wake a life. PgUp/PgDn scroll. Provider shown above.".into();
                         continue;
                     }
                     if cmd == "pending" {
@@ -680,15 +680,19 @@ fn read_timeline_reasoning(
     decision: Option<Uuid>,
     attempt: Option<Uuid>,
     token_file: &str,
+    session_token: &str,
 ) -> String {
     let (Ok(life), Some(decision)) = (Uuid::parse_str(life), decision) else {
         return "Select a decision in the timeline first.".into();
     };
-    if token_file.trim().is_empty() {
-        return "Use reasoning <token-file> with a credential scoped to this replicant.".into();
-    }
-    let Ok(token) = std::fs::read_to_string(token_file.trim()) else {
-        return "Could not read the reasoning credential file.".into();
+    // Without a token file, use the session's own operator credential.
+    let token = if token_file.trim().is_empty() {
+        session_token.to_owned()
+    } else {
+        let Ok(token) = std::fs::read_to_string(token_file.trim()) else {
+            return "Could not read the reasoning credential file.".into();
+        };
+        token
     };
     let path = match attempt {
         Some(attempt) => format!("attempts/{attempt}"),
@@ -707,7 +711,9 @@ fn read_timeline_reasoning(
             Ok(body) => render_reasoning(&body),
             Err(_) => "The daemon returned an unreadable reasoning response.".into(),
         },
-        401 | 403 => "Use a valid reasoning credential scoped to this replicant.".into(),
+        401 | 403 => {
+            "This credential cannot read reasoning; use an operator or reasoning credential.".into()
+        }
         404 => "No reasoning record was found for this decision.".into(),
         _ => "Could not load reasoning from the daemon.".into(),
     }

@@ -8,7 +8,7 @@ address = "127.0.0.1:18080"
 model = "your-served-model"
 revision = "your-deployed-revision"
 
-# Operator opt-in: keep encrypted, audited model output of attempts that
-# did not commit. Read only with the reasoning grant. Off by default.
+# The engine keeps the model output of attempts that did not commit, readable
+# by operators. Set this to false to keep nothing.
 # [reasoning]
-# capture_rejected_decision = true
+# capture_rejected_decision = false

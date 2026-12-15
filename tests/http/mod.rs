@@ -248,9 +248,10 @@ async fn scopes_private_reasoning_and_sse_reconnect_remain_separate() {
         "/v1/operator/replicants/{id}/decisions/{}/reasoning",
         receipt["receipt_id"].as_str().unwrap()
     );
+    // Operators read reasoning without a separate credential.
     assert_eq!(
         call(&router, "GET", &path, &token, "", Value::Null).await.0,
-        StatusCode::FORBIDDEN
+        StatusCode::OK
     );
     let (status, page) = call(
         &router,

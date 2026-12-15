@@ -96,7 +96,6 @@ impl App {
                 self.worker_with_provider(provider).await;
             }
         } else if let Some(config) = self.store.ollama() {
-            let config_address_is_loopback = config.address.ip().is_loopback();
             let Ok(provider) = crate::ollama::Ollama::new(config) else {
                 return;
             };
@@ -107,11 +106,6 @@ impl App {
                     "replicant-engine: ollama model or digest not found on the server; no inference will run"
                 );
                 return;
-            }
-            if !config_address_is_loopback {
-                println!(
-                    "replicant-engine: WARNING ollama is on a network address; private context travels unencrypted and unauthenticated"
-                );
             }
             println!("replicant-engine: ollama model verified");
             self.worker_with_provider(provider).await;
@@ -226,6 +220,11 @@ impl App {
                                     crate::verbose::short(&job.receipt_id)
                                 ),
                             );
+                            if let Some(body) =
+                                self.store.receipt_text(&job.life_id, &job.receipt_id).await
+                            {
+                                crate::verbose::text("message", &body);
+                            }
                             name
                         } else {
                             String::new()
@@ -282,7 +281,10 @@ impl App {
                             continue;
                         }
                         let mut prompt_shape = inference_feedback::prompt_shape(&request);
-                        let capture = self.store.capture_rejected_decision();
+                        // Verbose mode asks for raw output to print it; the store
+                        // keeps it only when capture_rejected_decision is on.
+                        let capture =
+                            self.store.capture_rejected_decision() || crate::verbose::on();
                         let (result, mut captured) = generate_decision(
                             &provider,
                             request.clone(),
@@ -357,11 +359,16 @@ impl App {
                                     crate::verbose::action_kind(&response.decision)
                                 ),
                             ),
-                            Err(error) => crate::verbose::line(
-                                &name,
-                                "failed",
-                                &format!("{elapsed:.1}s {}", crate::verbose::describe(error)),
-                            ),
+                            Err(error) => {
+                                crate::verbose::line(
+                                    &name,
+                                    "failed",
+                                    &format!("{elapsed:.1}s {}", crate::verbose::describe(error)),
+                                );
+                                if let Some(output) = &captured {
+                                    crate::verbose::text("output", output.answer.text());
+                                }
+                            }
                         }
                         match result {
                             Ok((response, reasoning)) => {
@@ -380,6 +387,12 @@ impl App {
                                         reasoning: reasoning.clone(),
                                     });
                                     let kind = crate::verbose::action_kind(&response.decision);
+                                    let decision_text = if crate::verbose::on() {
+                                        serde_json::to_string(&response.decision)
+                                            .unwrap_or_default()
+                                    } else {
+                                        String::new()
+                                    };
                                     let finished = self
                                         .store
                                         .finish_recorded_response(&job, response, reasoning)
@@ -391,6 +404,7 @@ impl App {
                                             &format!("action={kind}"),
                                         );
                                     }
+                                    crate::verbose::text("decision", &decision_text);
                                     if let Err(error) = finished {
                                         let rejection = match error {
                                             Error::Rejected(rejection) => Some(rejection),

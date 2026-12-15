@@ -766,6 +766,16 @@ impl Store {
         name.await
             .unwrap_or_else(|_| crate::verbose::short(id).into())
     }
+    /// The message text of a receipt, for verbose output.
+    pub async fn receipt_text(&self, id: &str, receipt: &str) -> Option<String> {
+        let pool = self.pool(id).await.ok()?;
+        sqlx::query_scalar("SELECT body FROM inbox WHERE receipt_id = ? AND body != ''")
+            .bind(receipt)
+            .fetch_optional(&pool)
+            .await
+            .ok()
+            .flatten()
+    }
     pub fn capture_rejected_decision(&self) -> bool {
         self.config.reasoning.capture_rejected_decision
     }

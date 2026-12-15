@@ -73,8 +73,9 @@ Run `just initialize` once to create `data/engine` and `data/operator.token`;
 it refuses to overwrite an existing token. Custom paths can be supplied with
 `just initialize <data-dir> <token-file>`.
 `just daemon` stays in the foreground until Ctrl-C.
-`just daemon-verbose` also prints one line per step on stdout: claims, recall
-plans, inference results with latency and tokens, commits and failure codes.
+`just daemon-verbose` also prints one line per step on stdout: claims with the
+incoming message, recall plans, inference results with latency and tokens,
+committed decisions, and failure codes with the raw model output.
 With the local MLX worker, startup verifies and loads the checkpoint and runs a
 small prefill before taking the first inference job. Wait for `local model ready`
 on stdout before sending the first message.
@@ -93,8 +94,8 @@ events appear automatically. Use ↑/↓ to inspect older entries, Enter for the
 event details, and End to return to the latest event and follow new entries.
 A withheld reading assessment shows the failed check and the limit used. Type
 `timeline all` to browse from the beginning, then `more` to page forward. Authored
-reflections appear as events. To inspect retained model reasoning, select a decision and type
-`reasoning <token-file>` with a separate scoped reasoning credential.
+reflections appear as events. To inspect model reasoning and any rejected model output, select a decision or
+failed inference and type `reasoning`. Operators need no separate credential.
 For the local MLX provider, enable `thinking = true` under `[local_worker]` to
 retain thinking from future decisions. The private detail view audits each read.
 Press Esc to close it. Home and End jump to the top or bottom of an open event,

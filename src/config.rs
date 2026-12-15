@@ -38,11 +38,19 @@ pub struct ReviewLimits {
 }
 
 /// Operator opt-ins for private model output.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ReasoningConfig {
     /// Keep the encrypted model output of attempts that did not commit.
     pub capture_rejected_decision: bool,
+}
+
+impl Default for ReasoningConfig {
+    fn default() -> Self {
+        Self {
+            capture_rejected_decision: true,
+        }
+    }
 }
 
 /// Bounds for the search-intent pass that runs before chat and peer replies.
@@ -163,11 +171,11 @@ pub enum ConfigError {
     )]
     Worker,
     #[error(
-        "basalt requires a loopback socket, model and revision and cannot coexist with local_worker"
+        "basalt requires a unicast socket address, model and revision and cannot coexist with local_worker"
     )]
     Basalt,
     #[error(
-        "ollama requires a loopback socket (or allow_network with a unicast address), model and a 12 to 64 digit hex digest revision and cannot coexist with basalt or local_worker"
+        "ollama requires a unicast socket address, model and a 12 to 64 digit hex digest revision and cannot coexist with basalt or local_worker"
     )]
     Ollama,
     #[error("invalid local embedding worker configuration")]
@@ -348,13 +356,13 @@ mod tests {
             RecallPlanningConfig::default()
         );
         assert!(
-            !EngineConfig::parse("")
+            EngineConfig::parse("")
                 .unwrap()
                 .reasoning
                 .capture_rejected_decision
         );
-        let on = EngineConfig::parse("[reasoning]\ncapture_rejected_decision=true\n").unwrap();
-        assert!(on.reasoning.capture_rejected_decision);
+        let no = EngineConfig::parse("[reasoning]\ncapture_rejected_decision=false\n").unwrap();
+        assert!(!no.reasoning.capture_rejected_decision);
         let off = EngineConfig::parse("[recall_planning]\nenabled=false\n").unwrap();
         assert!(!off.recall_planning.enabled);
         assert_eq!(off.recall_planning.timeout_ms, 15000);

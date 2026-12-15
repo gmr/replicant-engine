@@ -8,10 +8,10 @@ logging, caching and retention. Use an isolated test store for initial trials.
 
 1. Pull the model on the inference host, then run `ollama list`. Record the
    model `NAME` and the `ID`.
-2. If Ollama runs on another host, forward its port over SSH, for example
-   `ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:11434:127.0.0.1:11434 user@inference-host`.
-   On a network you trust, such as your own LAN or a VPN, you can instead set
-   `allow_network = true` and use the host's IP address (see below).
+2. If Ollama runs on another host, start it there with
+   `OLLAMA_HOST=0.0.0.0:11434` and use that host's IP address. Ollama has no
+   authentication or TLS; on a network you do not control, forward the port
+   over SSH instead and use `127.0.0.1`.
 3. Add the [example settings](../examples/ollama.toml) to the store's
    `engine.toml`. Set `model` to the `NAME`, and `revision` to the `ID` or a
    longer prefix of the full digest (12 to 64 hex digits). Remove any
@@ -38,18 +38,6 @@ logging, caching and retention. Use an isolated test store for initial trials.
 - **Usage.** Token counts come from `prompt_eval_count` and `eval_count`.
   Ollama omits prompt tokens that it served from its cache, so the recorded
   input count can be lower than the real prompt size.
-
-## Network addresses
-
-By default the adapter accepts a loopback address only. Set
-`allow_network = true` under `[ollama]` to accept another unicast IP address,
-for example `address = "192.168.1.20:11434"`. Ollama has no authentication and
-no TLS. Each request then sends the life's private context unencrypted, and
-anything that can reach the port can use or change the server. Use this only on
-a network you trust, and start Ollama with `OLLAMA_HOST=0.0.0.0:11434` on that
-host. The daemon prints a warning at startup. Host names are not accepted; use
-an IP address. An SSH tunnel stays the safer choice on any network you do not
-control.
 
 ## Thinking
 

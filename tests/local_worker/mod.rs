@@ -449,7 +449,7 @@ async fn local_thinking_is_encrypted_and_accessible_only_with_reasoning_scope() 
     use replicant_engine::{
         clock::TestClock,
         config::EngineConfig,
-        continuity::{Error, Principal, Role, Store},
+        continuity::{Principal, Role, Store},
         daemon::App,
     };
     let (dir, _, marker) = setup("thinking");
@@ -512,10 +512,12 @@ async fn local_thinking_is_encrypted_and_accessible_only_with_reasoning_scope() 
             .unwrap()
             .contains("NATIVE_REASONING_CANARY")
     );
-    assert!(matches!(
-        store.read_reasoning(&owner, &life.id, decision).await,
-        Err(Error::Denied)
-    ));
+    assert!(
+        store
+            .read_reasoning(&owner, &life.id, decision)
+            .await
+            .is_ok()
+    );
     let reader = Principal {
         actor_id: "reviewer".into(),
         role: Role::Reasoning,

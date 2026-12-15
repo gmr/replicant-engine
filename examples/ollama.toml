@@ -3,17 +3,14 @@ max_output_tokens = 512
 timeout_ms = 120000
 
 [ollama]
-address = "127.0.0.1:11434"
+address = "127.0.0.1:11434"  # or the Ollama host, e.g. 192.168.1.20:11434
 # Use the NAME and a prefix of the ID (12 or more hex digits) from `ollama list`.
 model = "your-model:tag"
 revision = "0123456789ab"
 # Ask a thinking model to think; the engine keeps it as private reasoning.
 # thinking = true
-# Accept a non-loopback address, for example on a trusted LAN or VPN. Ollama
-# has no authentication or TLS: private context travels unencrypted.
-# allow_network = true
 
-# Operator opt-in: keep encrypted, audited model output of attempts that
-# did not commit. Read only with the reasoning grant. Off by default.
+# The engine keeps the model output of attempts that did not commit, readable
+# by operators. Set this to false to keep nothing.
 # [reasoning]
-# capture_rejected_decision = true
+# capture_rejected_decision = false

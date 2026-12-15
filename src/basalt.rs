@@ -17,7 +17,8 @@ pub struct BasaltConfig {
 }
 impl BasaltConfig {
     pub fn valid(&self) -> bool {
-        self.address.ip().is_loopback()
+        !self.address.ip().is_unspecified()
+            && !self.address.ip().is_multicast()
             && self.address.port() != 0
             && [&self.model, &self.revision]
                 .iter()
