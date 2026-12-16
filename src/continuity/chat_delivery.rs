@@ -1047,6 +1047,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_distant_wake_or_deferred_reply_does_not_stop_idle_turns() {
+        let (_dir, store, clock, id) = fixture(4194304).await;
+        say(&store, &id, "ask", "What do you want to learn?").await;
+        let job = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&job).await.unwrap();
+        let send = Action::Send {
+            recipient: "creator".into(),
+            body: "How a bridge holds a load.".into(),
+        };
+        let mut response = choose(&job, request, send).await;
+        // A deferred creator follow-up, one day later.
+        response.decision.next_wake_seconds = Some(86400);
+        store.finish_response(&job, response).await.unwrap();
+        assert!(store.claim().await.unwrap().is_none());
+        for _ in 0..2 {
+            clock.advance(Duration::from_secs(300));
+            let wake = store.claim().await.unwrap().unwrap();
+            let request = store.inference_request(&wake).await.unwrap();
+            let prompt: Value = serde_json::from_str(&request.prompt).unwrap();
+            assert_eq!(prompt["wake"]["kind"], "idle");
+            assert!(prompt["idle_focus"].is_string());
+            assert!(prompt["conversation"].to_string().contains("bridge"));
+            let mut response = choose(&wake, request, Action::Wait {}).await;
+            // The life's own scheduled wake, also one day later.
+            response.decision.next_wake_seconds = Some(86400);
+            store.finish_response(&wake, response).await.unwrap();
+            assert!(store.claim().await.unwrap().is_none());
+        }
+        // The idle turns did not replace the first scheduled wake.
+        let kept: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM scheduled_wakes")
+            .fetch_one(&store.pool(&id).await.unwrap())
+            .await
+            .unwrap();
+        assert_eq!(kept, 1);
+    }
+
+    #[tokio::test]
     async fn commitments_survive_restart_and_elapsed_time_and_close_cleanly() {
         let (dir, store, clock, id) = fixture(4194304).await;
         let commitment = say(&store, &id, "commit", "Please tell me when you're blocked.").await;

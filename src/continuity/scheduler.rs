@@ -179,25 +179,52 @@ impl Store {
         if count >= self.config.max_pending_inputs as i64 {
             return Ok(());
         }
-        sqlx::query("INSERT INTO inbox (receipt_id, sender_id, body, job_status) VALUES (?, ?, '', 'pending')")
-            .bind(&receipt).bind(&life.id).execute(&mut **tx).await?;
-        sqlx::query("INSERT INTO wake_inputs (receipt_id, cause_id) VALUES (?, ?)")
-            .bind(&receipt)
-            .bind(&cause)
-            .execute(&mut **tx)
-            .await?;
         sqlx::query("DELETE FROM scheduled_wakes")
             .execute(&mut **tx)
             .await?;
-        let kind = Self::wake_kind(tx, &cause).await?;
+        Self::enqueue_wake(tx, life, &receipt, &cause).await
+    }
+
+    /// Queue a wake now. The life's own scheduled wake is not changed.
+    pub(super) async fn enqueue_wake(
+        tx: &mut Transaction<'_, Sqlite>,
+        life: &Life,
+        receipt: &str,
+        cause: &str,
+    ) -> Result<()> {
+        sqlx::query("INSERT INTO inbox (receipt_id, sender_id, body, job_status) VALUES (?, ?, '', 'pending')")
+            .bind(receipt).bind(&life.id).execute(&mut **tx).await?;
+        sqlx::query("INSERT INTO wake_inputs (receipt_id, cause_id) VALUES (?, ?)")
+            .bind(receipt)
+            .bind(cause)
+            .execute(&mut **tx)
+            .await?;
+        let kind = Self::wake_kind(tx, cause).await?;
         event(
             tx,
             "wake",
             "observer",
-            &receipt,
+            receipt,
             json!({"kind": kind, "cause_id": cause}),
         )
         .await?;
         Ok(())
+    }
+
+    /// True when work can run now. A wake or a deferred reply that is due
+    /// later does not count: it must not stop the life until then.
+    pub(super) async fn has_work_now(
+        tx: &mut Transaction<'_, Sqlite>,
+        life: &Life,
+    ) -> Result<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM unmuted_inbox i LEFT JOIN inbox_attempts a USING (receipt_id)
+                 WHERE i.job_status='processing'
+                    OR (i.job_status='pending' AND COALESCE(a.retry_after_active_ms,0)<=?1))
+                 OR EXISTS (SELECT 1 FROM scheduled_wakes WHERE due_active_ms<=?1)",
+        )
+        .bind(life.active_ms)
+        .fetch_one(&mut **tx)
+        .await?)
     }
 }

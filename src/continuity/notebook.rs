@@ -138,13 +138,7 @@ impl Store {
         tx: &mut Transaction<'_, Sqlite>,
         life: &Life,
     ) -> Result<bool> {
-        let busy: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM unmuted_inbox WHERE job_status IN ('pending','processing'))
-                 OR EXISTS (SELECT 1 FROM scheduled_wakes)",
-        )
-        .fetch_one(&mut **tx)
-        .await?;
-        if busy {
+        if Self::has_work_now(tx, life).await? {
             return Ok(false);
         }
         let due: Option<(String, String)> = sqlx::query_as(
@@ -180,24 +174,22 @@ impl Store {
             json!({"commitment_id":commitment,"priority":priority}),
         )
         .await?;
-        Self::schedule_wake(tx, &cause, 0).await?;
+        Self::enqueue_wake(tx, life, &Uuid::new_v4().to_string(), &cause).await?;
         Ok(true)
     }
 
-    /// Keep an awake life from sitting idle: when nothing is queued or
-    /// scheduled and no input arrived for `idle_ms` of active time, wake it.
+    /// Keep an awake life from sitting idle: when nothing can run now
+    /// and no input arrived for `idle_ms` of active time, wake it.
     pub(super) async fn offer_idle_wake(
         tx: &mut Transaction<'_, Sqlite>,
         life: &Life,
         idle_ms: i64,
     ) -> Result<bool> {
-        if idle_ms == 0 {
+        if idle_ms == 0 || Self::has_work_now(tx, life).await? {
             return Ok(false);
         }
         let idle: bool = sqlx::query_scalar(
-            "SELECT NOT EXISTS (SELECT 1 FROM unmuted_inbox WHERE job_status IN ('pending','processing'))
-                AND NOT EXISTS (SELECT 1 FROM scheduled_wakes)
-                AND COALESCE((SELECT MAX(enqueued_active_ms) FROM inbox_active_time), 0) + ? <= ?",
+            "SELECT COALESCE((SELECT MAX(enqueued_active_ms) FROM inbox_active_time), 0) + ? <= ?",
         )
         .bind(idle_ms)
         .bind(life.active_ms)
@@ -208,7 +200,7 @@ impl Store {
         }
         let cause = Uuid::new_v4().to_string();
         event(tx, "idle_offered", "observer", &cause, json!({})).await?;
-        Self::schedule_wake(tx, &cause, 0).await?;
+        Self::enqueue_wake(tx, life, &Uuid::new_v4().to_string(), &cause).await?;
         Ok(true)
     }
 
