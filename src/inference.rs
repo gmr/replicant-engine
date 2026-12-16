@@ -251,6 +251,7 @@ pub struct Decision {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub appraisal: Option<Appraisal>,
     pub action: Action,
+    #[serde(default)]
     pub note: String,
     pub next_wake_seconds: Option<u64>,
     /// The safe decode code of an optional relationship appraisal that was
@@ -824,8 +825,8 @@ mod tests {
         );
         // Other fields still fail the whole decision.
         assert_eq!(
-            code(r#"{"relationship":{},"action":{"kind":"wait"},"next_wake_seconds":null}"#),
-            "missing_field:decision.note"
+            code(r#"{"relationship":{},"note":"","next_wake_seconds":null}"#),
+            "missing_field:decision.action"
         );
     }
 
@@ -862,6 +863,13 @@ mod tests {
     fn decode_reasons_name_schema_paths_only() {
         let wait = r#"{"action":{"kind":"wait"},"note":"","next_wake_seconds":null}"#;
         assert!(decode_decision(wait).is_ok());
+        // The note must be empty, so an answer without one is complete.
+        assert_eq!(
+            decode_decision(r#"{"action":{"kind":"wait"}}"#)
+                .unwrap()
+                .note,
+            ""
+        );
         assert!(decode_decision(&format!("  ```json\n{wait}\n```  ")).is_ok());
         assert!(decode_decision(&format!("```\n{wait}\n```")).is_ok());
         let cases = [
@@ -879,10 +887,7 @@ mod tests {
                 r#"{"appraisal":{"encounter_id":"e","valence_impulse":0,"arousal_impulse":0,"curiosity_delta":0,"secret_why":"x"},"action":{"kind":"wait"},"note":"","next_wake_seconds":null}"#,
                 "unknown_field:decision.appraisal",
             ),
-            (
-                r#"{"action":{"kind":"wait"}}"#,
-                "missing_field:decision.note",
-            ),
+            (r#"{"note":""}"#, "missing_field:decision.action"),
             (
                 r#"{"action":{"kind":"send","recipient":"a"},"note":"","next_wake_seconds":null}"#,
                 "missing_field:decision.action.body",
