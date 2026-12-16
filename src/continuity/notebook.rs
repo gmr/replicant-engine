@@ -470,6 +470,22 @@ impl Store {
         let questions: Vec<Value> = rows.into_iter()
             .map(|(id, body, at)| json!({"entry_id":id,"body":excerpt(&body,320),"open_for":elapsed(now,at)}))
             .collect();
+        // Without these, a life does not know that it already wrote an entry
+        // and writes the same one again on its next turn.
+        let rows: Vec<(String, String, String, i64)> = sqlx::query_as(
+            "SELECT n.entry_id, n.kind, n.body, n.active_ms FROM notebook_entries n
+             LEFT JOIN encounters e USING (encounter_id) LEFT JOIN works w USING (work_id, revision)
+             WHERE n.kind!='question' AND (n.encounter_id IS NULL OR w.granted=1)
+             ORDER BY n.active_ms DESC, n.rowid DESC LIMIT 5",
+        )
+        .fetch_all(&mut **tx)
+        .await?;
+        let recent: Vec<Value> = rows
+            .into_iter()
+            .map(|(id, kind, body, at)| {
+                json!({"entry_id":id,"kind":kind,"body":excerpt(&body,400),"written_ago":elapsed(now,at)})
+            })
+            .collect();
         let lookup: Option<String> = sqlx::query_scalar(
             "SELECT json_extract(d.decision,'$.action.operation')
              FROM wake_inputs i JOIN decisions d ON d.decision_id=i.cause_id
@@ -490,7 +506,7 @@ impl Store {
             }
             _ => None,
         };
-        Ok(json!({"open_questions":questions, "search_result":result}))
+        Ok(json!({"recent_entries":recent, "open_questions":questions, "search_result":result}))
     }
 
     pub(super) async fn elapsed_context(

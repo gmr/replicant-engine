@@ -1084,6 +1084,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_next_turn_shows_the_notebook_entry_just_written() {
+        let (_dir, store, clock, id) = fixture(4194304).await;
+        say(&store, &id, "ask", "Will you write that entry?").await;
+        let job = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&job).await.unwrap();
+        let write = Action::Notebook {
+            operation: NotebookAction::Write {
+                body: "Entry one: evenness is a position.".into(),
+            },
+        };
+        store
+            .finish_response(&job, choose(&job, request, write).await)
+            .await
+            .unwrap();
+        // The reply turn, then an idle turn.
+        for _ in 0..2 {
+            let turn = match store.claim().await.unwrap() {
+                Some(turn) => turn,
+                None => {
+                    clock.advance(Duration::from_secs(300));
+                    store.claim().await.unwrap().unwrap()
+                }
+            };
+            let request = store.inference_request(&turn).await.unwrap();
+            let prompt: Value = serde_json::from_str(&request.prompt).unwrap();
+            let entry = &prompt["notebook"]["recent_entries"][0];
+            assert_eq!(entry["body"], "Entry one: evenness is a position.");
+            assert_eq!(entry["kind"], "note");
+            store
+                .finish_response(&turn, choose(&turn, request, Action::Wait {}).await)
+                .await
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
     async fn commitments_survive_restart_and_elapsed_time_and_close_cleanly() {
         let (dir, store, clock, id) = fixture(4194304).await;
         let commitment = say(&store, &id, "commit", "Please tell me when you're blocked.").await;
