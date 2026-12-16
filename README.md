@@ -129,7 +129,9 @@ due one turn of work. A turn is due 2 minutes (high), 30 minutes (normal) or
 is never left idle: after `idle_wake_seconds` (default 300) of active time with
 no input, it gets an idle wake with the recent conversation, so it can start on
 something it said it wants to do. A wake or reply that it scheduled for later
-does not stop these turns. Set it to 0 to turn idle wakes off. Each decision describes current action and research-tool availability.
+does not stop these turns. Set it to 0 to turn idle wakes off. Each waking turn
+lists the ten newest actions of the life, so it can see that it did something
+before and look for a missing result instead of repeating the action. Each decision describes current action and research-tool availability.
 
 With the daemon running, export the creator conversation as plain text:
 

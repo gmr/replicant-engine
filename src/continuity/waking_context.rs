@@ -54,6 +54,70 @@ impl Store {
         prompt["recent_activity"] = json!(recent.into_iter().map(|(kind, at, title)|
             json!({"kind":kind,"work_title":title,"active_seconds_ago":now.saturating_sub(at).max(0)/1000})
         ).collect::<Vec<_>>());
+        let actions = Self::recent_actions(tx, life, now).await?;
+        if !actions.is_empty() {
+            prompt["recent_actions"] = json!({
+                "instructions": "Your short-term memory of what you did, newest first. Compare it with what you are about to do. If an action is here, you did it. If you cannot see its result, or the same action is here more than once, something is wrong: do not repeat it. Look for the result with notebook open and the action_id, or notebook search. If it is missing, note the problem in your notebook and tell your creator when you next talk. not_allowed means the action had no effect. Research results are kept only if you wrote them down.",
+                "items": actions,
+            });
+        }
         Ok(())
+    }
+
+    /// The newest actions with enough detail to recognize a repeat. Waiting is
+    /// left out: idle waits would push the real actions off the list.
+    async fn recent_actions(
+        tx: &mut Transaction<'_, Sqlite>,
+        life: &Life,
+        now: i64,
+    ) -> Result<Vec<Value>> {
+        let rows: Vec<(String, i64, bool, String, Option<String>)> = sqlx::query_as(
+            "SELECT a.cause_id, a.active_ms, a.allowed, a.action, w.title FROM (
+               SELECT e.event_seq, e.cause_id, e.active_ms,
+                      COALESCE(json_extract(e.payload,'$.verdict'),'allow')='allow' AS allowed,
+                      CASE WHEN e.event_kind='policy_audit' THEN json_extract(d.decision,'$.action')
+                           ELSE json_extract(e.payload,'$.action') END AS action
+               FROM events e LEFT JOIN decisions d ON d.decision_id=e.cause_id
+               WHERE e.event_kind IN ('policy_audit','research_authorized')
+             ) a LEFT JOIN works w ON w.work_id=json_extract(a.action,'$.work_id')
+               AND w.revision=json_extract(a.action,'$.revision') AND w.granted=1
+             WHERE json_extract(a.action,'$.kind') NOT IN ('wait','decline_reply')
+             ORDER BY a.event_seq DESC LIMIT 10",
+        )
+        .fetch_all(&mut **tx)
+        .await?;
+        rows.into_iter()
+            .map(|(id, at, allowed, action, title)| {
+                let action: Value = serde_json::from_str(&action)?;
+                let operation = &action["operation"];
+                let text = |value: &Value| value.as_str().map(str::to_owned);
+                // Text that rests on a work or went to a peer is left out. The
+                // work can be revoked, and a peer message is not for the creator.
+                let about = match action["kind"].as_str().unwrap_or_default() {
+                    "notebook" if operation["kind"] != "margin_note" => text(&operation["body"])
+                        .or_else(|| text(&operation["query"]))
+                        .or_else(|| text(&operation["resolution"])),
+                    "research" => text(&action["input"]).or_else(|| text(&action["grant"])),
+                    "send" | "approach"
+                        if action["recipient"] == "creator"
+                            || action["recipient"] == life.creator_id.as_str() =>
+                    {
+                        text(&action["body"])
+                    }
+                    "create" | "revise" if action["inspirations"] == json!([]) => {
+                        text(&action["title"])
+                    }
+                    _ => title,
+                };
+                Ok(json!({
+                    "action_id": id,
+                    "action": action["kind"],
+                    "operation": operation["kind"],
+                    "about": about.as_deref().map(|text| notebook::excerpt(text, 160)),
+                    "ago": notebook::elapsed(now, at),
+                    "outcome": if allowed { "done" } else { "not_allowed" },
+                }))
+            })
+            .collect()
     }
 }

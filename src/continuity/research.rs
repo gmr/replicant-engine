@@ -230,7 +230,7 @@ impl Store {
         prompt["research_grants"] = json!(self.research_grants(&life.id));
         prompt["web_tools"] = json!(configured);
         prompt["research_tool"] = json!(
-            r#"You can choose web research whenever it would help, including when nobody has messaged you. brave_search discovers public sources using a short public search query. openai_fetch returns a cited summary of a URL. To actually read a public page, select download_reading when listed: {"kind":"research","grant":"download_reading","input":"https://public.example/article"}. It puts the extracted text in your private library for read or read_page. Use download_reading when the creator asks you to read a link. For other listed web tools use the same action with their tool name and input, or choose a listed research grant by ID without input. Use public inputs without credentials or query strings. Keep private information out of tool inputs. Use an empty note, null next_wake_seconds, and no optional fields."#
+            r#"You can choose web research whenever it would help, including when nobody has messaged you. brave_search discovers public sources using a short public search query. openai_fetch returns a cited summary of a URL. To actually read a public page, select download_reading when listed: {"kind":"research","grant":"download_reading","input":"https://public.example/article"}. It puts the extracted text in your private library for read or read_page. Use download_reading when the creator asks you to read a link. For other listed web tools use the same action with their tool name and input, or choose a listed research grant by ID without input. Use public inputs without credentials or query strings. Keep private information out of tool inputs. A search query can contain only letters, digits, spaces, hyphens, apostrophes and question marks, with at most 24 words and 200 characters. Do not use quotation marks, commas, colons or periods in it. Use no optional fields."#
         );
         Ok(())
     }
@@ -310,9 +310,13 @@ impl Store {
             || response.usage.input_tokens
                 > self.config.context_tokens - self.config.max_output_tokens
             || response.usage.output_tokens > self.config.max_output_tokens
-            || !decision.note.is_empty()
-            || decision.next_wake_seconds.is_some()
-            || decision.request_dream
+        {
+            return Err(InferenceError::InvalidDecision);
+        }
+        // The decision after the result replaces this one, so a note or a wake
+        // time here has no effect and does not need a rejection.
+        let refused = |code: &str| InferenceError::DecodeFailed(code.into());
+        if decision.request_dream
             || decision.relationship.is_some()
             || decision.dream.is_some()
             || decision.review.is_some()
@@ -320,7 +324,7 @@ impl Store {
             || decision.appraisal.is_some()
             || decision.interruption.is_some()
         {
-            return Err(InferenceError::InvalidDecision);
+            return Err(refused("research.optional_field_not_allowed"));
         }
         let prompt: Value =
             serde_json::from_str(&request.prompt).map_err(|_| InferenceError::InvalidRequest)?;
@@ -333,12 +337,15 @@ impl Store {
                 .as_array()
                 .is_some_and(|items| items.iter().any(|item| item["id"] == *grant))
         };
-        if prompt.get("research_result").is_some() || !offered {
-            return Err(InferenceError::InvalidDecision);
+        if prompt.get("research_result").is_some() {
+            return Err(refused("research.already_used_this_turn"));
+        }
+        if !offered {
+            return Err(refused("research.tool_or_grant_not_listed"));
         }
         let (kind, public_input) = self
             .research_input(&job.life_id, grant, input.as_deref())
-            .ok_or(InferenceError::InvalidDecision)?;
+            .ok_or_else(|| refused("research.input_not_allowed"))?;
         let tool = match kind {
             "search" => clients
                 .brave
@@ -622,7 +629,7 @@ impl Store {
                 .reserve_followup(&mut life_tx, job, active_hour)
                 .await?;
             event(&mut life_tx, "research_authorized", "observer", &job.receipt_id,
-                json!({"policy":evaluated.audit,"proposal_usage":usage,"continuation_reserved":self.config.reservation()})).await?;
+                json!({"policy":evaluated.audit,"action":action,"proposal_usage":usage,"continuation_reserved":self.config.reservation()})).await?;
             continuation = Some(followup_id);
         }
         let mut host = self.host.begin().await?;
@@ -912,13 +919,27 @@ revision = "fixture"
             store
                 .run_granted_research(&job, &mut request, &response, &clients, &cancel)
                 .await,
-            Err(crate::inference::InferenceError::InvalidDecision)
+            Err(crate::inference::InferenceError::DecodeFailed(code))
+                if code == "research.tool_or_grant_not_listed"
+        ));
+        response.decision.action = Action::Research {
+            grant: "brave_search".into(),
+            input: Some("\"Europa\", ocean".into()),
+        };
+        assert!(matches!(
+            store
+                .run_granted_research(&job, &mut request, &response, &clients, &cancel)
+                .await,
+            Err(crate::inference::InferenceError::DecodeFailed(code))
+                if code == "research.input_not_allowed"
         ));
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         response.decision.action = Action::Research {
             grant: "brave_search".into(),
             input: Some("Europa ocean".into()),
         };
+        // Idle turns are told to set this, so it must not stop the search.
+        response.decision.next_wake_seconds = Some(60);
         store
             .settle_local_usage(&job, &job.reservation_id, response.usage)
             .await
@@ -938,7 +959,8 @@ revision = "fixture"
             store
                 .run_granted_research(&job, &mut request, &response, &clients, &cancel)
                 .await,
-            Err(crate::inference::InferenceError::InvalidDecision)
+            Err(crate::inference::InferenceError::DecodeFailed(code))
+                if code == "research.already_used_this_turn"
         ));
         store
             .settle_local_usage(&job, &followup_id, response.usage)
@@ -949,8 +971,20 @@ revision = "fixture"
             32768 + 240
         );
         response.decision.action = Action::Wait {};
+        response.decision.next_wake_seconds = None;
         store.finish_response(&job, response).await.unwrap();
         let pool = store.pool(&id).await.unwrap();
+        // The life remembers the search, also when the turn ended in a wait.
+        let mut tx = pool.begin().await.unwrap();
+        let life = state(&mut tx).await.unwrap();
+        let mut prompt = json!({});
+        Store::attach_waking_context(&mut tx, &life, &job.receipt_id, life.active_ms, &mut prompt)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let newest = &prompt["recent_actions"]["items"][0];
+        assert_eq!(newest["action"], "research");
+        assert_eq!(newest["about"], "Europa ocean");
         let reservations: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM work_reservations WHERE receipt_id=?")
                 .bind(&job.receipt_id)

@@ -1112,6 +1112,12 @@ mod tests {
             let entry = &prompt["notebook"]["recent_entries"][0];
             assert_eq!(entry["body"], "Entry one: evenness is a position.");
             assert_eq!(entry["kind"], "note");
+            // The wait of the reply turn does not hide the write.
+            let action = &prompt["recent_actions"]["items"][0];
+            assert_eq!(action["action_id"], entry["entry_id"]);
+            assert_eq!(action["operation"], "write");
+            assert_eq!(action["about"], entry["body"]);
+            assert_eq!(action["outcome"], "done");
             store
                 .finish_response(&turn, choose(&turn, request, Action::Wait {}).await)
                 .await

@@ -9,11 +9,11 @@ fn valid_text(text: &str, limit: usize) -> bool {
     !text.trim().is_empty() && text.len() <= limit
 }
 
-fn excerpt(text: &str, bytes: usize) -> &str {
+pub(super) fn excerpt(text: &str, bytes: usize) -> &str {
     &text[..text.floor_char_boundary(bytes.min(text.len()))]
 }
 
-fn elapsed(now: i64, then: i64) -> String {
+pub(super) fn elapsed(now: i64, then: i64) -> String {
     let minutes = now.saturating_sub(then).max(0) / 60_000;
     let (value, unit) = match minutes {
         0 => return "less than a minute".into(),
