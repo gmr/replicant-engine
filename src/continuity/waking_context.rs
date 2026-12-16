@@ -97,7 +97,8 @@ impl Store {
                 let about = match action["kind"].as_str().unwrap_or_default() {
                     "notebook" if operation["kind"] != "margin_note" => text(&operation["body"])
                         .or_else(|| text(&operation["query"]))
-                        .or_else(|| text(&operation["resolution"])),
+                        .or_else(|| text(&operation["resolution"]))
+                        .or_else(|| text(&operation["entry_id"])),
                     "research" => text(&action["input"]).or_else(|| text(&action["grant"])),
                     "send" | "approach"
                         if action["recipient"] == "creator"

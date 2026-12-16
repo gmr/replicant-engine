@@ -1476,3 +1476,110 @@ async fn reading_assessments_use_a_four_kib_byte_limit_and_report_the_failed_che
         })
     );
 }
+
+#[tokio::test]
+async fn notebook_entries_can_be_listed_revised_and_deleted() {
+    use replicant_engine::policy::NotebookAction;
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("engine.toml"),
+        "life_tokens_per_active_hour=4194304\nhost_tokens_per_wall_hour=4194304\n",
+    )
+    .unwrap();
+    let clock = Arc::new(TestClock::default());
+    let store = Store::with_clock(dir.path(), clock.clone()).await.unwrap();
+    let id = create(&store, "notebook").await;
+    let mut ids = Vec::new();
+    for index in 0..21 {
+        clock.advance(Duration::from_secs(1));
+        let job = wake_for(&store, &id, &format!("write-{index}")).await;
+        let body = format!("Entry number {index}.");
+        let write = notebook(NotebookAction::Write { body });
+        store
+            .finish_response(&job, response(&job, write))
+            .await
+            .unwrap();
+        ids.push(job.receipt_id);
+    }
+    let list = |page| notebook(NotebookAction::List { page });
+    let job = wake_for(&store, &id, "list").await;
+    store
+        .finish_response(&job, response(&job, list(None)))
+        .await
+        .unwrap();
+    let job = store.claim().await.unwrap().unwrap();
+    let view = reading_prompt(&store, &job).await;
+    let result = &view["notebook"]["search_result"];
+    assert_eq!(result["items"].as_array().unwrap().len(), 20);
+    assert_eq!(result["items"][0]["entry_id"], ids[20]);
+    assert_eq!(result["next_page"], 2);
+    store
+        .finish_response(&job, response(&job, list(Some(2))))
+        .await
+        .unwrap();
+    let job = store.claim().await.unwrap().unwrap();
+    let view = reading_prompt(&store, &job).await;
+    let result = &view["notebook"]["search_result"];
+    assert_eq!(result["items"].as_array().unwrap().len(), 1);
+    assert_eq!(result["items"][0]["entry_id"], ids[0]);
+    assert!(result["next_page"].is_null());
+
+    let revise = notebook(NotebookAction::Revise {
+        entry_id: ids[20].clone(),
+        body: "The better text.".into(),
+    });
+    store
+        .finish_response(&job, response(&job, revise))
+        .await
+        .unwrap();
+    let delete = notebook(NotebookAction::Delete {
+        entry_id: ids[19].clone(),
+    });
+    let job = wake_for(&store, &id, "delete").await;
+    store
+        .finish_response(&job, response(&job, delete.clone()))
+        .await
+        .unwrap();
+    // A second delete finds no entry. It is held and does not fail the turn.
+    let job = wake_for(&store, &id, "delete-again").await;
+    store
+        .finish_response(&job, response(&job, delete))
+        .await
+        .unwrap();
+    let job = wake_for(&store, &id, "look").await;
+    let view = reading_prompt(&store, &job).await;
+    let recent = view["notebook"]["recent_entries"].as_array().unwrap();
+    assert_eq!(recent[0]["body"], "The better text.");
+    assert_eq!(recent[1]["entry_id"], ids[18]);
+    let actions = &view["recent_actions"]["items"];
+    assert_eq!(actions[0]["outcome"], "not_allowed");
+    assert!(actions[0]["reason"].as_str().unwrap().contains("the ID"));
+    assert_eq!(actions[1]["outcome"], "done");
+    assert_eq!(actions[1]["about"], ids[19]);
+    store.close().await;
+
+    // The earlier text and the deleted entry stay in the database.
+    let path = dir.path().join("lives").join(&id).join("life.sqlite");
+    let pool = sqlx::SqlitePool::connect(&format!("sqlite:{}", path.display()))
+        .await
+        .unwrap();
+    let kept: Vec<(String, String)> =
+        sqlx::query_as("SELECT change, body FROM notebook_history ORDER BY rowid")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        kept,
+        [
+            ("revised".into(), "Entry number 20.".into()),
+            ("deleted".into(), "Entry number 19.".into())
+        ]
+    );
+    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM notebook_entries")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 21);
+    pool.close().await;
+}

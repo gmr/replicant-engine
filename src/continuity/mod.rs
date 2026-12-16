@@ -120,27 +120,32 @@ fn hold_reason(action: &Action, life: &Life) -> Option<String> {
                 NotebookAction::Write { body }
                 | NotebookAction::MarginNote { body, .. }
                 | NotebookAction::OpenQuestion { body }
+                | NotebookAction::Revise { body, .. }
                 | NotebookAction::SetCommitment { body, .. }
                 | NotebookAction::ReviseCommitment { body, .. }
                 | NotebookAction::ResolveQuestion {
                     resolution: body, ..
                 },
-        } => body,
+        } => body.as_str(),
         Action::Send { recipient, .. } | Action::Approach { recipient, .. }
             if recipient == "creator" || recipient == &life.creator_id =>
         {
             return Some("Your creator did not get this message. A message can have at most 4096 bytes and cannot be sent while a mute or block is active.".into());
         }
+        Action::Notebook { .. } => "",
         _ => return None,
     };
-    (text.len() > MAX_NOTE_BYTES).then(|| {
-        format!(
-            "The text was too long: {} bytes, and the limit is {MAX_NOTE_BYTES}. It was not saved. Write it shorter or in parts.",
-            text.len()
-        )
-    })
+    if text.len() <= MAX_NOTE_BYTES {
+        return matches!(action, Action::Notebook { .. }).then(|| {
+            "The text was empty, or the ID is not one you can use here. Use revise and delete only with notes, margin notes and questions.".into()
+        });
+    }
+    Some(format!(
+        "The text was too long: {} bytes, and the limit is {MAX_NOTE_BYTES}. It was not saved. Write it shorter or in parts.",
+        text.len()
+    ))
 }
-const LIFE_SCHEMA_VERSION: i64 = 36;
+const LIFE_SCHEMA_VERSION: i64 = 37;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

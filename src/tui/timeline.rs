@@ -182,6 +182,7 @@ impl TimelineEntry {
                 | "sleep_started"
                 | "dream_recorded"
                 | "notebook_entry_written"
+                | "notebook_entry_changed"
                 | "notebook_question_resolved"
                 | "research_authorized" => "Replicant",
                 _ => "Engine",
@@ -273,6 +274,7 @@ impl TimelineEntry {
             "goal_created" => ("Set a goal".into(), text("intention").into()),
             "goal_abandoned" => ("Abandoned goal".into(), text("reason").into()),
             "notebook_entry_written" => ("Notebook".into(), label(text("kind"))),
+            "notebook_entry_changed" => ("Notebook".into(), label(text("change"))),
             "notebook_question_resolved" => ("Resolved question".into(), String::new()),
             "conversation_memory_reviewed" => (
                 "Reviewed conversation".into(),

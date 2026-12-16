@@ -554,4 +554,17 @@ CREATE TABLE IF NOT EXISTS commitment_agenda (
     priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('high', 'normal', 'low')),
     attended_active_ms INTEGER
 );
-PRAGMA user_version = 36;
+-- Earlier text of revised entries, and deletions. A deleted entry keeps its row
+-- and text, so removing its 'deleted' row here restores it.
+CREATE TABLE IF NOT EXISTS notebook_history (
+    decision_id TEXT PRIMARY KEY REFERENCES inbox(receipt_id),
+    entry_id TEXT NOT NULL REFERENCES notebook_entries(entry_id),
+    change TEXT NOT NULL CHECK (change IN ('revised', 'deleted')),
+    body TEXT NOT NULL,
+    active_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS notebook_history_entry ON notebook_history(entry_id);
+CREATE VIEW IF NOT EXISTS live_notebook AS
+    SELECT n.rowid AS rowid, n.* FROM notebook_entries n
+    WHERE NOT EXISTS (SELECT 1 FROM notebook_history h WHERE h.entry_id=n.entry_id AND h.change='deleted');
+PRAGMA user_version = 37;

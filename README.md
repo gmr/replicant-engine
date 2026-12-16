@@ -198,7 +198,9 @@ lookup, independent of ordinary memory decay. Revoking a work removes its
 source-linked entries from recall.
 
 Reading assessments can store up to 4 KiB of UTF-8 text. Opening an assessment
-in the notebook shows the full saved text. A provisional assessment can be
+in the notebook shows the full saved text. A replicant can also list all entries, and
+revise or delete its own notes, margin notes and questions. Earlier text and
+deleted entries stay in the `notebook_history` and `notebook_entries` tables. A provisional assessment can be
 revised after another encounter with the same work. The superseded text stays searchable in the notebook. A replicant
 can keep a question open across wakes and restarts, then record its resolution.
 Waking context includes the time since reading and creator contact, measured

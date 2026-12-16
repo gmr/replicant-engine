@@ -106,6 +106,18 @@ pub enum NotebookAction {
     Open {
         entry_id: String,
     },
+    /// All entries, newest first. Omitted page means the first one.
+    List {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page: Option<u32>,
+    },
+    Revise {
+        entry_id: String,
+        body: String,
+    },
+    Delete {
+        entry_id: String,
+    },
     OpenQuestion {
         body: String,
     },

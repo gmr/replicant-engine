@@ -3,6 +3,7 @@ use super::*;
 use crate::policy::{MAX_NOTE_BYTES as NOTE_BYTES, NotebookAction};
 
 const SEARCH_BYTES: usize = 256;
+const LIST_PAGE: i64 = 20;
 
 fn valid_text(text: &str, limit: usize) -> bool {
     !text.trim().is_empty() && text.len() <= limit
@@ -62,6 +63,13 @@ impl Store {
             NotebookAction::Open { entry_id } => {
                 Ok(Uuid::parse_str(entry_id).is_ok().then(Vec::new))
             }
+            NotebookAction::List { page } => Ok((*page != Some(0)).then(Vec::new)),
+            NotebookAction::Revise { entry_id, body } => Ok((valid_text(body, NOTE_BYTES)
+                && Self::entry_editable(tx, entry_id).await?)
+                .then(Vec::new)),
+            NotebookAction::Delete { entry_id } => {
+                Ok(Self::entry_editable(tx, entry_id).await?.then(Vec::new))
+            }
             NotebookAction::MarginNote { encounter_id, body } => {
                 let available: bool = sqlx::query_scalar(
                     "SELECT EXISTS(SELECT 1 FROM encounters JOIN works USING (work_id, revision)
@@ -77,7 +85,7 @@ impl Store {
                 resolution,
             } => {
                 let open: bool = sqlx::query_scalar(
-                    "SELECT EXISTS(SELECT 1 FROM notebook_entries
+                    "SELECT EXISTS(SELECT 1 FROM live_notebook
                      WHERE entry_id=? AND kind='question' AND resolution IS NULL)",
                 )
                 .bind(entry_id)
@@ -86,6 +94,58 @@ impl Store {
                 Ok((open && valid_text(resolution, NOTE_BYTES)).then(Vec::new))
             }
         }
+    }
+
+    /// Notes, margin notes and questions. A margin note follows its work's grant.
+    async fn entry_editable(tx: &mut Transaction<'_, Sqlite>, id: &str) -> Result<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM live_notebook n LEFT JOIN encounters e USING (encounter_id)
+             LEFT JOIN works w USING (work_id, revision)
+             WHERE n.entry_id=? AND (n.encounter_id IS NULL OR w.granted=1))",
+        )
+        .bind(id)
+        .fetch_one(&mut **tx)
+        .await?)
+    }
+
+    /// Keep the current text in the history, then replace it or hide the entry.
+    async fn change_entry(
+        tx: &mut Transaction<'_, Sqlite>,
+        life: &Life,
+        receipt: &str,
+        entry_id: &str,
+        body: Option<&str>,
+    ) -> Result<()> {
+        let change = if body.is_some() { "revised" } else { "deleted" };
+        let rows = sqlx::query(
+            "INSERT INTO notebook_history (decision_id, entry_id, change, body, active_ms)
+             SELECT ?, entry_id, ?, body, ? FROM live_notebook WHERE entry_id=?",
+        )
+        .bind(receipt)
+        .bind(change)
+        .bind(life.active_ms)
+        .bind(entry_id)
+        .execute(&mut **tx)
+        .await?
+        .rows_affected();
+        if rows != 1 {
+            return Err(Error::Stale);
+        }
+        if let Some(body) = body {
+            sqlx::query("UPDATE notebook_entries SET body=? WHERE entry_id=?")
+                .bind(body)
+                .bind(entry_id)
+                .execute(&mut **tx)
+                .await?;
+        }
+        event(
+            tx,
+            "notebook_entry_changed",
+            "observer",
+            receipt,
+            json!({"entry_id":entry_id,"change":change}),
+        )
+        .await
     }
 
     async fn commitment_open(tx: &mut Transaction<'_, Sqlite>, id: &str) -> Result<bool> {
@@ -305,7 +365,15 @@ impl Store {
             NotebookAction::MarginNote { encounter_id, body } => {
                 ("margin_note", body, Some(encounter_id))
             }
-            NotebookAction::Search { .. } | NotebookAction::Open { .. } => {
+            NotebookAction::Revise { entry_id, body } => {
+                return Self::change_entry(tx, life, receipt, entry_id, Some(body)).await;
+            }
+            NotebookAction::Delete { entry_id } => {
+                return Self::change_entry(tx, life, receipt, entry_id, None).await;
+            }
+            NotebookAction::Search { .. }
+            | NotebookAction::Open { .. }
+            | NotebookAction::List { .. } => {
                 return Self::observe_effect(tx, &life.id, receipt).await;
             }
             NotebookAction::ResolveQuestion {
@@ -369,7 +437,7 @@ impl Store {
         page: i64,
     ) -> Result<Vec<Value>> {
         let rows: Vec<(String, String)> = sqlx::query_as(
-            "SELECT n.entry_id, n.body FROM notebook_entries n
+            "SELECT n.entry_id, n.body FROM live_notebook n
              JOIN encounters e USING (encounter_id) JOIN works w USING (work_id, revision)
              LEFT JOIN encounter_pages p USING (encounter_id)
              WHERE w.work_id=? AND w.revision=? AND w.granted=1 AND COALESCE(p.page,1)=?
@@ -388,8 +456,10 @@ impl Store {
 
     async fn search_notebook(
         tx: &mut Transaction<'_, Sqlite>,
+        now: i64,
         query: &str,
         entry: Option<&str>,
+        page: Option<u32>,
     ) -> Result<Vec<Value>> {
         let rows = sqlx::query(
             "WITH entries AS (
@@ -398,7 +468,7 @@ impl Store {
                      CASE WHEN n.resolution IS NOT NULL THEN 'resolved'
                           WHEN n.kind='question' THEN 'unresolved' END AS status, n.resolution,
                      NULL AS provisional, NULL AS revises
-              FROM notebook_entries n LEFT JOIN encounters e USING (encounter_id)
+              FROM live_notebook n LEFT JOIN encounters e USING (encounter_id)
               LEFT JOIN works w USING (work_id, revision) LEFT JOIN encounter_pages p USING (encounter_id)
               WHERE n.encounter_id IS NULL OR w.granted=1
               UNION ALL
@@ -423,11 +493,14 @@ impl Store {
                         COALESCE(status,'') || ' ' || COALESCE(resolution,'')), value)>0) AS matches
                 FROM entries
              )
-             SELECT * FROM ranked WHERE (?2 IS NULL AND matches>0) OR entry_id=?2
-             ORDER BY matches DESC, active_ms DESC, entry_id LIMIT 8",
+             SELECT * FROM ranked WHERE (?2 IS NULL AND (matches>0 OR ?3 IS NOT NULL)) OR entry_id=?2
+             ORDER BY matches DESC, active_ms DESC, entry_id LIMIT ?4 OFFSET COALESCE(?3, 0)",
         )
         .bind(serde_json::to_string(&terms(query))?)
         .bind(entry)
+        .bind(page.map(|page| i64::from(page - 1) * LIST_PAGE))
+        // One extra row shows that there is a next page.
+        .bind(if page.is_some() { LIST_PAGE + 1 } else { 8 })
         .fetch_all(&mut **tx).await?;
         Ok(rows
             .into_iter()
@@ -438,12 +511,14 @@ impl Store {
                 let body_limit = match (entry, kind.as_str()) {
                     (Some(_), "opinion") => super::reading::MAX_ASSESSMENT_BYTES,
                     (Some(_), _) => NOTE_BYTES,
+                    (None, _) if page.is_some() => 120,
                     (None, _) => 600,
                 };
                 json!({
                     "entry_id": r.get::<String,_>("entry_id"),
                     "kind": kind,
                     "body": excerpt(r.get("body"), body_limit),
+                    "written_ago": elapsed(now, r.get("active_ms")),
                     "status": r.get::<Option<String>,_>("status"),
                     "encounter_id": r.get::<Option<String>,_>("encounter_id"),
                     "title": r.get::<Option<String>,_>("title"),
@@ -463,7 +538,7 @@ impl Store {
         now: i64,
     ) -> Result<Value> {
         let rows: Vec<(String, String, i64)> = sqlx::query_as(
-            "SELECT entry_id, body, active_ms FROM notebook_entries
+            "SELECT entry_id, body, active_ms FROM live_notebook
              WHERE kind='question' AND resolution IS NULL ORDER BY active_ms DESC, rowid DESC LIMIT 6",
         ).fetch_all(&mut **tx).await?;
         let questions: Vec<Value> = rows.into_iter()
@@ -472,7 +547,7 @@ impl Store {
         // Without these, a life does not know that it already wrote an entry
         // and writes the same one again on its next turn.
         let rows: Vec<(String, String, String, i64)> = sqlx::query_as(
-            "SELECT n.entry_id, n.kind, n.body, n.active_ms FROM notebook_entries n
+            "SELECT n.entry_id, n.kind, n.body, n.active_ms FROM live_notebook n
              LEFT JOIN encounters e USING (encounter_id) LEFT JOIN works w USING (work_id, revision)
              WHERE n.kind!='question' AND (n.encounter_id IS NULL OR w.granted=1)
              ORDER BY n.active_ms DESC, n.rowid DESC LIMIT 5",
@@ -489,19 +564,26 @@ impl Store {
             "SELECT json_extract(d.decision,'$.action.operation')
              FROM wake_inputs i JOIN decisions d ON d.decision_id=i.cause_id
              WHERE i.receipt_id=? AND json_extract(d.decision,'$.action.kind')='notebook'
-             AND json_extract(d.decision,'$.action.operation.kind') IN ('search','open')",
+             AND json_extract(d.decision,'$.action.operation.kind') IN ('search','open','list')",
         )
         .bind(receipt)
         .fetch_optional(&mut **tx)
         .await?;
         let result = match lookup.as_deref().map(serde_json::from_str).transpose()? {
             Some(NotebookAction::Search { query }) => {
-                let items = Self::search_notebook(tx, &query, None).await?;
+                let items = Self::search_notebook(tx, now, &query, None, None).await?;
                 Some(json!({"query":query,"items":items}))
             }
             Some(NotebookAction::Open { entry_id }) => {
-                let items = Self::search_notebook(tx, "", Some(&entry_id)).await?;
+                let items = Self::search_notebook(tx, now, "", Some(&entry_id), None).await?;
                 Some(json!({"entry_id":entry_id,"items":items}))
+            }
+            Some(NotebookAction::List { page }) => {
+                let page = page.unwrap_or(1).max(1);
+                let mut items = Self::search_notebook(tx, now, "", None, Some(page)).await?;
+                let next = (items.len() > LIST_PAGE as usize).then(|| page + 1);
+                items.truncate(LIST_PAGE as usize);
+                Some(json!({"page":page,"next_page":next,"items":items}))
             }
             _ => None,
         };
