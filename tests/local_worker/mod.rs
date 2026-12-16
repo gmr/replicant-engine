@@ -40,7 +40,7 @@ for line in sys.stdin:
     if mode=='unknown-field':out['decision']['PRIVATE_KEY']=1
     if mode.startswith('raw-'):
         with open(marker + '.capture', 'a') as f: f.write(str(r.get('capture_rejected')) + '\n')
-        text={'raw-fence':'```json\n{"action":{"kind":"wait"}}\n```','raw-trailing':'{"action":{"kind":"wait"}} I chose to wait.','raw-huge':'Y'*50000,'raw-unasked':'PRIVATE_RAW'}[mode]
+        text={'raw-fence':'```json\n{"action":{"kind":"wait"}}\n```','raw-trailing':'{"action":{"kind":"wait"}} I chose to wait.','raw-huge':'Y'*50000,'raw-unasked':'PRIVATE_RAW','raw-brace':'{"action":{"kind":"wait","note":"","next_wake_seconds":5}'}[mode]
         out.update(decision=None,error='invalid_decision',decode_reason='not_json')
         if r.get('capture_rejected') or mode=='raw-unasked':
             out['raw_output']={'text':text,'truncated':False}
@@ -229,6 +229,26 @@ async fn raw_output_is_requested_and_returned_only_with_capture() {
         assert_eq!(asked, "True\nNone\n", "{mode}");
         p.shutdown().await;
     }
+    // A missing last brace is repaired, and a wrong shape keeps its output.
+    let (_dir, p, _marker) = setup("raw-brace");
+    let (result, captured) = p
+        .generate_attempt(request("a", "PROMPT"), CancellationToken::new(), true)
+        .await;
+    assert_eq!(result.unwrap().0.decision.next_wake_seconds, Some(5));
+    assert!(captured.is_none());
+    p.shutdown().await;
+    let (_dir, p, _marker) = setup("unknown-field");
+    let (result, captured) = p
+        .generate_attempt(request("a", "PROMPT"), CancellationToken::new(), true)
+        .await;
+    assert_eq!(
+        result.err(),
+        Some(InferenceError::DecodeFailed(
+            "unknown_field:decision".into()
+        ))
+    );
+    assert!(captured.unwrap().answer.text().contains("PRIVATE_KEY"));
+    p.shutdown().await;
     // A worker that sends raw text unasked breaks the protocol.
     let (_dir, p, _marker) = setup("raw-unasked");
     let (result, captured) = p

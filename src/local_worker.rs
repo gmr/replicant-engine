@@ -1,8 +1,8 @@
 //! Private, bounded JSON-line transport for a reviewed local inference worker.
 //! This module never dispatches model actions or persists prompts/worker output.
 use crate::inference::{
-    Attempt, Capabilities, Decision, InferenceError, Profile, Provider, ReasoningSegment,
-    RejectedOutput, Request, Response, Usage,
+    Attempt, Capabilities, InferenceError, Profile, Provider, ReasoningSegment, RejectedOutput,
+    Request, Response, Usage,
 };
 use crate::private_worker::JsonWorker;
 use serde::{Deserialize, Serialize};
@@ -118,7 +118,7 @@ impl LocalWorkerProvider {
         };
         self.worker
             .exchange(bytes, MAX_RESPONSE_BYTES, |result| {
-                let reply: WireResponse =
+                let mut reply: WireResponse =
                     serde_json::from_slice(result).map_err(|_| InferenceError::InvalidDecision)?;
                 if reply.protocol != 1
                     || reply.request_id != id
@@ -133,6 +133,14 @@ impl LocalWorkerProvider {
                     && (!capture || reply.error.as_deref() != Some("invalid_decision"))
                 {
                     return Err(InferenceError::InvalidDecision);
+                }
+                // The worker parses strictly. Repair a missing last brace here.
+                if reply.decode_reason.as_deref() == Some("not_json")
+                    && let Some(raw) = reply.raw_output.as_ref().filter(|raw| !raw.truncated)
+                    && let Some(decision) = crate::inference::close_object(&raw.text)
+                {
+                    reply.decision = decision;
+                    reply.error = None;
                 }
                 if let Some(error) = reply.error {
                     if let Some(answer) = reply.raw_output {
@@ -169,11 +177,11 @@ impl LocalWorkerProvider {
                 {
                     return Err(InferenceError::Budget);
                 }
-                let decision_text = reply.decision.to_string();
-                if decision_text.contains("<think>") || decision_text.contains("</think>") {
-                    return Err(InferenceError::DecodeFailed("think_tag".into()));
-                }
-                let decision: Decision = crate::inference::decision_from_value(reply.decision)?;
+                let decision = crate::inference::decode_answer(
+                    &reply.decision.to_string(),
+                    reply.reasoning.as_ref(),
+                    capture.then_some(rejected),
+                )?;
                 Ok((
                     Response {
                         life_id: request.life_id,

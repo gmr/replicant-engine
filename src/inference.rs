@@ -426,12 +426,49 @@ pub fn decode_decision(text: &str) -> Result<Decision, InferenceError> {
         Ok(value) => decision_from_value(value),
         Err(error) if error.to_string().starts_with("trailing characters") => fail("trailing_text"),
         Err(_) if text.contains("```") => fail("code_fence"),
-        Err(_) => fail("not_json"),
+        Err(_) => match close_object(text) {
+            Some(value) => decision_from_value(value),
+            None => fail("not_json"),
+        },
+    }
+}
+
+/// Parse an object that is complete except for its last closing brace.
+pub(crate) fn close_object(text: &str) -> Option<serde_json::Value> {
+    serde_json::from_str(&format!("{}}}", strip_code_fence(text))).ok()
+}
+
+/// Models sometimes close a nested action one brace too late, which puts the
+/// top-level fields inside `action`. No action has a field with these names.
+/// Move each one back; a field that is already at the top level wins.
+fn lift_top_level_fields(value: &mut serde_json::Value) {
+    let Some(decision) = value.as_object_mut() else {
+        return;
+    };
+    for key in [
+        "note",
+        "next_wake_seconds",
+        "relationship",
+        "request_dream",
+        "dream",
+        "review",
+        "goal",
+        "interruption",
+        "appraisal",
+    ] {
+        let moved = decision
+            .get_mut("action")
+            .and_then(|action| action.as_object_mut())
+            .and_then(|action| action.remove(key));
+        if let Some(moved) = moved {
+            decision.entry(key).or_insert(moved);
+        }
     }
 }
 
 /// Decode a JSON value into a decision, naming the failing schema path.
 pub fn decision_from_value(mut value: serde_json::Value) -> Result<Decision, InferenceError> {
+    lift_top_level_fields(&mut value);
     let decode = |value: &serde_json::Value| {
         serde_path_to_error::deserialize::<_, Decision>(value)
             .map_err(|error| schema_reason(&error))
@@ -797,6 +834,28 @@ mod tests {
             Err(InferenceError::DecodeFailed(code)) => code,
             other => panic!("{:?}", other.map(|_| ())),
         }
+    }
+
+    #[test]
+    fn a_misplaced_action_brace_is_repaired() {
+        let open = r#"{"action":{"kind":"notebook","operation":{"kind":"write","body":"x"},"note":"","next_wake_seconds":7}"#;
+        for text in [open.to_owned(), format!("{open}\n}}")] {
+            let decision = decode_decision(&text).unwrap();
+            assert!(matches!(decision.action, Action::Notebook { .. }));
+            assert_eq!(decision.next_wake_seconds, Some(7));
+        }
+        // The top-level value wins over a copy inside the action.
+        let copy = r#"{"action":{"kind":"wait","next_wake_seconds":9},"note":"","next_wake_seconds":null}"#;
+        assert_eq!(decode_decision(copy).unwrap().next_wake_seconds, None);
+        // A moved note obeys the same rule, and a cut-off answer still fails.
+        assert_eq!(
+            code(r#"{"action":{"kind":"wait","note":"SECRET","next_wake_seconds":null}}"#),
+            "note_not_empty"
+        );
+        assert_eq!(
+            code(r#"{"action":{"kind":"notebook","operation":{"kind":"write","body":"x"#),
+            "not_json"
+        );
     }
 
     #[test]
