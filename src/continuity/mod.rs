@@ -129,7 +129,7 @@ fn hold_reason(action: &Action, life: &Life) -> Option<String> {
         Action::Send { recipient, .. } | Action::Approach { recipient, .. }
             if recipient == "creator" || recipient == &life.creator_id =>
         {
-            return Some("You can send to your creator only while you answer their message, or use approach when creator_contact_opportunity is supplied. Your creator did not get this message.".into());
+            return Some("Your creator did not get this message. A message can have at most 4096 bytes and cannot be sent while a mute or block is active.".into());
         }
         _ => return None,
     };
@@ -1187,6 +1187,13 @@ impl Store {
                 .await?;
             Self::attach_waking_context(&mut tx, &life, &job.receipt_id, active_now, &mut prompt)
                 .await?;
+            if self.creator_chat_enabled()
+                && Self::creator_contact_available(&mut tx, &life).await?
+            {
+                prompt["creator_contact"] = json!(
+                    "You can message your creator on this turn with send and creator_id, without waiting for them to write first. There is no limit on how often. Check recent_actions first, so that you do not send the same thing twice."
+                );
+            }
             if let Some(focus) = Self::agenda_focus(&mut tx, &job.receipt_id).await? {
                 prompt["agenda_focus"] = focus;
             }
@@ -1725,9 +1732,10 @@ impl Store {
         {
             return Err(Error::Invalid);
         }
-        let proactive_reply = self
-            .creator_approach_allowed(&mut tx, &life, &job.receipt_id, &proposal.action)
-            .await?;
+        let proactive_reply = !creator_chat
+            && self
+                .creator_approach_allowed(&mut tx, &life, &proposal.action)
+                .await?;
         if Self::creator_approach_turn(&mut tx, &job.receipt_id).await?
             && (response.decision.relationship.is_some()
                 || response.decision.goal.is_some()

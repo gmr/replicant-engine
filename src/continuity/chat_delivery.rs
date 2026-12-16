@@ -1158,7 +1158,8 @@ mod tests {
         for (action, outcome, reason) in [
             (write(8192), "done", None),
             (write(8193), "not_allowed", Some("8193 bytes")),
-            (reply("Goodnight."), "not_allowed", Some("did not get")),
+            (reply("Goodnight."), "done", None),
+            (reply(&"g".repeat(4097)), "not_allowed", Some("did not get")),
         ] {
             clock.advance(Duration::from_secs(300));
             let turn = store.claim().await.unwrap().unwrap();

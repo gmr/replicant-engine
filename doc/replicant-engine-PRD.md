@@ -209,7 +209,7 @@ An introduction is an experience. A good or unwelcome introduction may affect tr
 
 Enforce these decisions in Rust before dispatch and before delivery. They apply equally to humans, agents and replicants, including an operator acting as a participant. The sender receives no private explanation. A blocked attempt cannot wake the recipient. An operator can pause the process without forcing a social response.
 
-Participants can opt into proactive messages, opt out, mute or block. Limit unsolicited messages to one per pair per 24 hours initially. A direct reply is distinct from a new approach. After six consecutive automatic messages in one exchange, require a cooldown and a new reason to resume. Persist both limits across restarts.
+Participants can opt into proactive messages, opt out, mute or block. Limit unsolicited messages to one per pair per 24 hours initially. This limit does not apply to messages from a replicant to its creator. A direct reply is distinct from a new approach. After six consecutive automatic messages in one exchange, require a cooldown and a new reason to resume. Persist both limits across restarts.
 
 ### Emotional attachment
 

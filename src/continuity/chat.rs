@@ -67,7 +67,7 @@ impl Store {
                 .any(|allowed| allowed == id)
     }
 
-    async fn creator_contact_available(
+    pub(super) async fn creator_contact_available(
         tx: &mut Transaction<'_, Sqlite>,
         life: &Life,
     ) -> Result<bool> {
@@ -150,37 +150,27 @@ impl Store {
         Ok(true)
     }
 
+    /// A message that the life starts itself. It can always do this on a waking
+    /// turn of its own, as often as it wants. Only a mute or block stops it.
     pub(super) async fn creator_approach_allowed(
         &self,
         tx: &mut Transaction<'_, Sqlite>,
         life: &Life,
-        receipt: &str,
         action: &Action,
     ) -> Result<bool> {
-        let Action::Approach {
-            recipient,
-            body,
-            reason,
-        } = action
-        else {
-            return Ok(false);
+        let (recipient, body) = match action {
+            Action::Send { recipient, body } => (recipient, body),
+            Action::Approach {
+                recipient,
+                body,
+                reason,
+            } if valid_chat_body(reason) && reason.len() <= 512 => (recipient, body),
+            _ => return Ok(false),
         };
-        if recipient != &life.creator_id
-            || !valid_chat_body(body)
-            || !valid_chat_body(reason)
-            || reason.len() > 512
-            || !self.creator_approach_enabled(&life.id)
-            || !Self::creator_contact_available(tx, life).await?
-            || !Self::creator_approach_turn(tx, receipt).await?
-        {
-            return Ok(false);
-        }
-        let last: Option<i64> = sqlx::query_scalar(
-            "SELECT MAX(active_ms) FROM events WHERE event_kind = 'creator_approached'",
-        )
-        .fetch_one(&mut **tx)
-        .await?;
-        Ok(last.is_none_or(|at| life.active_ms.saturating_sub(at) >= CONTACT_INTERVAL_MS))
+        Ok(recipient == &life.creator_id
+            && valid_chat_body(body)
+            && self.creator_chat_enabled()
+            && Self::creator_contact_available(tx, life).await?)
     }
 }
 
@@ -315,6 +305,30 @@ mod tests {
                 .contains("I want to share a reading interest.")
         );
         assert!(store.claim().await.unwrap().is_none());
+        // Idle turns can also message the creator, as often as the life wants.
+        for body in ["I'm here, I need time.", "I'm back."] {
+            clock.advance(Duration::from_secs(300));
+            let idle = store.claim().await.unwrap().unwrap();
+            let prompt: Value =
+                serde_json::from_str(&store.inference_request(&idle).await.unwrap().prompt)
+                    .unwrap();
+            assert_eq!(prompt["wake"]["kind"], "idle");
+            assert!(prompt["creator_contact"].is_string());
+            let send = Action::Send {
+                recipient: owner.actor_id.clone(),
+                body: body.into(),
+            };
+            store
+                .finish_response(&idle, response(&idle, send))
+                .await
+                .unwrap();
+            let events = store.events(&owner, &life.id, 0).await.unwrap();
+            assert!(
+                events
+                    .iter()
+                    .any(|event| event.kind == "message" && event.payload["body"] == body)
+            );
+        }
         store
             .transition(&owner, &life.id, "pause", "paused")
             .await
