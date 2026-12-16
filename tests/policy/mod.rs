@@ -194,7 +194,7 @@ fn reflections_require_bounded_text_and_distinct_accessible_sources() {
         (vec![], "text".into()),
         (vec!["observed-1".into(); 2], "text".into()),
         (vec!["observed-1".into()], " ".into()),
-        (vec!["observed-1".into()], "x".repeat(2049)),
+        (vec!["observed-1".into()], "x".repeat(MAX_NOTE_BYTES + 1)),
         (vec!["foreign".into()], "text".into()),
     ] {
         assert_eq!(

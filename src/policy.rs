@@ -87,6 +87,9 @@ impl Priority {
     }
 }
 
+/// The longest notebook entry or reflection, in UTF-8 bytes.
+pub const MAX_NOTE_BYTES: usize = 8 * 1024;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum NotebookAction {
@@ -405,7 +408,7 @@ fn decide(p: &Proposal, c: &Context) -> (Verdict, Option<u8>, &'static str) {
     }
     if let Action::Reflect { evidence_ids, body } = &p.action
         && (body.trim().is_empty()
-            || body.len() > 2048
+            || body.len() > MAX_NOTE_BYTES
             || evidence_ids.is_empty()
             || evidence_ids.len() > 8
             || evidence_ids.iter().collect::<BTreeSet<_>>().len() != evidence_ids.len())

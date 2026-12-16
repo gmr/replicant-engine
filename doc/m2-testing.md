@@ -175,7 +175,7 @@ visible in both API results and this walkthrough.
 
 ## Authored reflections
 
-A `reflect` decision contains a nonempty `body` of at most 2,048 UTF-8 bytes and
+A `reflect` decision contains a nonempty `body` of at most 8,192 UTF-8 bytes and
 one to eight distinct `evidence_ids`. This slice accepts only completed, currently
 granted, still-recalled encounter IDs belonging to this life. Opinions, other
 reflections, invented IDs and foreign encounters cannot establish independent

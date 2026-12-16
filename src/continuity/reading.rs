@@ -576,7 +576,7 @@ impl Store {
                 .map(|(_, _, sources)| sources)),
             Action::Reflect { evidence_ids, body } => {
                 if body.trim().is_empty()
-                    || body.len() > 2048
+                    || body.len() > policy::MAX_NOTE_BYTES
                     || evidence_ids.is_empty()
                     || evidence_ids.len() > 8
                     || evidence_ids

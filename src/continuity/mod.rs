@@ -110,6 +110,36 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub(crate) fn reject(code: &'static str, field: &'static str) -> Error {
     Error::Rejected(crate::inference::Rejection { code, field })
 }
+/// Why a held action had no effect, in words that the life can act on.
+fn hold_reason(action: &Action, life: &Life) -> Option<String> {
+    use crate::policy::{MAX_NOTE_BYTES, NotebookAction};
+    let text = match action {
+        Action::Reflect { body, .. }
+        | Action::Notebook {
+            operation:
+                NotebookAction::Write { body }
+                | NotebookAction::MarginNote { body, .. }
+                | NotebookAction::OpenQuestion { body }
+                | NotebookAction::SetCommitment { body, .. }
+                | NotebookAction::ReviseCommitment { body, .. }
+                | NotebookAction::ResolveQuestion {
+                    resolution: body, ..
+                },
+        } => body,
+        Action::Send { recipient, .. } | Action::Approach { recipient, .. }
+            if recipient == "creator" || recipient == &life.creator_id =>
+        {
+            return Some("You can send to your creator only while you answer their message, or use approach when creator_contact_opportunity is supplied. Your creator did not get this message.".into());
+        }
+        _ => return None,
+    };
+    (text.len() > MAX_NOTE_BYTES).then(|| {
+        format!(
+            "The text was too long: {} bytes, and the limit is {MAX_NOTE_BYTES}. It was not saved. Write it shorter or in parts.",
+            text.len()
+        )
+    })
+}
 const LIFE_SCHEMA_VERSION: i64 = 36;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -1815,6 +1845,11 @@ impl Store {
         let mut audit = serde_json::to_value(&evaluation.audit)?;
         if let Some(check) = assessment_check {
             audit["assessment_check"] = check;
+        }
+        if !allowed {
+            audit["hold_reason"] = json!(
+                hold_reason(&proposal.action, &life).unwrap_or(evaluation.audit.reason.into())
+            );
         }
         let creator_thread_sequence = if creator_chat {
             Self::complete_creator_burst(&mut tx, &life, job).await?

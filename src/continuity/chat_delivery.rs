@@ -1126,6 +1126,64 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_held_action_tells_the_life_why() {
+        let (_dir, store, clock, id) = fixture(4194304).await;
+        say(&store, &id, "ask", "Hello.").await;
+        let job = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&job).await.unwrap();
+        store
+            .finish_response(&job, choose(&job, request, Action::Wait {}).await)
+            .await
+            .unwrap();
+        // The scripted provider counts bytes as tokens, which an 8 KiB note
+        // exceeds, so this test makes its responses directly.
+        let answer = |job: &Job, action: Action| {
+            let mut decision = fixture_decision(&job.creator_id);
+            decision.action = action;
+            crate::inference::Response {
+                life_id: job.life_id.clone(),
+                epoch: job.epoch as u64,
+                decision,
+                usage: crate::inference::Usage {
+                    input_tokens: 0,
+                    output_tokens: 0,
+                },
+            }
+        };
+        let write = |bytes: usize| Action::Notebook {
+            operation: NotebookAction::Write {
+                body: "n".repeat(bytes),
+            },
+        };
+        for (action, outcome, reason) in [
+            (write(8192), "done", None),
+            (write(8193), "not_allowed", Some("8193 bytes")),
+            (reply("Goodnight."), "not_allowed", Some("did not get")),
+        ] {
+            clock.advance(Duration::from_secs(300));
+            let turn = store.claim().await.unwrap().unwrap();
+            store
+                .finish_response(&turn, answer(&turn, action))
+                .await
+                .unwrap();
+            clock.advance(Duration::from_secs(300));
+            let next = store.claim().await.unwrap().unwrap();
+            let request = store.inference_request(&next).await.unwrap();
+            let prompt: Value = serde_json::from_str(&request.prompt).unwrap();
+            let newest = &prompt["recent_actions"]["items"][0];
+            assert_eq!(newest["outcome"], outcome);
+            match reason {
+                Some(text) => assert!(newest["reason"].as_str().unwrap().contains(text)),
+                None => assert!(newest["reason"].is_null()),
+            }
+            store
+                .finish_response(&next, answer(&next, Action::Wait {}))
+                .await
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
     async fn commitments_survive_restart_and_elapsed_time_and_close_cleanly() {
         let (dir, store, clock, id) = fixture(4194304).await;
         let commitment = say(&store, &id, "commit", "Please tell me when you're blocked.").await;

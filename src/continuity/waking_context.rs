@@ -57,7 +57,7 @@ impl Store {
         let actions = Self::recent_actions(tx, life, now).await?;
         if !actions.is_empty() {
             prompt["recent_actions"] = json!({
-                "instructions": "Your short-term memory of what you did, newest first. Compare it with what you are about to do. If an action is here, you did it. If you cannot see its result, or the same action is here more than once, something is wrong: do not repeat it. Look for the result with notebook open and the action_id, or notebook search. If it is missing, note the problem in your notebook and tell your creator when you next talk. not_allowed means the action had no effect. Research results are kept only if you wrote them down.",
+                "instructions": "Your short-term memory of what you did, newest first. Compare it with what you are about to do. If an action is here, you did it. If you cannot see its result, or the same action is here more than once, something is wrong: do not repeat it. Look for the result with notebook open and the action_id, or notebook search. If it is missing, note the problem in your notebook and tell your creator when you next talk. not_allowed means the action had no effect, and reason says why. Research results are kept only if you wrote them down.",
                 "items": actions,
             });
         }
@@ -71,10 +71,11 @@ impl Store {
         life: &Life,
         now: i64,
     ) -> Result<Vec<Value>> {
-        let rows: Vec<(String, i64, bool, String, Option<String>)> = sqlx::query_as(
-            "SELECT a.cause_id, a.active_ms, a.allowed, a.action, w.title FROM (
+        let rows = sqlx::query(
+            "SELECT a.cause_id, a.active_ms, a.allowed, a.action, w.title, a.reason FROM (
                SELECT e.event_seq, e.cause_id, e.active_ms,
                       COALESCE(json_extract(e.payload,'$.verdict'),'allow')='allow' AS allowed,
+                      json_extract(e.payload,'$.hold_reason') AS reason,
                       CASE WHEN e.event_kind='policy_audit' THEN json_extract(d.decision,'$.action')
                            ELSE json_extract(e.payload,'$.action') END AS action
                FROM events e LEFT JOIN decisions d ON d.decision_id=e.cause_id
@@ -87,8 +88,8 @@ impl Store {
         .fetch_all(&mut **tx)
         .await?;
         rows.into_iter()
-            .map(|(id, at, allowed, action, title)| {
-                let action: Value = serde_json::from_str(&action)?;
+            .map(|row| {
+                let action: Value = serde_json::from_str(&row.get::<String, _>("action"))?;
                 let operation = &action["operation"];
                 let text = |value: &Value| value.as_str().map(str::to_owned);
                 // Text that rests on a work or went to a peer is left out. The
@@ -107,15 +108,16 @@ impl Store {
                     "create" | "revise" if action["inspirations"] == json!([]) => {
                         text(&action["title"])
                     }
-                    _ => title,
+                    _ => row.get("title"),
                 };
                 Ok(json!({
-                    "action_id": id,
+                    "action_id": row.get::<String, _>("cause_id"),
                     "action": action["kind"],
                     "operation": operation["kind"],
                     "about": about.as_deref().map(|text| notebook::excerpt(text, 160)),
-                    "ago": notebook::elapsed(now, at),
-                    "outcome": if allowed { "done" } else { "not_allowed" },
+                    "ago": notebook::elapsed(now, row.get("active_ms")),
+                    "outcome": if row.get("allowed") { "done" } else { "not_allowed" },
+                    "reason": row.get::<Option<String>, _>("reason"),
                 }))
             })
             .collect()

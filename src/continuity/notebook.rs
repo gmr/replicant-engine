@@ -1,8 +1,7 @@
 //! Deliberate private notebook recall and page-anchored notes.
 use super::*;
-use crate::policy::NotebookAction;
+use crate::policy::{MAX_NOTE_BYTES as NOTE_BYTES, NotebookAction};
 
-const NOTE_BYTES: usize = 2048;
 const SEARCH_BYTES: usize = 256;
 
 fn valid_text(text: &str, limit: usize) -> bool {
@@ -506,7 +505,9 @@ impl Store {
             }
             _ => None,
         };
-        Ok(json!({"recent_entries":recent, "open_questions":questions, "search_result":result}))
+        Ok(
+            json!({"entry_limit_bytes":NOTE_BYTES, "recent_entries":recent, "open_questions":questions, "search_result":result}),
+        )
     }
 
     pub(super) async fn elapsed_context(
