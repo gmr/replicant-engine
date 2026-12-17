@@ -326,7 +326,7 @@ and explicit decision records are separate from that channel.
 
 ## Structure
 
-- `AGENT.md`: project guidance for coding agents.
+- `AGENTS.md`: project guidance for coding agents.
 - `src/lib.rs`: library entry point.
 - `src/main.rs`: binary entry point.
 - `src/continuity/`: isolated SQLite stores, credentials, lifecycle fences and private capture.
