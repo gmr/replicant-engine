@@ -1560,3 +1560,59 @@ host_tokens_per_wall_hour=4194304
     }
     assert_eq!(assembled, text);
 }
+
+#[tokio::test]
+async fn shutdown_finishes_the_current_operation_and_starts_no_other() {
+    let (_dir, store, token, _, _, id) = fixture().await;
+    // The fixture provider takes this long, so the operation is in flight.
+    let app = App::new(store.clone(), Duration::from_millis(500));
+    let router = router(app.clone());
+    let scoped = store
+        .issue_credential(&Principal {
+            life_scope: id.clone(),
+            ..owner()
+        })
+        .await
+        .unwrap();
+    let messages = format!("/v1/threads/{id}/messages");
+    let say =
+        |key: &'static str| call(&router, "POST", &messages, &token, key, json!({"body":key}));
+    assert_eq!(say("first").await.0, StatusCode::ACCEPTED);
+    assert_eq!(say("second").await.0, StatusCode::ACCEPTED);
+    let worker = tokio::spawn(app.clone().worker());
+    let stop = async |token: &str| {
+        call(
+            &router,
+            "POST",
+            "/v1/host/shutdown",
+            token,
+            "stop",
+            Value::Null,
+        )
+        .await
+    };
+    let count = async |kind: &str| {
+        let events = store.events(&owner(), &id, 0).await.unwrap();
+        events.iter().filter(|e| e.kind == kind).count()
+    };
+    assert_eq!(stop(&scoped).await.0, StatusCode::FORBIDDEN);
+    while count("work_reserved").await == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let (status, body) = stop(&token).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["status"], "shutting_down");
+    assert_eq!(count("policy_audit").await, 0);
+    assert_eq!(say("third").await.0, StatusCode::SERVICE_UNAVAILABLE);
+    let (status, _) = call(&router, "GET", "/v1/me", &token, "", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    tokio::time::timeout(Duration::from_secs(5), worker)
+        .await
+        .unwrap()
+        .unwrap();
+    // The operation in flight was committed, and no other one started.
+    assert_eq!(count("policy_audit").await, 1);
+    assert_eq!(count("work_reserved").await, 1);
+    assert_eq!(count("inference_failed").await, 0);
+    assert!(app.shutdown.is_cancelled());
+}

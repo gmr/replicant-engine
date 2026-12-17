@@ -41,7 +41,7 @@ scrolling back. Use `timeline all` to start at the beginning and `more` to fetch
 the next bounded history or decision page. `remove` tombstones the selected life immediately;
 it cannot be resumed.
 Escape or `quit` closes the client without stopping the daemon. Ctrl-C stops the
-daemon. The data directory lock prevents a second writer process.
+daemon and interrupts its current operation; `shutdown` lets it finish first. The data directory lock prevents a second writer process.
 
 Every fixture reply says `Scripted provider: I received your message.` This is a
 transport/continuity demonstration, not deliberation. There are no external

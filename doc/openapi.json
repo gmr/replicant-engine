@@ -1065,6 +1065,52 @@
         "description": "Requires a global operator grant (life_scope=*). Read-only totals contain no life IDs or private content. Wall-hour accounting clamps to the last committed reservation time after clock rollback."
       }
     },
+    "/v1/host/shutdown": {
+      "post": {
+        "summary": "Stop the daemon after the current operation",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The shutdown has started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "status",
+                    "active_life_id"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "shutting_down"
+                      ]
+                    },
+                    "active_life_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request/cursor"
+          },
+          "403": {
+            "description": "Missing credential or scope denied"
+          }
+        },
+        "x-roles": [
+          "operator"
+        ],
+        "description": "Requires a global operator grant (life_scope=*). The daemon finishes the current operation, starts no other and then exits. Until it exits, reads and pause work, and all other changes return 503."
+      }
+    },
     "/v1/replicants/{id}/library": {
       "get": {
         "summary": "Inspect granted metadata without reading or waking",

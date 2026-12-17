@@ -72,7 +72,11 @@ just tui
 Run `just initialize` once to create `data/engine` and `data/operator.token`;
 it refuses to overwrite an existing token. Custom paths can be supplied with
 `just initialize <data-dir> <token-file>`.
-`just daemon` stays in the foreground until Ctrl-C.
+`just daemon` stays in the foreground until Ctrl-C, which interrupts the current
+operation. To let that operation finish first, run `just shutdown` in another
+terminal. The daemon then starts nothing new and refuses changes, such as new
+messages, until it exits. Scheduled wakes wait for the next start. The terminal
+client has the same command, `shutdown`.
 `just daemon-verbose` also prints one line per step on stdout: claims with the
 incoming message, recall plans, inference results with latency and tokens,
 committed decisions, and failure codes with the raw model output.

@@ -341,7 +341,7 @@ fn run_commands_view(
                         continue;
                     }
                     if cmd == "help" {
-                        output = "list | host | create <seed.toml> | select <id>\nsay <text> | timeline | decisions | more | status\nTimeline: ↑↓ select, Enter opens the full event, End follows the latest. Use timeline all and more to page through history. Select a decision or failed inference, then type reasoning for its reasoning and model output.\nlibrary | import <work.json> | revoke <work-id>\nshare-permissions | approve-share <peer> <work> <revision> | revoke-share <permission>\ngoals | self | graph | contacts | invitations | introduce <other-id> <note> | block | unblock | mute | unmute | drafts | draft <id> | memories | search <words> | search-options <JSON> (scoped recall; use graph <graph_node> on a hit)\ngraph [node-id] | graph-at <sequence> | rebuild-graph\npause | resume | refresh (end tiredness and sleep) | remove | pending | retry <id> | quit\nReads never wake a life. PgUp/PgDn scroll. Provider shown above.".into();
+                        output = "list | host | create <seed.toml> | select <id>\nsay <text> | timeline | decisions | more | status\nTimeline: ↑↓ select, Enter opens the full event, End follows the latest. Use timeline all and more to page through history. Select a decision or failed inference, then type reasoning for its reasoning and model output.\nlibrary | import <work.json> | revoke <work-id>\nshare-permissions | approve-share <peer> <work> <revision> | revoke-share <permission>\ngoals | self | graph | contacts | invitations | introduce <other-id> <note> | block | unblock | mute | unmute | drafts | draft <id> | memories | search <words> | search-options <JSON> (scoped recall; use graph <graph_node> on a hit)\ngraph [node-id] | graph-at <sequence> | rebuild-graph\npause | resume | refresh (end tiredness and sleep) | remove | pending | retry <id> | quit\nshutdown (stop the daemon after the current operation)\nReads never wake a life. PgUp/PgDn scroll. Provider shown above.".into();
                         continue;
                     }
                     if cmd == "pending" {
@@ -353,6 +353,7 @@ fn run_commands_view(
                     } else {
                         let request: Result<(Method, String, Option<Value>), String> = match cmd {
                             "list" => Ok((Method::GET, "/v1/replicants".into(), None)),
+                            "shutdown" => Ok((Method::POST, "/v1/host/shutdown".into(), None)),
                             "host" => Ok((Method::GET, "/v1/host/budget".into(), None)),
                             "create" => std::fs::read_to_string(arg)
                                 .map(|seed| {

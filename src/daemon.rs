@@ -42,6 +42,8 @@ pub struct App {
     pub store: Arc<Store>,
     active: Arc<Mutex<Option<(String, i64, CancellationToken)>>>,
     pub shutdown: CancellationToken,
+    /// Stop after the current operation. `shutdown` interrupts it.
+    drain: CancellationToken,
     delay: Duration,
     pub reading_demo: bool,
     embedding: Option<Arc<crate::embedding::LocalEmbeddingProvider>>,
@@ -83,6 +85,7 @@ impl App {
             store,
             active: Arc::new(Mutex::new(None)),
             shutdown: CancellationToken::new(),
+            drain: CancellationToken::new(),
             delay,
             reading_demo: false,
         }
@@ -167,7 +170,7 @@ impl App {
         let mut next_projection = tokio::time::Instant::now();
         let mut next_memory_review = next_projection;
         loop {
-            if self.shutdown.is_cancelled() {
+            if self.shutdown.is_cancelled() || self.drain.is_cancelled() {
                 break;
             }
             if tokio::time::Instant::now() >= next_projection {
@@ -598,6 +601,7 @@ pub fn router(app: App) -> Router {
         )
         .route("/v1/me", get(me))
         .route("/v1/host/budget", get(host_budget))
+        .route("/v1/host/shutdown", post(shut_down))
         .route("/v1/replicants", post(create).get(list))
         .route("/v1/replicants/{id}", get(show).delete(remove))
         .route("/v1/replicants/{id}/pause", post(pause))
@@ -638,6 +642,7 @@ pub fn router(app: App) -> Router {
             get(attempt).delete(delete_attempt),
         )
         .layer(DefaultBodyLimit::max(96 * 1024))
+        .layer(axum::middleware::from_fn_with_state(app.clone(), refuse_while_draining))
         .with_state(app)
 }
 async fn create(State(app): State<App>, headers: HeaderMap, Json(body): Json<Create>) -> ApiResult {
@@ -738,6 +743,46 @@ async fn timeline(
         .await?;
     let next = events.last().map_or(after, |e| e.sequence);
     value(json!({"items": events, "next_cursor": app.store.encode_cursor(&p, &id, next)?}))
+}
+/// Finish the current operation, start no other, then stop the daemon.
+async fn shut_down(State(app): State<App>, headers: HeaderMap, body: Bytes) -> ApiResult {
+    empty_control(&body)?;
+    let p = principal(&app, &headers).await?;
+    if p.role != crate::continuity::Role::Operator || p.life_scope != "*" {
+        return Err(Error::Denied.into());
+    }
+    if !app.drain.is_cancelled() {
+        println!("replicant-engine: shutting down after the current operation");
+    }
+    app.drain.cancel();
+    let active = app
+        .active
+        .lock()
+        .await
+        .as_ref()
+        .map(|(life, ..)| life.clone());
+    value(json!({"status":"shutting_down", "active_life_id":active}))
+}
+/// A change could wake a life. Reads stay available, and so does pause, which
+/// can stop the operation that the shutdown waits for.
+async fn refuse_while_draining(
+    State(app): State<App>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let path = request.uri().path();
+    if app.drain.is_cancelled()
+        && request.method() != axum::http::Method::GET
+        && path != "/v1/host/shutdown"
+        && !path.ends_with("/pause")
+    {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"error":"the daemon is shutting down"})),
+        )
+            .into_response();
+    }
+    next.run(request).await
 }
 async fn host_budget(State(app): State<App>, headers: HeaderMap) -> ApiResult {
     value(
@@ -843,7 +888,15 @@ pub async fn serve(
     let listener = tokio::net::TcpListener::bind(address).await?;
     let app = App::new(store.clone(), delay);
     let stop = app.shutdown.clone();
-    let worker = tokio::spawn(app.clone().worker());
+    let worker = tokio::spawn({
+        let (app, stop) = (app.clone(), stop.clone());
+        async move {
+            let drain = app.drain.clone();
+            app.worker().await;
+            // A worker that could not start leaves the API up until a stop.
+            tokio::select! { _ = drain.cancelled() => stop.cancel(), _ = stop.cancelled() => {} }
+        }
+    });
     println!(
         "replicant-engine listening on {} ({})",
         listener.local_addr()?,
@@ -861,14 +914,17 @@ pub async fn serve(
     let signal_stop = stop.clone();
     let result = axum::serve(listener, router(app))
         .with_graceful_shutdown(async move {
-            let _ = tokio::signal::ctrl_c().await;
-            signal_stop.cancel();
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => signal_stop.cancel(),
+                _ = signal_stop.cancelled() => {}
+            }
         })
         .await;
     stop.cancel();
     worker.await?;
     store.close().await;
     result?;
+    println!("replicant-engine: stopped");
     Ok(())
 }
 

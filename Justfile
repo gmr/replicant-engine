@@ -25,6 +25,15 @@ daemon data_dir="data/engine" address="127.0.0.1:8080" delay_ms="2000":
 daemon-verbose data_dir="data/engine" address="127.0.0.1:8080" delay_ms="2000":
     @cargo run --locked -- serve {{quote(data_dir)}} {{quote(address)}} {{quote(delay_ms)}} --verbose
 
+# Stop the daemon after its current operation, without starting another one.
+shutdown url="http://127.0.0.1:8080" token_file="data/operator.token":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    curl -fsS -X POST -H @- {{quote(url)}}/v1/host/shutdown <<<"Authorization: Bearer $(cat {{quote(token_file)}})" > /dev/null
+    echo "Waiting for the current operation to finish. Ctrl-C in the daemon terminal stops it now."
+    while curl -fs {{quote(url)}}/v1/health > /dev/null; do sleep 1; done
+    echo "The daemon has stopped."
+
 # Launch the terminal client in a separate terminal.
 tui url="http://127.0.0.1:8080" token_file="data/operator.token":
     @cargo run --locked -- tui {{quote(url)}} {{quote(token_file)}}
