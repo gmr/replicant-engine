@@ -106,14 +106,14 @@ pub fn run_commands(
     token_file: &Path,
     initial_selection: &str,
 ) -> Result<String, Box<dyn std::error::Error>> {
-    run_commands_view(url, token_file, initial_selection, false)
+    run_commands_view(url, token_file, initial_selection, "")
 }
 
 fn run_commands_view(
     url: &str,
     token_file: &Path,
     initial_selection: &str,
-    open_timeline: bool,
+    command: &str,
 ) -> Result<String, Box<dyn std::error::Error>> {
     let parsed = reqwest::Url::parse(url)?;
     if parsed.scheme() != "http"
@@ -152,18 +152,20 @@ fn run_commands_view(
     let _guard = TerminalGuard;
     execute!(io::stdout(), EnterAlternateScreen)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
-    let mut launch_timeline = open_timeline;
-    let mut input = if open_timeline {
-        "timeline".into()
-    } else {
-        String::new()
-    };
+    let mut input = command.to_owned();
+    // Removal has no undo, so it waits here for a second Enter.
+    let removal = command.split_whitespace().next() == Some("remove");
+    let mut launch = !command.is_empty() && !removal;
     let mut history = requests::RequestHistory::default();
     let mut scroll = 0;
     let mut next_cursor = String::new();
     let mut page_kind = "timeline";
     let mut selected = initial_selection.to_owned();
-    let mut output = "Use list to select by name, or create <seed-path>.".to_string();
+    let mut output = if removal {
+        "Enter removes this life. You cannot undo this. Esc returns to chat.".to_string()
+    } else {
+        "Use list to select by name, or create <seed-path>.".to_string()
+    };
     let mut output_title = "Tools";
     let mut timeline: Option<timeline::Timeline> = None;
     let mut live_feed: Option<timeline::LiveFeed> = None;
@@ -206,7 +208,7 @@ fn run_commands_view(
             }
             frame.render_widget(Paragraph::new(sanitize(&input)).block(Block::bordered().title("Advanced command · Esc returns to chat")), regions[2]);
         })?;
-        let event = if std::mem::take(&mut launch_timeline) {
+        let event = if std::mem::take(&mut launch) {
             Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
         } else {
             if !event::poll(Duration::from_millis(250))? {

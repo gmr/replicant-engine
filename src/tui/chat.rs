@@ -25,6 +25,46 @@ use std::{
 };
 use uuid::Uuid;
 
+/// Tools commands that chat accepts after a slash. `/search`, `/fetch` and
+/// `/file` are messages, and `/list`, `/help` and `/quit` belong to chat.
+const COMMANDS: [&str; 35] = [
+    "approve-share",
+    "block",
+    "contacts",
+    "create",
+    "decisions",
+    "draft",
+    "drafts",
+    "goals",
+    "graph",
+    "graph-at",
+    "help",
+    "host",
+    "import",
+    "introduce",
+    "invitations",
+    "library",
+    "memories",
+    "mute",
+    "pause",
+    "quit",
+    "rebuild-graph",
+    "refresh",
+    "remove",
+    "resume",
+    "revoke",
+    "revoke-share",
+    "search-options",
+    "select",
+    "self",
+    "share-permissions",
+    "shutdown",
+    "status",
+    "timeline",
+    "unblock",
+    "unmute",
+];
+
 #[derive(Default)]
 pub struct Composer {
     pub text: String,
@@ -169,6 +209,30 @@ impl Chat {
         true
     }
 
+    /// Take a slash command out of the message box, without the slash. `None`
+    /// means that the text is a message. An unknown command returns an empty
+    /// string and stays in the box, so that a typing error never wakes a life.
+    pub fn take_command(&mut self) -> Option<String> {
+        let conversation = self.conversations.get_mut(&self.selected_id()?)?;
+        let command = conversation.composer.text.trim().strip_prefix('/')?;
+        let word = command.split_whitespace().next()?;
+        if conversation.pending.is_some()
+            || command.contains('\n')
+            || !word.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
+            || matches!(word, "search" | "fetch" | "file")
+        {
+            return None;
+        }
+        if !COMMANDS.contains(&word) {
+            conversation.notice = format!("Unknown command /{word}. Press F3 for the list.");
+            return Some(String::new());
+        }
+        let command = command.to_owned();
+        conversation.composer = Composer::default();
+        conversation.notice.clear();
+        Some(command)
+    }
+
     pub fn apply_lives(&mut self, value: &Value) {
         let selected = self.selected_id();
         self.lives = Life::parse_list(value);
@@ -281,7 +345,7 @@ impl Chat {
             );
         }
         if life.status != "running" {
-            return Err("This replicant is paused. Resume it in Advanced tools before sending.");
+            return Err("This replicant is paused. Type /resume before sending.");
         }
         let conversation = self.conversations.entry(life.id.clone()).or_default();
         if conversation.sending {
@@ -550,10 +614,12 @@ pub fn draw(frame: &mut Frame, chat: &Chat) {
     let width = right[0].width.saturating_sub(2) as usize;
     let height = right[0].height.saturating_sub(2) as usize;
     let mut lines = Vec::<Line>::new();
+    let help = format!(
+        "F3 closes help. F2 opens advanced commands. F5 opens the timeline.\nType a slash command to run it from here. Esc returns to chat.\n{commands}\nType list or press Tab to open the life picker. ↑ ↓ moves, Enter selects.\nArrow keys move in the message box. Ctrl+J inserts a new line. Enter sends.\n/search <public topic> and /fetch <public HTTPS URL> use enabled web tools.\nPgUp / PgDn scroll. Ctrl+R retries an uncertain send.\nF4 toggles activity for operators and observers.\nCtrl+Q exits.",
+        commands = COMMANDS.map(|name| format!("/{name}")).join("  "),
+    );
     let hint = if chat.help {
-        Some(
-            "F3 closes help. F2 opens advanced commands. F5 opens the timeline.\nType list or press Tab to open the life picker. ↑ ↓ moves, Enter selects.\nArrow keys move in the message box. Ctrl+J inserts a new line. Enter sends.\n/search <public topic> and /fetch <public HTTPS URL> use enabled web tools.\nPgUp / PgDn scroll. Ctrl+R retries an uncertain send.\nF4 toggles activity for operators and observers.\nCtrl+Q exits.",
-        )
+        Some(help.as_str())
     } else if life.is_none() {
         Some("Use F2 and type create examples/mara.toml to get started.")
     } else if life.is_some_and(|l| l.creator != chat.actor) {
@@ -660,7 +726,7 @@ pub fn draw(frame: &mut Frame, chat: &Chat) {
     );
     frame.render_widget(
         Paragraph::new(sanitize(&format!(
-            "{}\nlist / Tab choose life · ↑↓ move · Enter select or send · Ctrl+R retry",
+            "{}\nlist / Tab choose life · ↑↓ move · Enter select or send · Ctrl+R retry · /help",
             chat.notice
         ))),
         rows[2],
@@ -719,7 +785,7 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
             event::EnableBracketedPaste
         )?;
         let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
-        let open_timeline = loop {
+        let command = loop {
             while let Ok(reply) = replies.try_recv() {
                 match reply.kind {
                     Kind::Lives | Kind::ScopedLives(_) => {
@@ -846,7 +912,7 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
                 break None;
             }
             match key.code {
-                KeyCode::F(2) => break Some(false),
+                KeyCode::F(2) => break Some(String::new()),
                 KeyCode::F(1) => chat.help = false,
                 KeyCode::F(3) => {
                     chat.help = !chat.help;
@@ -858,7 +924,7 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
                     chat.toggle_thinking();
                     next_page = Instant::now();
                 }
-                KeyCode::F(5) => break Some(true),
+                KeyCode::F(5) => break Some("timeline".into()),
                 _ if chat.help
                     && !matches!(key.code, KeyCode::Esc | KeyCode::PageUp | KeyCode::PageDown) =>
                 {
@@ -892,7 +958,13 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
                 }
                 KeyCode::Enter if !key.modifiers.contains(KeyModifiers::SHIFT) => {
                     if !chat.open_list_command() {
-                        send(&mut chat, &tasks, false);
+                        match chat.take_command().as_deref() {
+                            None => send(&mut chat, &tasks, false),
+                            Some("") => {}
+                            Some("quit") => break None,
+                            Some("help") => chat.help = true,
+                            Some(command) => break Some(command.to_owned()),
+                        }
                     }
                 }
                 KeyCode::Char('r') if key.modifiers.contains(KeyModifiers::CONTROL) => {
@@ -935,15 +1007,20 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
         };
         drop(terminal);
         drop(guard);
-        let Some(open_timeline) = open_timeline else {
+        let Some(command) = command else {
             return Ok(());
         };
-        let selected = super::run_commands_view(
-            &url,
-            token_file,
-            chat.selected_id().as_deref().unwrap_or(""),
-            open_timeline,
-        )?;
+        let current = chat.selected_id().unwrap_or_default();
+        let selected = match super::run_commands_view(&url, token_file, &current, &command) {
+            Ok(selected) => selected,
+            // For example, the daemon stopped after /shutdown.
+            Err(_) => {
+                if let Some(c) = chat.conversations.get_mut(&current) {
+                    c.notice = "Cannot run the command. Check that the daemon runs.".into();
+                }
+                current
+            }
+        };
         if !selected.is_empty() {
             if let Some(index) = chat.lives.iter().position(|life| life.id == selected) {
                 chat.selected = index;

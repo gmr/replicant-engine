@@ -93,6 +93,10 @@ command also supports selection by name. Use the arrow keys to move within the
 message editor, Ctrl+J for a newline, PgUp/PgDn for history and Ctrl+Q to quit.
 F2 opens advanced commands such as `create examples/mara.toml`, `timeline`
 and `pause`. Esc returns from advanced commands. F3 opens help.
+You can also run these commands from chat with a slash, for example `/status`,
+`/refresh` or `/shutdown`. The result opens in the F2 view. `/remove` waits there
+for a second Enter. A mistyped command stays in the message box and is not sent.
+In chat, `/search` is a web search; use `search` in F2 to search memories.
 F5 opens the live timeline with time, action, actor, and content columns. New
 events appear automatically. Use ↑/↓ to inspect older entries, Enter for the
 event details, and End to return to the latest event and follow new entries.

@@ -306,3 +306,36 @@ fn end_scroll_displays_the_final_wrapped_lines_of_an_open_view() {
         .unwrap();
     assert!(screen(&terminal).contains("START OF FILE"));
 }
+
+#[test]
+fn slash_commands_leave_the_chat_box_and_never_reach_the_life() {
+    let mut chat = chat();
+    let mut enter = |text: &str| {
+        let c = chat.conversations.get_mut(A).unwrap();
+        c.composer = Default::default();
+        c.composer.insert(text);
+        let command = chat.take_command();
+        (command, chat.conversations[A].composer.text.clone())
+    };
+    assert_eq!(enter("/shutdown"), (Some("shutdown".into()), String::new()));
+    assert_eq!(
+        enter("/graph some-node "),
+        (Some("graph some-node".into()), String::new())
+    );
+    // A typing error stays in the box and is not sent.
+    assert_eq!(
+        enter("/shutdwon"),
+        (Some(String::new()), "/shutdwon".into())
+    );
+    for message in [
+        "hello",
+        "/search tides",
+        "/fetch https://example.org",
+        "/file notes.txt",
+        "/Users/me is a path",
+        "/tmp/notes is a path",
+        "/",
+    ] {
+        assert_eq!(enter(message), (None, message.into()));
+    }
+}
