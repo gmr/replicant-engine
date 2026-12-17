@@ -210,7 +210,7 @@ mod tests {
     async fn fixture(budget: u32) -> (tempfile::TempDir, Arc<Store>, Arc<TestClock>, String) {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("engine.toml"), format!(
-            "context_tokens=16384\nmax_output_tokens=1024\nlife_tokens_per_active_hour={budget}\nhost_tokens_per_wall_hour=4194304\n[basalt]\naddress='127.0.0.1:18080'\nmodel='fixture'\nrevision='fixture-v1'\n"
+            "context_tokens=32768\nmax_output_tokens=1024\nlife_tokens_per_active_hour={budget}\nhost_tokens_per_wall_hour=4194304\n[basalt]\naddress='127.0.0.1:18080'\nmodel='fixture'\nrevision='fixture-v1'\n"
         )).unwrap();
         let clock = Arc::new(TestClock::default());
         let store = Store::with_clock(dir.path(), clock.clone()).await.unwrap();
@@ -801,7 +801,7 @@ mod tests {
 
     #[tokio::test]
     async fn budget_exhaustion_preserves_pending_creator_input_after_stale_completion() {
-        let (_dir, store, clock, id) = fixture(16384).await;
+        let (_dir, store, clock, id) = fixture(32768).await;
         say(&store, &id, "one", "Before budget exhausted").await;
         let old = store.claim().await.unwrap().unwrap();
         let request = store.inference_request(&old).await.unwrap();

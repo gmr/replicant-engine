@@ -1192,6 +1192,9 @@ impl Store {
                 .await?;
             Self::attach_waking_context(&mut tx, &life, &job.receipt_id, active_now, &mut prompt)
                 .await?;
+            prompt["sleep_choice"] = json!(
+                "Sleep is your choice. Being tired or exhausted does not stop you from doing anything, and bedtime is a habit, not a rule. Stay up, nap (1800 seconds) or sleep a full night (28800): any length from 1 to 86399 works, and longer sleep removes more tiredness. While asleep you get no turns until the time ends or someone writes to you."
+            );
             if self.creator_chat_enabled()
                 && Self::creator_contact_available(&mut tx, &life).await?
             {

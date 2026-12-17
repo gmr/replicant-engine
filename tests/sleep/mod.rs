@@ -917,5 +917,6 @@ async fn refresh_ends_sleep_and_removes_all_tiredness_once() {
     let prompt = store.inference_request(&wake).await.unwrap().prompt;
     let prompt: serde_json::Value = serde_json::from_str(&prompt).unwrap();
     assert_eq!(prompt["felt_state"]["rest"], "rested");
+    assert!(prompt["sleep_choice"].is_string());
     store.close().await;
 }
