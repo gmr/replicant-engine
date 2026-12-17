@@ -252,6 +252,43 @@ async fn distinct_experiences_consolidate_bounded_traits_without_rewriting_seed_
 }
 
 #[tokio::test]
+async fn older_memories_outside_the_batch_support_a_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = TestClock::default();
+    let store = Store::with_clock(dir.path(), Arc::new(clock.clone()))
+        .await
+        .unwrap();
+    let (id, ids, job) = setup(&store, &clock, 24 * 3600, 1).await;
+    // Keep all three for long, without a change.
+    let mut kept = output(&store, &job, development(&ids), true).await;
+    kept.decision.review.as_mut().unwrap().development = None;
+    store.finish_response(&job, kept).await.unwrap();
+    clock.advance(Duration::from_secs(8 * 3600));
+    let job = store.claim().await.unwrap().unwrap();
+    let read = Action::Read {
+        work_id: story().work_id,
+        revision: story().revision(),
+    };
+    store
+        .finish_response(&job, response(&job, read))
+        .await
+        .unwrap();
+    let review = sleep(&store).await;
+    let prompt: serde_json::Value =
+        serde_json::from_str(&store.inference_request(&review).await.unwrap().prompt).unwrap();
+    let batch = prompt["sleep_review"]["items"].as_array().unwrap();
+    assert_eq!(batch.len(), 1);
+    let offered = &prompt["sleep_review"]["development"];
+    assert_eq!(offered["sources"].as_array().unwrap().len(), 3);
+    assert_eq!(offered["trait_changes_possible"], true);
+    let change = output(&store, &review, development(&ids), false).await;
+    store.finish_response(&review, change).await.unwrap();
+    let image = store.inspect_self_image(&owner(), &id).await.unwrap();
+    assert_eq!(image["items"].as_array().unwrap().len(), 1);
+    store.close().await;
+}
+
+#[tokio::test]
 async fn labels_duplicate_sources_short_spans_and_large_moves_cannot_change_traits() {
     for gap in [0, 24 * 3600] {
         let dir = tempfile::tempdir().unwrap();

@@ -201,6 +201,34 @@ impl Store {
         Ok(items)
     }
 
+    /// The newest text of a draft as a message. None when it is not one that
+    /// the life can use now, for example after a source was revoked.
+    pub(super) async fn draft_message(
+        tx: &mut Transaction<'_, Sqlite>,
+        draft: &str,
+        note: Option<&str>,
+    ) -> Result<Option<String>> {
+        let now = state(tx).await?.active_ms;
+        let latest: Option<String> =
+            sqlx::query_scalar("SELECT latest_revision FROM drafts WHERE draft_id=?")
+                .bind(draft)
+                .fetch_optional(&mut **tx)
+                .await?;
+        let records = Self::draft_records(tx, Some(draft), Some(now)).await?;
+        Ok(records
+            .iter()
+            .find(|record| record["revision"].as_str() == latest.as_deref())
+            .map(|record| {
+                [note, record["title"].as_str(), record["body"].as_str()]
+                    .into_iter()
+                    .flatten()
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n\n")
+            }))
+    }
+
     pub async fn inspect_drafts(
         &self,
         p: &Principal,

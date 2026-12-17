@@ -170,7 +170,10 @@ fn hold_reason(action: &Action, life: &Life) -> Option<String> {
         Action::Send { recipient, .. } | Action::Approach { recipient, .. }
             if recipient == "creator" || recipient == &life.creator_id =>
         {
-            return Some("Your creator did not get this message. A message can have at most 4096 bytes and cannot be sent while a mute or block is active.".into());
+            return Some(format!(
+                "Your creator did not get this message. A message can have at most {} bytes and cannot be sent while a mute or block is active.",
+                chat::MAX_CHAT_BYTES
+            ));
         }
         Action::Notebook { .. } => "",
         Action::AssessReading { .. } | Action::Opinion { .. } => {
@@ -1247,7 +1250,7 @@ impl Store {
                 "It is near or in your usual night. If you want rest now, a full night (28800 seconds) is usual."
             };
             prompt["sleep_choice"] = json!(format!(
-                "Sleep is your choice. Being tired or exhausted does not stop you from doing anything, and bedtime is a habit, not a rule. {usual} You can also stay up. Any length from 1 to 86399 works, and longer sleep removes more tiredness. While asleep you get no turns until the time ends or someone writes to you."
+                "Sleep is your choice. Being tired or exhausted does not stop you from doing anything, and bedtime is a habit, not a rule. {usual} You can also stay up. Any length from 1 to 86399 works, and longer sleep removes more tiredness. While asleep you get no turns until the time ends or someone writes to you. To dream, add \"request_dream\":true beside action. A dream is imagined from what you read, and you can write from it later."
             ));
             if self.creator_chat_enabled()
                 && Self::creator_contact_available(&mut tx, &life).await?
@@ -1294,6 +1297,12 @@ impl Store {
                 .unwrap_or(Value::Null);
             prompt["drafts"] =
                 Value::Array(Self::draft_records(&mut tx, None, Some(active_now)).await?);
+            if prompt["drafts"] != json!([]) {
+                prompt["draft_sharing"] = json!({
+                    "instructions": "A draft is private until you show it. If you want your creator to read one, or want an opinion on it, show it: the engine sends the title and the exact newest text as your message. The answer comes in the conversation.",
+                    "action": {"kind":"notebook","operation":{"kind":"show_draft","draft_id":"ID","note":"What you want to say or ask about it"}}
+                });
+            }
         }
         if selection.is_some() && prompt.get("reading").is_some() {
             let memories = prompt["reading"]["memories"]
@@ -1677,6 +1686,14 @@ impl Store {
         }
         if let Action::Notebook { operation } = &mut response.decision.action {
             Self::expand_notebook_id(&mut tx, operation).await?;
+            if let crate::policy::NotebookAction::ShowDraft { draft_id, note } = operation
+                && let Some(body) = Self::draft_message(&mut tx, draft_id, note.as_deref()).await?
+            {
+                response.decision.action = Action::Send {
+                    recipient: life.creator_id.clone(),
+                    body,
+                };
+            }
         }
         let proposal = Proposal {
             action_id: job.receipt_id.clone(),

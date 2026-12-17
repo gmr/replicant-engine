@@ -1122,6 +1122,49 @@ mod tests {
         assert!(!steps.contains(&late));
     }
 
+    #[tokio::test]
+    async fn a_life_shows_the_exact_text_of_its_draft() {
+        let (_dir, store, clock, id) = fixture(4194304).await;
+        let act = async |action: Action| {
+            let job = store.claim().await.unwrap().unwrap();
+            let request = store.inference_request(&job).await.unwrap();
+            let prompt: Value = serde_json::from_str(&request.prompt).unwrap();
+            store
+                .finish_response(&job, choose(&job, request, action).await)
+                .await
+                .unwrap();
+            (job.receipt_id, prompt)
+        };
+        let body = "x".repeat(200);
+        let (draft, _) = act(Action::Create {
+            title: "The Window".into(),
+            body: body.clone(),
+            inspirations: vec![],
+        })
+        .await;
+        let show = |draft_id: String| Action::Notebook {
+            operation: NotebookAction::ShowDraft {
+                draft_id,
+                note: Some("What do you think?".into()),
+            },
+        };
+        clock.advance(Duration::from_secs(1));
+        let (shown, prompt) = act(show(draft[..8].into())).await;
+        serde_json::from_value::<Action>(prompt["draft_sharing"]["action"].clone()).unwrap();
+        clock.advance(Duration::from_secs(1800));
+        act(show(Uuid::new_v4().to_string())).await;
+        let sent: Vec<(String, String)> = sqlx::query_as(
+            "SELECT cause_id, json_extract(payload,'$.body') FROM events WHERE event_kind='message'",
+        )
+        .fetch_all(&store.pool(&id).await.unwrap())
+        .await
+        .unwrap();
+        assert_eq!(
+            sent,
+            [(shown, format!("What do you think?\n\nThe Window\n\n{body}"))]
+        );
+    }
+
     #[test]
     fn the_local_worker_shows_the_same_action_shapes() {
         let worker =
@@ -1246,7 +1289,11 @@ mod tests {
             (write(8192), "done", None),
             (write(8193), "not_allowed", Some("8193 bytes")),
             (reply("Goodnight."), "done", None),
-            (reply(&"g".repeat(4097)), "not_allowed", Some("did not get")),
+            (
+                reply(&"g".repeat(crate::continuity::chat::MAX_CHAT_BYTES + 1)),
+                "not_allowed",
+                Some("did not get"),
+            ),
         ] {
             clock.advance(Duration::from_secs(300));
             let turn = store.claim().await.unwrap().unwrap();

@@ -3,6 +3,9 @@ use super::*;
 use crate::inference::{Development, TraitTarget};
 use std::collections::BTreeSet;
 
+/// The active time that the sources of a trait change must cover.
+const MIN_SPAN_MS: i64 = 2 * 86_400_000;
+
 impl Store {
     pub(super) async fn initialize_traits(tx: &mut Transaction<'_, Sqlite>) -> Result<()> {
         let seed: String = sqlx::query_scalar("SELECT expanded_seed FROM identity")
@@ -71,6 +74,61 @@ impl Store {
             json!({"rule_version": "development-v1", "traits": values, "core_values_mutable": false}),
         )
     }
+    /// Older memories that can support a change, beside the review batch. The
+    /// batch has only recent memories, so alone it almost never covers the
+    /// time that a trait change needs.
+    pub(super) async fn development_opportunity(
+        tx: &mut Transaction<'_, Sqlite>,
+        cycle: &str,
+    ) -> Result<Value> {
+        let now = state(tx).await?.active_ms;
+        let rows: Vec<(String, String, i64, bool)> = sqlx::query_as(
+            "SELECT e.encounter_id, w.title, e.active_ms,
+                    EXISTS(SELECT 1 FROM sleep_review_items i WHERE i.cycle_id=? AND i.encounter_id=e.encounter_id)
+             FROM encounters e JOIN memory_state m USING (encounter_id)
+             JOIN works w ON w.work_id=e.work_id AND w.revision=e.revision
+             WHERE w.granted=1 AND m.stage!='faded'
+             ORDER BY m.stage='long_term' DESC, m.importance DESC, e.rowid",
+        )
+        .bind(cycle)
+        .fetch_all(&mut **tx)
+        .await?;
+        let mut sources = Vec::new();
+        let mut times = Vec::new();
+        for (id, title, at, in_batch) in rows {
+            if (!in_batch && sources.len() == 8)
+                || Self::memory_strength(tx, &id, now).await?.0 < 0.05
+            {
+                continue;
+            }
+            times.push(at);
+            if !in_batch {
+                sources.push(json!({"encounter_id":id,"title":title,"active_ms":at}));
+            }
+        }
+        let span = times.iter().max().zip(times.iter().min());
+        let changed_today: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM trait_state WHERE last_changed_day>=?)",
+        )
+        .bind(now / 86_400_000)
+        .fetch_one(&mut **tx)
+        .await?;
+        let traits = times.len() >= 3
+            && span.is_some_and(|(max, min)| max - min >= MIN_SPAN_MS)
+            && !changed_today;
+        let previous: Option<String> = sqlx::query_scalar(
+            "SELECT body FROM self_images ORDER BY active_ms DESC, rowid DESC LIMIT 1",
+        )
+        .fetch_optional(&mut **tx)
+        .await?;
+        Ok(json!({
+            "sources": sources,
+            "trait_changes_possible": traits,
+            "current_self_image": previous,
+            "instructions": "This is the moment to notice whether what you read has changed you. If it has, add development to the review: a self_image in your own words, and trait changes only when trait_changes_possible is true. Support it with encounter IDs from items and sources here, in a combination that you did not use before. If nothing changed, leave development out."
+        }))
+    }
+
     pub(super) async fn apply_development(
         tx: &mut Transaction<'_, Sqlite>,
         receipt: &str,
@@ -143,10 +201,10 @@ impl Store {
         let day = now / 86_400_000;
         let mut times = Vec::new();
         for id in supporting.union(&conflicting) {
-            if !context["items"]
-                .as_array()
-                .ok_or(Error::Invalid)?
-                .iter()
+            if ![&context["items"], &context["development"]["sources"]]
+                .into_iter()
+                .filter_map(Value::as_array)
+                .flatten()
                 .any(|i| i["encounter_id"] == **id)
             {
                 return Err(reject(
@@ -176,7 +234,7 @@ impl Store {
             ));
         }
         if !proposal.changes.is_empty()
-            && times.iter().max().unwrap() - times.iter().min().unwrap() < 2 * 86_400_000
+            && times.iter().max().unwrap() - times.iter().min().unwrap() < MIN_SPAN_MS
         {
             return Err(reject(
                 "development.span_insufficient",

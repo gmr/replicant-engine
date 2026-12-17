@@ -161,6 +161,13 @@ pub enum NotebookAction {
         project_id: String,
         outcome: String,
     },
+    /// Send the newest text of a draft to the creator. The store turns this
+    /// into a `Send`, so the rules for messages apply.
+    ShowDraft {
+        draft_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
     /// Ask the operator for an ability. It records a request and adds nothing.
     RequestTool {
         capability: String,

@@ -103,9 +103,10 @@ impl Store {
             "work_id": r.get::<String,_>("work_id"), "revision": r.get::<String,_>("revision"),
             "title": r.get::<String,_>("title"), "active_ms": r.get::<i64,_>("active_ms"),
             "assessment": r.get::<Option<String>,_>("assessment"), "prior_deferrals": r.get::<i64,_>("deferrals")}); super::reading::excerpt_assessment(&mut item); item }).collect();
-        Ok(Some(
-            json!({"cycle_id": cycle, "items": items, "rule_version": "sleep-review-v1"}),
-        ))
+        let mut context =
+            json!({"cycle_id": cycle, "items": items, "rule_version": "sleep-review-v1"});
+        context["development"] = Self::development_opportunity(tx, &cycle).await?;
+        Ok(Some(context))
     }
 
     pub(super) async fn apply_review(

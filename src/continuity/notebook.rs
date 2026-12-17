@@ -97,6 +97,8 @@ impl Store {
             } => Ok((valid_text(outcome, NOTE_BYTES)
                 && Self::project_open(tx, project_id).await?)
                 .then(Vec::new)),
+            // A draft that can be shown is a message by now.
+            NotebookAction::ShowDraft { .. } => Ok(None),
             NotebookAction::RequestTool {
                 capability,
                 reason,
@@ -160,6 +162,7 @@ impl Store {
             commitment_id: id, ..
         }
         | NotebookAction::CloseCommitment { commitment_id: id }
+        | NotebookAction::ShowDraft { draft_id: id, .. }
         | NotebookAction::ProjectStep { project_id: id, .. }
         | NotebookAction::FinishProject { project_id: id, .. }) = action
         else {
@@ -177,6 +180,7 @@ impl Store {
             "SELECT id FROM (SELECT entry_id AS id FROM live_notebook
                  UNION SELECT reflection_id FROM reflections
                  UNION SELECT opinion_id FROM opinions
+                 UNION SELECT draft_id FROM drafts
                  UNION SELECT commitment_id FROM conversation_commitments)
              WHERE id LIKE ? || '%' LIMIT 2",
         )
@@ -467,6 +471,7 @@ impl Store {
             | NotebookAction::FinishProject { .. } => {
                 return Self::commit_project(tx, life, receipt, action).await;
             }
+            NotebookAction::ShowDraft { .. } => return Err(Error::Invalid),
             NotebookAction::RequestTool {
                 capability,
                 reason,
