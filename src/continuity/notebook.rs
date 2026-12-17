@@ -25,6 +25,12 @@ pub(super) fn elapsed(now: i64, then: i64) -> String {
     format!("{value} {unit}{}", if value == 1 { "" } else { "s" })
 }
 
+/// A stored UTC time as the life's local time.
+pub(super) fn local_time(zone: chrono_tz::Tz, utc: Option<String>) -> Option<String> {
+    let at = chrono::DateTime::parse_from_rfc3339(&utc?).ok()?;
+    Some(at.with_timezone(&zone).format("%Y-%m-%d %H:%M").to_string())
+}
+
 fn terms(query: &str) -> Vec<String> {
     query
         .split(|ch: char| !ch.is_alphanumeric())
@@ -35,6 +41,15 @@ fn terms(query: &str) -> Vec<String> {
 }
 
 impl Store {
+    pub(super) async fn life_zone(tx: &mut Transaction<'_, Sqlite>) -> Result<chrono_tz::Tz> {
+        let zone: String = sqlx::query_scalar(
+            "SELECT json_extract(expanded_seed,'$.sleep.timezone') FROM identity",
+        )
+        .fetch_one(&mut **tx)
+        .await?;
+        zone.parse().map_err(|_| Error::Invalid)
+    }
+
     pub(super) async fn notebook_evidence(
         tx: &mut Transaction<'_, Sqlite>,
         action: &NotebookAction,
@@ -504,6 +519,7 @@ impl Store {
         entry: Option<&str>,
         page: Option<u32>,
     ) -> Result<Vec<Value>> {
+        let zone = Self::life_zone(tx).await?;
         let rows = sqlx::query(
             "WITH entries AS (
               SELECT n.entry_id, n.kind, n.body, n.active_ms, n.encounter_id,
@@ -536,7 +552,8 @@ impl Store {
                         COALESCE(status,'') || ' ' || COALESCE(resolution,'')), value)>0) AS matches
                 FROM entries
              )
-             SELECT * FROM ranked WHERE (?2 IS NULL AND (matches>0 OR ?3 IS NOT NULL)) OR entry_id=?2
+             SELECT *, (SELECT created_at FROM decisions WHERE decision_id=entry_id) AS written_at
+             FROM ranked WHERE (?2 IS NULL AND (matches>0 OR ?3 IS NOT NULL)) OR entry_id=?2
              ORDER BY matches DESC, active_ms DESC, entry_id LIMIT ?4 OFFSET COALESCE(?3, 0)",
         )
         .bind(serde_json::to_string(&terms(query))?)
@@ -562,6 +579,7 @@ impl Store {
                     "kind": kind,
                     "body": excerpt(r.get("body"), body_limit),
                     "written_ago": elapsed(now, r.get("active_ms")),
+                    "written_at": local_time(zone, r.get("written_at")),
                     "status": r.get::<Option<String>,_>("status"),
                     "encounter_id": r.get::<Option<String>,_>("encounter_id"),
                     "title": r.get::<Option<String>,_>("title"),
@@ -589,8 +607,10 @@ impl Store {
             .collect();
         // Without these, a life does not know that it already wrote an entry
         // and writes the same one again on its next turn.
-        let rows: Vec<(String, String, String, i64)> = sqlx::query_as(
-            "SELECT n.entry_id, n.kind, n.body, n.active_ms FROM live_notebook n
+        let zone = Self::life_zone(tx).await?;
+        let rows: Vec<(String, String, String, i64, Option<String>)> = sqlx::query_as(
+            "SELECT n.entry_id, n.kind, n.body, n.active_ms, d.created_at FROM live_notebook n
+             LEFT JOIN decisions d ON d.decision_id=n.entry_id
              LEFT JOIN encounters e USING (encounter_id) LEFT JOIN works w USING (work_id, revision)
              WHERE n.kind!='question' AND (n.encounter_id IS NULL OR w.granted=1)
              ORDER BY n.active_ms DESC, n.rowid DESC LIMIT 5",
@@ -599,8 +619,8 @@ impl Store {
         .await?;
         let recent: Vec<Value> = rows
             .into_iter()
-            .map(|(id, kind, body, at)| {
-                json!({"entry_id":id,"kind":kind,"body":excerpt(&body,400),"written_ago":elapsed(now,at)})
+            .map(|(id, kind, body, at, utc)| {
+                json!({"entry_id":id,"kind":kind,"body":excerpt(&body,400),"written_ago":elapsed(now,at),"written_at":local_time(zone,utc)})
             })
             .collect();
         // The lookup that caused this turn, or else the newest recent one. It
@@ -675,5 +695,18 @@ impl Store {
             "since_creator_message":last_creator.map(|at| elapsed(now, at)),
             "since_creator_contact":last_contact.map(|at| elapsed(now, at)),
         }))
+    }
+}
+
+#[cfg(test)]
+mod time_tests {
+    #[test]
+    fn saved_times_are_shown_in_the_zone_of_the_life() {
+        let zone = chrono_tz::America::New_York;
+        assert_eq!(
+            super::local_time(zone, Some("2026-12-17T02:43:18.000Z".into())).as_deref(),
+            Some("2026-12-16 21:43")
+        );
+        assert_eq!(super::local_time(zone, None), None);
     }
 }

@@ -7,7 +7,7 @@ const MAX_OLDER_TURNS: i64 = 24;
 const MAX_SUMMARY_BYTES: usize = 4096;
 const VERBATIM_ACTIVE_MS: i64 = 20 * 60 * 1000;
 
-type Message = (i64, String, String, Option<String>);
+type Message = (i64, String, String, Option<String>, Option<String>);
 
 pub(crate) struct ChatCompaction {
     pub request: crate::inference::Request,
@@ -101,7 +101,7 @@ impl Store {
             "SELECT event_seq,json_extract(payload,'$.sender_id'),json_extract(payload,'$.body'),
                 CASE WHEN EXISTS (SELECT 1 FROM works w WHERE w.work_id=json_extract(payload,'$.attachment.work_id')
                   AND w.revision=json_extract(payload,'$.attachment.revision') AND w.granted=1)
-                THEN json_extract(payload,'$.attachment') END
+                THEN json_extract(payload,'$.attachment') END, observed_at
              FROM events WHERE event_seq>=? AND event_seq<? AND event_kind='message'
                AND audience='participant' AND json_extract(payload,'$.sender_id') IN (?,?)
              ORDER BY event_seq",
@@ -112,10 +112,15 @@ impl Store {
         .bind(&life.creator_id)
         .fetch_all(&mut **tx)
         .await?;
+        let zone = Self::life_zone(tx).await?;
         let oldest = rows.first().map_or(cutoff, |row| row.0);
         let messages = rows
             .iter()
-            .map(|row| message(life, row, row.2.len()))
+            .map(|row| {
+                let mut message = message(life, row, row.2.len());
+                message["at"] = json!(notebook::local_time(zone, row.4.clone()));
+                message
+            })
             .collect();
         Ok((messages, summary, oldest))
     }
@@ -137,7 +142,7 @@ impl Store {
             "SELECT event_seq, json_extract(payload,'$.sender_id'), json_extract(payload,'$.body'),
                 CASE WHEN EXISTS (SELECT 1 FROM works w WHERE w.work_id=json_extract(payload,'$.attachment.work_id')
                   AND w.revision=json_extract(payload,'$.attachment.revision') AND w.granted=1)
-                THEN json_extract(payload,'$.attachment') END
+                THEN json_extract(payload,'$.attachment') END, observed_at
              FROM events WHERE event_seq > ? AND event_seq < ? AND event_kind='message'
                AND audience='participant' AND json_extract(payload,'$.sender_id') IN (?,?)
              ORDER BY event_seq LIMIT ?",

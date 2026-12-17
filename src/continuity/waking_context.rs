@@ -54,6 +54,15 @@ impl Store {
         prompt["recent_activity"] = json!(recent.into_iter().map(|(kind, at, title)|
             json!({"kind":kind,"work_title":title,"active_seconds_ago":now.saturating_sub(at).max(0)/1000})
         ).collect::<Vec<_>>());
+        let last_tick: i64 = sqlx::query_scalar("SELECT last_tick_ms FROM lifecycle")
+            .fetch_one(&mut **tx)
+            .await?;
+        let wall = chrono::DateTime::from_timestamp_millis(last_tick).ok_or(Error::Invalid)?;
+        let zone = Self::life_zone(tx).await?;
+        prompt["clock"] = json!({
+            "now": notebook::local_time(zone, Some(wall.to_rfc3339())),
+            "instructions": "Your local time now. The engine saves the time of each entry, action and message: see written_at and at. Do not write a time in your text from memory. Before you say what came first or how long something took, compare those saved times.",
+        });
         let actions = Self::recent_actions(tx, life, now).await?;
         if !actions.is_empty() {
             prompt["recent_actions"] = json!({
@@ -71,9 +80,10 @@ impl Store {
         life: &Life,
         now: i64,
     ) -> Result<Vec<Value>> {
+        let zone = Self::life_zone(tx).await?;
         let rows = sqlx::query(
-            "SELECT a.cause_id, a.active_ms, a.allowed, a.action, w.title, a.reason FROM (
-               SELECT e.event_seq, e.cause_id, e.active_ms,
+            "SELECT a.cause_id, a.active_ms, a.observed_at, a.allowed, a.action, w.title, a.reason FROM (
+               SELECT e.event_seq, e.cause_id, e.active_ms, e.observed_at,
                       COALESCE(json_extract(e.payload,'$.verdict'),'allow')='allow' AS allowed,
                       json_extract(e.payload,'$.hold_reason') AS reason,
                       CASE WHEN e.event_kind='policy_audit' THEN json_extract(d.decision,'$.action')
@@ -122,6 +132,7 @@ impl Store {
                     "operation": operation["kind"],
                     "about": about.as_deref().map(|text| notebook::excerpt(text, 160)),
                     "ago": notebook::elapsed(now, row.get("active_ms")),
+                    "at": notebook::local_time(zone, row.get("observed_at")),
                     "outcome": if row.get("allowed") { "done" } else { "not_allowed" },
                     "reason": row.get::<Option<String>, _>("reason"),
                 }))

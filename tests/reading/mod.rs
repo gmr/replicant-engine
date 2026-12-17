@@ -1530,6 +1530,15 @@ async fn notebook_entries_can_be_listed_revised_and_deleted() {
     assert_eq!(view["wake"]["kind"], "notebook_result");
     assert!(view["notebook_focus"].is_string());
     assert_eq!(view["recent_actions"]["items"][0]["about"], "page 2");
+    // Saved times are local, so the life does not have to guess them.
+    for at in [
+        &view["clock"]["now"],
+        &result["items"][0]["written_at"],
+        &view["notebook"]["recent_entries"][0]["written_at"],
+        &view["recent_actions"]["items"][0]["at"],
+    ] {
+        assert_eq!(at.as_str().map(str::len), Some("2026-12-17 10:43".len()));
+    }
 
     // A short ID works, alone or padded with zeros.
     let revise = notebook(NotebookAction::Revise {

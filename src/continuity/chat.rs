@@ -24,8 +24,9 @@ pub(super) async fn transcript(
     life: &Life,
     receipt: Option<&str>,
 ) -> Result<Vec<Value>> {
-    let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT json_extract(payload, '$.sender_id'), json_extract(payload, '$.body')
+    let zone = Store::life_zone(tx).await?;
+    let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT json_extract(payload, '$.sender_id'), json_extract(payload, '$.body'), observed_at
          FROM events WHERE event_kind = 'message' AND audience = 'participant'
          AND json_extract(payload, '$.sender_id') IN (?, ?)
          AND event_seq < COALESCE((SELECT event_seq FROM events WHERE event_kind = 'message'
@@ -39,7 +40,7 @@ pub(super) async fn transcript(
     .await?;
     let mut used = 0;
     let mut messages = Vec::new();
-    for (sender, body) in rows {
+    for (sender, body, at) in rows {
         used += body.len();
         if used > 8192 {
             break;
@@ -49,7 +50,8 @@ pub(super) async fn transcript(
         } else {
             "creator"
         };
-        messages.push(json!({"role": role, "text": body}));
+        messages
+            .push(json!({"role": role, "text": body, "at": super::notebook::local_time(zone, at)}));
     }
     messages.reverse();
     Ok(messages)
