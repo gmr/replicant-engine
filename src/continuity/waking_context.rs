@@ -113,6 +113,9 @@ impl Store {
                     "notebook" if operation["kind"] != "margin_note" => text(&operation["body"])
                         .or_else(|| text(&operation["query"]))
                         .or_else(|| text(&operation["resolution"]))
+                        .or_else(|| text(&operation["aim"]))
+                        .or_else(|| text(&operation["progress"]))
+                        .or_else(|| text(&operation["outcome"]))
                         .or_else(|| text(&operation["entry_id"]))
                         .or_else(|| {
                             (operation["kind"] == "list").then(|| {

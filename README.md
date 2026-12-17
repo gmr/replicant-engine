@@ -132,7 +132,9 @@ The live worker reviews completed creator exchanges when idle and can retain
 attributed memories tied to the original question and answer. A separate
 notebook operation records, revises, or closes a standing commitment. Open
 commitments stay available independently of the conversation summary and memory
-decay. Each commitment has a priority: high, normal (the default) or low. When
+decay. A life can also start a project: an aim, how it will know that it is done,
+and a next step. It gets turns like a commitment, with priority high by default,
+until the life finishes it. The timeline shows each start, step and outcome. Each commitment has a priority: high, normal (the default) or low. When
 the life is awake and idle, an agenda wake gives the commitment whose turn is
 due one turn of work. A turn is due 2 minutes (high), 30 minutes (normal) or
 1 hour (low) after its last turn. With a real model configured, an awake life

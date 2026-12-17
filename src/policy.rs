@@ -140,6 +140,27 @@ pub enum NotebookAction {
     CloseCommitment {
         commitment_id: String,
     },
+    /// Work with an end. A project is a commitment with steps, so it gets
+    /// agenda turns in the same way. Omitted priority means high.
+    StartProject {
+        aim: String,
+        done_when: String,
+        next_step: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        priority: Option<Priority>,
+    },
+    ProjectStep {
+        project_id: String,
+        progress: String,
+        next_step: String,
+        /// Omitted keeps the current priority.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        priority: Option<Priority>,
+    },
+    FinishProject {
+        project_id: String,
+        outcome: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

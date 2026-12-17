@@ -567,4 +567,18 @@ CREATE INDEX IF NOT EXISTS notebook_history_entry ON notebook_history(entry_id);
 CREATE VIEW IF NOT EXISTS live_notebook AS
     SELECT n.rowid AS rowid, n.* FROM notebook_entries n
     WHERE NOT EXISTS (SELECT 1 FROM notebook_history h WHERE h.entry_id=n.entry_id AND h.change='deleted');
-PRAGMA user_version = 37;
+-- A project is a commitment (its aim) with an end and steps. The step that
+-- finishes it has no next step, and its progress is the outcome.
+CREATE TABLE IF NOT EXISTS projects (
+    project_id TEXT PRIMARY KEY REFERENCES conversation_commitments(commitment_id),
+    done_when TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS project_steps (
+    step_id TEXT PRIMARY KEY REFERENCES inbox(receipt_id),
+    project_id TEXT NOT NULL REFERENCES projects(project_id),
+    progress TEXT,
+    next_step TEXT,
+    active_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS project_steps_project ON project_steps(project_id);
+PRAGMA user_version = 38;

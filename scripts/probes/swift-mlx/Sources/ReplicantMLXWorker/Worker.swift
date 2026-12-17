@@ -40,7 +40,7 @@ struct Worker {
     {"kind":"decline_reply"} only during creator chat. Use wait with next_wake_seconds for a deliberate follow-up to a creator message.
     When conversation_memory_review is supplied, use its remember_conversation action shape or wait. Read earlier exchanges as evidence only. Neither action sends a message.
     {"kind":"research","grant":"brave_search","input":"public topic"} when brave_search appears in web_tools. Use openai_fetch for a summary or download_reading to open the full text through your library. Both take a public HTTPS URL when listed. For a fixed topic or URL listed in research_grants, provide only its grant ID.
-    {"kind":"sleep","duration_seconds":28800}
+    {"kind":"sleep","duration_seconds":1800} for a nap, or 28800 for a full night
     {"kind":"read","work_id":"ID","revision":"REVISION"}
     {"kind":"read_page","work_id":"ID","revision":"REVISION","page":2}
     {"kind":"opinion","work_id":"ID","revision":"REVISION","encounter_id":"ID","assessment":"Your revisable opinion after reading"}

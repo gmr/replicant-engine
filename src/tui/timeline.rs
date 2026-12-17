@@ -285,6 +285,7 @@ impl TimelineEntry {
                 "Reply replaced".into(),
                 "Newer creator input arrived before the decision committed.".into(),
             ),
+            "project_changed" => (format!("Project {}", text("change")), text("text").into()),
             "commitment_changed" => ("Commitment".into(), label(text("change"))),
             "recall_planning" => ("Recall planning".into(), label(text("status"))),
             "sleep_started" => ("Fell asleep".into(), String::new()),

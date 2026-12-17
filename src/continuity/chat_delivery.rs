@@ -1047,6 +1047,93 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_project_gets_turns_until_the_life_finishes_it() {
+        let (_dir, store, clock, id) = fixture(4194304).await;
+        let act = async |operation: NotebookAction| {
+            let job = store.claim().await.unwrap().unwrap();
+            let request = store.inference_request(&job).await.unwrap();
+            let prompt: Value = serde_json::from_str(&request.prompt).unwrap();
+            let action = Action::Notebook { operation };
+            store
+                .finish_response(&job, choose(&job, request, action).await)
+                .await
+                .unwrap();
+            (job.receipt_id, prompt)
+        };
+        let (project, before) = act(NotebookAction::StartProject {
+            aim: "Write a story about a window.".into(),
+            done_when: "A draft has an ending.".into(),
+            next_step: "Choose the window.".into(),
+            priority: None,
+        })
+        .await;
+        assert_eq!(before["projects"]["open"], json!([]));
+        // The shapes that the life sees are valid actions.
+        for shape in before["projects"]["actions"].as_array().unwrap() {
+            serde_json::from_value::<Action>(shape.clone()).unwrap();
+        }
+        clock.advance(Duration::from_secs(120));
+        // A short ID works here too.
+        let (_, turn) = act(NotebookAction::ProjectStep {
+            project_id: project[..8].into(),
+            progress: "It is the kitchen window.".into(),
+            next_step: "Write the first page.".into(),
+            priority: None,
+        })
+        .await;
+        let focus = &turn["agenda_focus"]["project"];
+        assert_eq!(turn["wake"]["kind"], "agenda");
+        assert_eq!(focus["project_id"], project.as_str());
+        assert_eq!(focus["next_step"], "Choose the window.");
+        assert_eq!(turn["commitments"], json!([]));
+        clock.advance(Duration::from_secs(120));
+        let (_, turn) = act(NotebookAction::FinishProject {
+            project_id: project.clone(),
+            outcome: "The story has an ending.".into(),
+        })
+        .await;
+        let focus = &turn["agenda_focus"]["project"];
+        assert_eq!(focus["next_step"], "Write the first page.");
+        assert_eq!(
+            focus["steps_done"][0]["progress"],
+            "It is the kitchen window."
+        );
+        assert!(focus["steps_done"][0]["at"].is_string());
+        // It is finished: no more turns, and a later step is refused.
+        clock.advance(Duration::from_secs(1800));
+        let (late, turn) = act(NotebookAction::ProjectStep {
+            project_id: project.clone(),
+            progress: "More.".into(),
+            next_step: "More.".into(),
+            priority: None,
+        })
+        .await;
+        assert_eq!(turn["wake"]["kind"], "idle");
+        assert_eq!(turn["projects"]["open"], json!([]));
+        assert_eq!(
+            turn["projects"]["recently_finished"][0]["outcome"],
+            "The story has an ending."
+        );
+        let steps: Vec<String> = sqlx::query_scalar("SELECT step_id FROM project_steps")
+            .fetch_all(&store.pool(&id).await.unwrap())
+            .await
+            .unwrap();
+        assert_eq!(steps.len(), 3);
+        assert!(!steps.contains(&late));
+    }
+
+    #[test]
+    fn the_local_worker_shows_the_same_action_shapes() {
+        let worker =
+            include_str!("../../scripts/probes/swift-mlx/Sources/ReplicantMLXWorker/Worker.swift");
+        for line in include_str!("../basalt_prompt.txt").lines() {
+            if line.starts_with("{\"kind\"") {
+                assert!(worker.contains(line), "Worker.swift does not have: {line}");
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn a_distant_wake_or_deferred_reply_does_not_stop_idle_turns() {
         let (_dir, store, clock, id) = fixture(4194304).await;
         say(&store, &id, "ask", "What do you want to learn?").await;

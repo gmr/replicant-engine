@@ -73,6 +73,30 @@ impl Store {
                     .await?
                     .then(Vec::new))
             }
+            NotebookAction::StartProject {
+                aim,
+                done_when,
+                next_step,
+                ..
+            } => Ok([aim, done_when, next_step]
+                .iter()
+                .all(|text| valid_text(text, NOTE_BYTES))
+                .then(Vec::new)),
+            NotebookAction::ProjectStep {
+                project_id,
+                progress,
+                next_step,
+                ..
+            } => Ok((valid_text(progress, NOTE_BYTES)
+                && valid_text(next_step, NOTE_BYTES)
+                && Self::project_open(tx, project_id).await?)
+                .then(Vec::new)),
+            NotebookAction::FinishProject {
+                project_id,
+                outcome,
+            } => Ok((valid_text(outcome, NOTE_BYTES)
+                && Self::project_open(tx, project_id).await?)
+                .then(Vec::new)),
             NotebookAction::Search { query } => {
                 Ok((valid_text(query, SEARCH_BYTES) && !terms(query).is_empty()).then(Vec::new))
             }
@@ -126,7 +150,9 @@ impl Store {
         | NotebookAction::ReviseCommitment {
             commitment_id: id, ..
         }
-        | NotebookAction::CloseCommitment { commitment_id: id }) = action
+        | NotebookAction::CloseCommitment { commitment_id: id }
+        | NotebookAction::ProjectStep { project_id: id, .. }
+        | NotebookAction::FinishProject { project_id: id, .. }) = action
         else {
             return Ok(());
         };
@@ -216,6 +242,7 @@ impl Store {
             "SELECT c.commitment_id,c.body,COALESCE(a.priority,'normal')
              FROM conversation_commitments c LEFT JOIN commitment_agenda a USING (commitment_id)
              WHERE c.closed_active_ms IS NULL
+               AND c.commitment_id NOT IN (SELECT project_id FROM projects)
              ORDER BY CASE COALESCE(a.priority,'normal') WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END,
                       c.updated_active_ms DESC,c.rowid DESC LIMIT 8",
         )
@@ -229,7 +256,7 @@ impl Store {
             .collect())
     }
 
-    async fn set_priority(
+    pub(super) async fn set_priority(
         tx: &mut Transaction<'_, Sqlite>,
         commitment: &str,
         priority: Option<crate::policy::Priority>,
@@ -337,6 +364,14 @@ impl Store {
         .bind(receipt)
         .fetch_optional(&mut **tx)
         .await?;
+        if let Some((id, _, _)) = &row
+            && let Some(project) = Self::open_projects(tx, Some(id)).await?.pop()
+        {
+            return Ok(Some(json!({
+                "project": project,
+                "instructions": "This turn is for this project of yours. Do its next_step now with the action that fits, for example research, read, create or send. When a step is done, save it with project_step and set next_wake_seconds to continue soon."
+            })));
+        }
         Ok(row.map(|(id, body, priority)| json!({
             "commitment_id": id,
             "body": excerpt(&body, 512),
@@ -417,6 +452,11 @@ impl Store {
             | NotebookAction::ReviseCommitment { .. }
             | NotebookAction::CloseCommitment { .. } => {
                 return Self::commit_commitment(tx, life, receipt, action).await;
+            }
+            NotebookAction::StartProject { .. }
+            | NotebookAction::ProjectStep { .. }
+            | NotebookAction::FinishProject { .. } => {
+                return Self::commit_project(tx, life, receipt, action).await;
             }
             NotebookAction::Write { body } => ("note", body, None),
             NotebookAction::OpenQuestion { body } => ("question", body, None),
