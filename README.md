@@ -96,7 +96,8 @@ Chat opens with the message editor focused. Type directly and press Enter to
 send. Type `list` or press Tab to open the named life picker. Use ↑ and ↓ to
 move, then Enter to open the selected conversation. The advanced `list`
 command also supports selection by name. Use the arrow keys to move within the
-message editor, Ctrl+J for a newline, PgUp/PgDn for history and Ctrl+Q to quit.
+message editor, Ctrl+J for a newline, PgUp/PgDn for history, End for the newest
+message when the editor is empty, and Ctrl+Q to quit.
 F2 opens advanced commands such as `create examples/mara.toml`, `timeline`
 and `pause`. Esc returns from advanced commands. F3 opens help.
 You can also run these commands from chat with a slash, for example `/status`,

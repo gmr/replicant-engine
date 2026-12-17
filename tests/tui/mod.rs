@@ -132,19 +132,46 @@ fn cursor_at_a_soft_wrap_uses_the_same_row_for_drawing_and_navigation() {
     composer.insert(&"a".repeat(29));
     composer.left();
     let mut terminal = Terminal::new(TestBackend::new(48, 14)).unwrap();
-    terminal.draw(|frame| draw(frame, &chat)).unwrap();
+    terminal.draw(|frame| draw(frame, &mut chat)).unwrap();
     let wrapped_cursor = terminal.backend_mut().get_cursor_position().unwrap();
     chat.conversations
         .get_mut(A)
         .unwrap()
         .composer
         .move_vertical(28, -1);
-    terminal.draw(|frame| draw(frame, &chat)).unwrap();
+    terminal.draw(|frame| draw(frame, &mut chat)).unwrap();
     let start = terminal.backend_mut().get_cursor_position().unwrap();
     assert_eq!(start.x, wrapped_cursor.x);
     assert_eq!(start.y + 1, wrapped_cursor.y);
     assert_eq!(chat.conversations[A].composer.cursor, 0);
 }
+#[test]
+fn page_down_works_at_once_after_too_many_page_ups() {
+    use ratatui::{Terminal, backend::TestBackend};
+    let mut chat = chat();
+    let conversation = chat.conversations.get_mut(A).unwrap();
+    for n in 0..40 {
+        let message = ("Mara".into(), String::new(), format!("message {n}"));
+        conversation.messages.insert(n, message);
+    }
+    conversation.scroll = 10000;
+    let mut terminal = Terminal::new(TestBackend::new(60, 20)).unwrap();
+    let mut screen = |chat: &mut _| {
+        terminal.draw(|frame| draw(frame, chat)).unwrap();
+        let cells = &terminal.backend().buffer().content;
+        cells.iter().map(|cell| cell.symbol()).collect::<String>()
+    };
+    let top = screen(&mut chat);
+    assert!(top.contains("message 0 ") && top.contains("End for newer"));
+    let scroll = chat.conversations[A].scroll;
+    assert!(scroll < 130, "{scroll}");
+    chat.conversations.get_mut(A).unwrap().scroll = scroll - 10;
+    assert!(!screen(&mut chat).contains("message 0 "));
+    chat.conversations.get_mut(A).unwrap().scroll = 0;
+    let newest = screen(&mut chat);
+    assert!(newest.contains("message 39") && !newest.contains("End for newer"));
+}
+
 #[test]
 fn chat_renders_at_normal_small_and_minimum_terminal_sizes() {
     use ratatui::{Terminal, backend::TestBackend};
@@ -156,7 +183,7 @@ fn chat_renders_at_normal_small_and_minimum_terminal_sizes() {
         .insert("Hello Mara");
     for (width, height) in [(120, 32), (60, 20), (48, 14), (30, 8)] {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-        terminal.draw(|f| draw(f, &chat)).unwrap();
+        terminal.draw(|f| draw(f, &mut chat)).unwrap();
         let content = terminal
             .backend()
             .buffer()

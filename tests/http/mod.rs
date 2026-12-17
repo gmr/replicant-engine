@@ -1231,7 +1231,7 @@ async fn chat_uses_authenticated_thread_and_only_renders_visible_text() {
     .1;
     chat.update_activity(&id, &status);
     assert_eq!(status["last_creator_turn"]["job_status"], "processing");
-    let render = |chat: &Chat| {
+    let render = |chat: &mut Chat| {
         let mut terminal = Terminal::new(TestBackend::new(110, 26)).unwrap();
         terminal.draw(|frame| draw(frame, chat)).unwrap();
         terminal
@@ -1242,17 +1242,17 @@ async fn chat_uses_authenticated_thread_and_only_renders_visible_text() {
             .map(|c| c.symbol())
             .collect::<String>()
     };
-    assert!(render(&chat).contains("Thinking…"));
+    assert!(render(&mut chat).contains("Thinking…"));
     chat.toggle_thinking();
     chat.update_activity(&id, &status);
-    assert!(!render(&chat).contains("Thinking…"));
+    assert!(!render(&mut chat).contains("Thinking…"));
     store.finish_scripted(&job).await.unwrap();
     let before = store.get(&owner(), &id).await.unwrap().sequence;
     let page = call(&router, "GET", &msg.path, &token, "read", Value::Null)
         .await
         .1;
     chat.apply_page(&id, &page);
-    let display = render(&chat);
+    let display = render(&mut chat);
     assert!(display.contains("Hello Mara"));
     assert!(display.contains("I received your message."));
     assert!(!display.contains("receipt_id") && !display.contains("policy_audit"));

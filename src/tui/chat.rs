@@ -581,14 +581,25 @@ fn chat_columns(area: Rect) -> [Rect; 2] {
     ])
     .areas(area)
 }
-pub fn draw(frame: &mut Frame, chat: &Chat) {
+pub fn draw(frame: &mut Frame, chat: &mut Chat) {
+    if let Some(scroll) = draw_chat(frame, chat)
+        && let Some(id) = chat.selected_id()
+        && let Some(conversation) = chat.conversations.get_mut(&id)
+    {
+        conversation.scroll = scroll;
+    }
+}
+
+/// Returns the scroll position without the part past the first line. If that
+/// part stays, Page Down seems to do nothing.
+fn draw_chat(frame: &mut Frame, chat: &Chat) -> Option<usize> {
     let area = frame.area();
     if area.width < 48 || area.height < 14 {
         frame.render_widget(
             Paragraph::new("Enlarge the terminal to at least 48 × 14. Ctrl+Q quits."),
             area,
         );
-        return;
+        return None;
     }
     let rows = Layout::vertical([
         Constraint::Length(3),
@@ -659,7 +670,7 @@ pub fn draw(frame: &mut Frame, chat: &Chat) {
     let height = right[0].height.saturating_sub(2) as usize;
     let mut lines = Vec::<Line>::new();
     let help = format!(
-        "F3 closes help. F2 opens advanced commands. F5 opens the timeline.\nType a slash command to run it from here. Esc returns to chat.\n{commands}\nType list or press Tab to open the life picker. ↑ ↓ moves, Enter selects.\nArrow keys move in the message box. Ctrl+J inserts a new line. Enter sends.\n/search <public topic> and /fetch <public HTTPS URL> use enabled web tools.\nPgUp / PgDn scroll. Ctrl+R retries an uncertain send.\nF4 toggles activity for operators and observers.\nCtrl+Q exits.",
+        "F3 closes help. F2 opens advanced commands. F5 opens the timeline.\nType a slash command to run it from here. Esc returns to chat.\n{commands}\nType list or press Tab to open the life picker. ↑ ↓ moves, Enter selects.\nArrow keys move in the message box. Ctrl+J inserts a new line. Enter sends.\n/search <public topic> and /fetch <public HTTPS URL> use enabled web tools.\nPgUp / PgDn scroll. End shows the newest message when the message box is empty.\nCtrl+R retries an uncertain send.\nF4 toggles activity for operators and observers.\nCtrl+Q exits.",
         commands = COMMANDS.map(|name| format!("/{name}")).join("  "),
     );
     let hint = if chat.help {
@@ -698,10 +709,13 @@ pub fn draw(frame: &mut Frame, chat: &Chat) {
         }
         lines.reverse();
     }
-    let offset = if chat.help {
-        scroll.min(lines.len().saturating_sub(height))
+    let last = lines.len().saturating_sub(height);
+    let scroll = scroll.min(last);
+    let offset = if chat.help { scroll } else { last - scroll };
+    let title = if scroll > 0 && !chat.help {
+        format!("{title}· PgDn or End for newer messages ")
     } else {
-        lines.len().saturating_sub(height + scroll)
+        title
     };
     frame.render_widget(
         Paragraph::new(
@@ -779,6 +793,7 @@ pub fn draw(frame: &mut Frame, chat: &Chat) {
         ))),
         rows[2],
     );
+    Some(scroll)
 }
 
 pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error>> {
@@ -961,7 +976,7 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
                     }
                 }
             }
-            let area = terminal.draw(|f| draw(f, &chat))?.area;
+            let area = terminal.draw(|f| draw(f, &mut chat))?.area;
             if !event::poll(Duration::from_millis(50))? {
                 continue;
             }
@@ -1088,6 +1103,7 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
                                     if key.code == KeyCode::Up { -1 } else { 1 },
                                 ),
                                 KeyCode::Home => c.composer.move_to(0),
+                                KeyCode::End if c.composer.text.is_empty() => c.scroll = 0,
                                 KeyCode::End => c.composer.move_to(c.composer.text.len()),
                                 _ => {}
                             }
