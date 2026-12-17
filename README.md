@@ -16,11 +16,15 @@ experimental defaults, release gates and open decisions.
 - **Live creator chat.** A replicant can reply, wait, defer or decline. It uses
   the same mood, rest, drive, goal, commitment and relationship context as its
   autonomous decisions. See the [creator chat guide](doc/creator-chat.md).
+- **Self-directed activity.** An awake life gets turns of its own. It can start
+  and finish projects, follow public feeds, message its creator first, and ask
+  for a tool that it does not have. See [autonomous activity](doc/autonomy.md).
 - **Reading and opinions.** A life reads granted works page by page, forms and
   revises opinions, writes marginalia and authored reflections, and keeps a
   searchable notebook. See [goals](doc/m2-goals.md) and [memory](doc/m3-memory.md).
 - **Time, sleep and memory.** Active time stops when a life is paused. Sleep runs
-  bounded memory reviews and optional dreams. Recall fades according to seeded
+  bounded memory reviews and optional dreams. Sleep is the life's choice:
+  tiredness does not block an action. Recall fades according to seeded
   forgetfulness. See [initiative](doc/m2-initiative.md).
 - **Mood, drives and development.** Appraisals change [mood](doc/m2-affect.md);
   [six drives](doc/m2-drives.md) change with activity;
@@ -35,7 +39,7 @@ experimental defaults, release gates and open decisions.
   [snapshot sharing](doc/m4-snapshot-sharing.md).
 - **Research and writing.** Optional [Brave Search](doc/brave-search.md) and
   [OpenAI page summaries](doc/openai-fetch.md), public page downloads, and
-  [private drafts](doc/m5-writing.md).
+  [private drafts](doc/m5-writing.md) that a life can show its creator.
 - **Operations.** Scoped credentials, idempotent commands, resumable event
   streams, token budgets, [encrypted backup and restore](doc/m6-recovery.md) and
   an [operations runner](doc/m6-operations.md).
@@ -82,7 +86,9 @@ incoming message, recall plans, inference results with latency and tokens,
 committed decisions, and failure codes with the raw model output.
 With the local MLX worker, startup verifies and loads the checkpoint and runs a
 small prefill before taking the first inference job. Wait for `local model ready`
-on stdout before sending the first message.
+on stdout before sending the first message. The worker has its own copy of the
+instructions for the model. After an update that changes
+`scripts/probes/swift-mlx`, stop the daemon and run `just mlx-worker`.
 Optional arguments override the defaults: `just daemon <data-dir> <address> <delay-ms>`
 and `just tui <url> <token-file>`.
 
@@ -98,16 +104,23 @@ You can also run these commands from chat with a slash, for example `/status`,
 for a second Enter. A mistyped command stays in the message box and is not sent.
 `/clear` empties the chat screen, also for later sessions. The life keeps its
 memory of the conversation, and `/history` shows it on the screen again.
-A life's drafts are private, but it can show you one. The title and exact text
-arrive as a chat message, and you can answer in chat.
-`/self` shows how a life describes itself, newest first.
-A life can follow public RSS and Atom feeds. The daemon checks each feed about
-every hour, and the life gets a turn when a feed has something new. The
-timeline shows what it follows.
-A life can ask for an ability that it does not have. `/status` shows when a
-request waits. `/requests` lists them, and `/approve <id> <note>` or
-`/decline <id> <note>` answers. An approval adds no ability: you still add it.
 In chat, `/search` is a web search; use `search` in F2 to search memories.
+
+A life can act on its own in ways that you see in chat or in the timeline:
+
+- **Drafts.** Drafts are private, but a life can show you one. The title and
+  exact text arrive as a chat message, and you can answer in chat.
+- **Self-image.** `/self` shows how a life describes itself, newest first. A
+  self-image comes from a sleep review.
+- **Feeds.** A life can follow up to 20 public RSS and Atom feeds. The daemon
+  checks each feed about every hour, and the life gets a turn when a feed has
+  something new. This needs MLX, Basalt or Ollama. The timeline shows what it
+  follows.
+- **Tool requests.** A life can ask for an ability that it does not have.
+  `/status` shows when a request waits. `/requests` lists them, and
+  `/approve <id> <note>` or `/decline <id> <note>` answers. An approval adds no
+  ability: you still add it.
+
 F5 opens the live timeline with time, action, actor, and content columns. New
 events appear automatically. Use ↑/↓ to inspect older entries, Enter for the
 event details, and End to return to the latest event and follow new entries.
@@ -143,7 +156,9 @@ notebook operation records, revises, or closes a standing commitment. Open
 commitments stay available independently of the conversation summary and memory
 decay. A life can also start a project: an aim, how it will know that it is done,
 and a next step. It gets turns like a commitment, with priority high by default,
-until the life finishes it. The timeline shows each start, step and outcome. Each commitment has a priority: high, normal (the default) or low. When
+until the life finishes it. The timeline shows each start, step and outcome.
+
+Each commitment has a priority: high, normal (the default) or low. When
 the life is awake and idle, an agenda wake gives the commitment whose turn is
 due one turn of work. A turn is due 2 minutes (high), 30 minutes (normal) or
 1 hour (low) after its last turn. With a real model configured, an awake life
@@ -186,7 +201,10 @@ restart the daemon. Replicants can choose to search or fetch public pages on
 their own. `brave_search` finds public sources and `openai_fetch` returns a
 cited summary for an exact public URL. For full text, paste a public HTTPS URL
 into chat or say “Read this: <URL>.” `download_reading` extracts the text of
-public HTML or UTF-8 plain text into the life’s private library. It works with
+public HTML or plain text into the life’s private library. The text must be
+UTF-8, or declare ISO-8859-1 or Windows-1252 as many old pages do. If a download
+fails, the life sees whether the address is wrong (404), the site refuses
+programs (403), or the source is not available. It works with
 MLX, Basalt or Ollama and requires no search API key. The daemon prints the available
 web tools at startup. Use `/read <URL>` to request a full-text download directly,
 or `/search` and `/fetch` for search and summary.
@@ -201,8 +219,9 @@ api_key = "your-openai-api-key"
 
 Keep keys in the local store. Config-check output and backups omit them.
 Web research shares limits of 60 calls per life per active hour and 1,000 calls
-per store per UTC day. To let a life start a conversation with its creator,
-enable creator outreach separately.
+per store per UTC day. With a real model configured, a life can message its
+creator first on any waking turn; mute or block it to stop that. The optional
+creator outreach setting also gives it a separate turn for this.
 [Brave Search setup](doc/brave-search.md) · [OpenAI fetch setup](doc/openai-fetch.md) · [Creator outreach](doc/autonomy.md)
 
 For full-text reading, use `import <work.json>` in the TUI's F2 view with

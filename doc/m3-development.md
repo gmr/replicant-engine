@@ -17,8 +17,9 @@ the original type.
 
 A sleep review can include an optional `development` proposal with supporting and
 conflicting encounter IDs, coordinate deltas, an optional self-image and a reason.
-All sources must be distinct, granted, currently recall-eligible members of this
-cycle's bounded review batch. Supporting and conflicting sets cannot overlap.
+All sources must be distinct, granted and currently recall-eligible. Each one must
+be in this cycle's bounded review batch, or be one of up to eight older memories
+that the review offers in `sleep_review.development.sources`. Supporting and conflicting sets cannot overlap.
 Reflections, dreams, drafts, participant labels and self-descriptions cannot count
 as independent encounters.
 

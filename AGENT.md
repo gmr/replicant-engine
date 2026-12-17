@@ -40,9 +40,33 @@ Persistence lives in `src/continuity/`; HTTP and terminal clients are separate.
 Integration suites live under `tests/<feature>/mod.rs`, registered by
 `tests/tests.rs`. Keep changes focused and preserve existing user edits.
 
+The fixed model instructions exist two times: in `src/basalt_prompt.txt` and in
+`Worker.swift` under `scripts/probes/swift-mlx/Sources/ReplicantMLXWorker/`.
+Change both together; the worker then needs `just mlx-worker`. For a new action,
+put its JSON shape in the per-turn context (see `projects_context`), so that
+neither copy changes. Add a test that parses the shown shape as an `Action`.
+
+A life acts on what its context says. When an action fails or is held, give the
+life the specific reason and the next step, not a general code.
+
+Reuse these helpers:
+
+- `reading_download::get` for public pages and feeds. It permits only public
+  HTTPS addresses and limits size, time and redirects.
+- `close_pool` in `src/continuity/mod.rs` to close a store file. One
+  `Pool::close` can leave a connection open.
+- `event` with `observe_effect` to record a change and give the life a turn. Add
+  the wake kind in `src/continuity/scheduler.rs` and a label in
+  `src/tui/timeline.rs`.
+
 Update `doc/openapi.json` when changing HTTP routes or response shapes. Document
-new user commands and actual limitations. Make schema changes compatible with
-existing stores and test migration and restart behavior using disposable data.
+new user commands and actual limitations. A chat slash command needs an entry in
+`COMMANDS` in `src/tui/chat.rs` and in the help text in `src/tui.rs`.
+
+Make schema changes compatible with existing stores and test migration and
+restart behavior using disposable data. For a new table, add
+`CREATE TABLE IF NOT EXISTS` to `src/continuity/life.sql`, then increase
+`user_version` there and `LIFE_SCHEMA_VERSION` in `src/continuity/mod.rs`.
 Never use the user's live data directory for automated tests.
 
 ## Commands and validation
@@ -52,6 +76,8 @@ just compile
 just initialize  # Once, for a new local store and private operator token
 just daemon      # Foreground; Ctrl-C stops the daemon
 just tui         # In a separate terminal
+just shutdown    # Stop the daemon after its current operation
+just mlx-worker  # Rebuild the local MLX worker; stop the daemon first
 
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
