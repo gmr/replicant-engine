@@ -439,9 +439,9 @@ pub(crate) fn close_object(text: &str) -> Option<serde_json::Value> {
     serde_json::from_str(&format!("{}}}", strip_code_fence(text))).ok()
 }
 
-/// Models sometimes close a nested action one brace too late, which puts the
-/// top-level fields inside `action`. No action has a field with these names.
-/// Move each one back; a field that is already at the top level wins.
+/// Models sometimes close a nested object one brace too late or too early,
+/// which puts a field one level away from its place. The moved names exist in
+/// one place only, so the place is certain. A field already there wins.
 fn lift_top_level_fields(value: &mut serde_json::Value) {
     let Some(decision) = value.as_object_mut() else {
         return;
@@ -457,12 +457,31 @@ fn lift_top_level_fields(value: &mut serde_json::Value) {
         "interruption",
         "appraisal",
     ] {
-        let moved = decision
-            .get_mut("action")
-            .and_then(|action| action.as_object_mut())
-            .and_then(|action| action.remove(key));
-        if let Some(moved) = moved {
-            decision.entry(key).or_insert(moved);
+        for parent in ["action", "review"] {
+            let moved = decision
+                .get_mut(parent)
+                .and_then(|parent| parent.as_object_mut())
+                .and_then(|parent| parent.remove(key));
+            if let Some(moved) = moved {
+                decision.entry(key).or_insert(moved);
+            }
+        }
+    }
+    if let Some(action) = decision
+        .get_mut("review")
+        .and_then(|review| review.as_object_mut())
+        .and_then(|review| review.remove("action"))
+    {
+        decision.entry("action").or_insert(action);
+    }
+    for key in ["cycle_id", "ratings", "development"] {
+        if decision
+            .get("review")
+            .is_some_and(|review| review.is_object())
+            && let Some(moved) = decision.remove(key)
+            && let Some(review) = decision["review"].as_object_mut()
+        {
+            review.entry(key).or_insert(moved);
         }
     }
 }
@@ -856,6 +875,27 @@ mod tests {
         assert_eq!(
             code(r#"{"action":{"kind":"notebook","operation":{"kind":"write","body":"x"#),
             "not_json"
+        );
+    }
+
+    #[test]
+    fn misplaced_review_fields_are_repaired() {
+        let review = r#""cycle_id":"c","ratings":[]"#;
+        let development = r#""development":{"supporting":[],"conflicting":[],"changes":[],"self_image":null,"reason":"r"}"#;
+        let rest = r#""action":{"kind":"wait"},"note":"","next_wake_seconds":null"#;
+        for text in [
+            format!(r#"{{"review":{{{review}}},{development},{rest}}}"#),
+            format!(r#"{{"review":{{{review},{development},{rest}}}}}"#),
+            format!(r#"{{"review":{{{review},{development}}},{rest}}}"#),
+        ] {
+            let review = decode_decision(&text).unwrap().review.unwrap();
+            assert_eq!(review.cycle_id, "c");
+            assert_eq!(review.development.unwrap().reason, "r", "{text}");
+        }
+        // Without a review there is no place for it.
+        assert_eq!(
+            code(&format!("{{{development},{rest}}}")),
+            "unknown_field:decision"
         );
     }
 
