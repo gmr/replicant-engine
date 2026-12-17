@@ -236,6 +236,7 @@ impl TimelineEntry {
                     },
                 )
             }
+            "inference_retried" => ("Asked again".into(), text("error").into()),
             "appraisal_skipped" => ("Reading appraisal skipped".into(), label(text("reason"))),
             "appraisal_rejected" => ("Reading appraisal rejected".into(), label(text("reason"))),
             "relationship_appraisal_skipped" => (

@@ -287,6 +287,7 @@ pub const MAX_REJECTED_OUTPUT_BYTES: usize = 48_000;
 
 /// Model output from an attempt that failed to decode. A provider returns it
 /// only when the engine asked for it. Never format, log or prompt with it.
+#[derive(Clone)]
 pub struct RejectedOutput {
     pub answer: ReasoningSegment,
     pub reasoning: Option<ReasoningSegment>,
@@ -338,8 +339,8 @@ pub enum InferenceError {
     ScriptMismatch,
     #[error("invalid structured decision; output withheld")]
     InvalidDecision,
-    /// A decode failure with a safe reason code. The code names engine schema
-    /// fields only; it never holds model values, text or unknown keys.
+    /// A decode failure with a safe reason code. The code names fields only; it
+    /// never holds model values or text. An unknown key must look like a field.
     #[error("invalid structured decision ({0}); output withheld")]
     DecodeFailed(String),
     #[error("the engine rejected the proposed decision: {reason}")]
@@ -443,9 +444,6 @@ pub(crate) fn close_object(text: &str) -> Option<serde_json::Value> {
 /// which puts a field one level away from its place. The moved names exist in
 /// one place only, so the place is certain. A field already there wins.
 fn lift_top_level_fields(value: &mut serde_json::Value) {
-    let Some(decision) = value.as_object_mut() else {
-        return;
-    };
     for key in [
         "note",
         "next_wake_seconds",
@@ -457,16 +455,19 @@ fn lift_top_level_fields(value: &mut serde_json::Value) {
         "interruption",
         "appraisal",
     ] {
-        for parent in ["action", "review"] {
-            let moved = decision
-                .get_mut(parent)
+        for parent in ["/action/operation", "/action", "/review"] {
+            let moved = value
+                .pointer_mut(parent)
                 .and_then(|parent| parent.as_object_mut())
                 .and_then(|parent| parent.remove(key));
-            if let Some(moved) = moved {
+            if let (Some(moved), Some(decision)) = (moved, value.as_object_mut()) {
                 decision.entry(key).or_insert(moved);
             }
         }
     }
+    let Some(decision) = value.as_object_mut() else {
+        return;
+    };
     if let Some(action) = decision
         .get_mut("review")
         .and_then(|review| review.as_object_mut())
@@ -530,7 +531,8 @@ fn schema_reason(error: &serde_path_to_error::Error<serde_json::Error>) -> Strin
     use serde_path_to_error::Segment;
     let message = error.inner().to_string();
     let mut segments: Vec<_> = error.path().iter().collect();
-    // An unknown field's own key is model text; report its parent only.
+    // The message names an unknown field. Its key is model text, so report it
+    // only when it looks like a field name.
     if message.starts_with("unknown field")
         && let Some(Segment::Map { key }) = segments.last()
         && Some(key.as_str()) == backticked(&message)
@@ -553,7 +555,10 @@ fn schema_reason(error: &serde_path_to_error::Error<serde_json::Error>) -> Strin
         }
     }
     if message.starts_with("unknown field") {
-        format!("unknown_field:{path}")
+        match backticked(&message).and_then(schema_name) {
+            Some(name) => format!("unknown_field:{path}.{name}"),
+            None => format!("unknown_field:{path}"),
+        }
     } else if message.starts_with("missing field") {
         match backticked(&message).and_then(schema_name) {
             Some(name) => format!("missing_field:{path}.{name}"),
@@ -840,7 +845,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             unknown.relationship_dropped.as_deref(),
-            Some("unknown_field:decision.relationship.evidence")
+            Some("unknown_field:decision.relationship.evidence.secret_x")
         );
         // Other fields still fail the whole decision.
         assert_eq!(
@@ -864,6 +869,14 @@ mod tests {
             assert!(matches!(decision.action, Action::Notebook { .. }));
             assert_eq!(decision.next_wake_seconds, Some(7));
         }
+        let inside = r#"{"action":{"kind":"notebook","operation":{"kind":"write","body":"x","note":"","next_wake_seconds":7}}}"#;
+        assert_eq!(decode_decision(inside).unwrap().next_wake_seconds, Some(7));
+        assert_eq!(
+            code(
+                r#"{"action":{"kind":"notebook","operation":{"kind":"write","body":"x","mood":1}}}"#
+            ),
+            "unknown_field:decision.action.mood"
+        );
         // The top-level value wins over a copy inside the action.
         let copy = r#"{"action":{"kind":"wait","next_wake_seconds":9},"note":"","next_wake_seconds":null}"#;
         assert_eq!(decode_decision(copy).unwrap().next_wake_seconds, None);
@@ -895,7 +908,7 @@ mod tests {
         // Without a review there is no place for it.
         assert_eq!(
             code(&format!("{{{development},{rest}}}")),
-            "unknown_field:decision"
+            "unknown_field:decision.development"
         );
     }
 
@@ -925,7 +938,7 @@ mod tests {
             ),
             (
                 r#"{"appraisal":{"encounter_id":"e","valence_impulse":0,"arousal_impulse":0,"curiosity_delta":0,"secret_why":"x"},"action":{"kind":"wait"},"note":"","next_wake_seconds":null}"#,
-                "unknown_field:decision.appraisal",
+                "unknown_field:decision.appraisal.secret_why",
             ),
             (r#"{"note":""}"#, "missing_field:decision.action"),
             (

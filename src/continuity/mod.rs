@@ -133,8 +133,17 @@ fn hold_reason(action: &Action, life: &Life) -> Option<String> {
             return Some("Your creator did not get this message. A message can have at most 4096 bytes and cannot be sent while a mute or block is active.".into());
         }
         Action::Notebook { .. } => "",
+        Action::AssessReading { .. } | Action::Opinion { .. } => {
+            return Some(format!(
+                "The assessment was not saved. It can have at most {} bytes. encounter_id must be the encounter ID of a page you read and still remember. revises must be null or the opinion ID of your current view of the same work. It is not an encounter ID.",
+                reading::MAX_ASSESSMENT_BYTES
+            ));
+        }
         _ => return None,
     };
+    if text.len() <= MAX_NOTE_BYTES && matches!(action, Action::Reflect { .. }) {
+        return Some("The reflection was not saved. evidence_ids takes 1 to 8 different encounter IDs of pages you read and still remember. Notebook entry IDs do not work there. To write about your notes, use notebook write.".into());
+    }
     if text.len() <= MAX_NOTE_BYTES {
         return matches!(action, Action::Notebook { .. }).then(|| {
             "The text was empty, or the ID is not one you can use here. Use revise and delete only with notes, margin notes and questions.".into()

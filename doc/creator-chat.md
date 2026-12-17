@@ -45,7 +45,9 @@ The client sends the basename and text. The daemon never opens a client path.
 Timeline and decision history distinguish generation failures from a decoded
 proposal that the engine rejected. They show the task, safe validation reason,
 prompt sections and task instructions when available, the decoded action shape,
-and retry status. Malformed creator replies get one automatic retry, using the same receipt and
+and retry status. The engine asks once more for each malformed waking answer, in
+the same turn and with the same research result, and records `inference_retried`.
+A creator reply that fails again gets one more attempt later, using the same receipt and
 the recorded failure as context. The life receives a short recent error
 history in its own waking context. The history excludes raw context values, raw model output and
 private reasoning. A conversation-memory review can keep valid entries from a
@@ -62,8 +64,9 @@ in brackets after the error.
 | `rejection_code` | The decoded decision failed an engine check, for example `review.rating.encounter_not_in_batch`, `review.cycle_mismatch`, `development.span_insufficient`, `sleep_task.forbidden_field:interruption`, `request_dream_without_sleep` or `usage.input_exceeds_window`. |
 | `rejection_field` | The engine field path of that check, for example `review.ratings[].reason`. |
 
-A path names engine schema fields only. For an unknown field, the path names
-the object that held it, never the unknown key. No code holds a value, text
+For an unknown field, the path names the object that held it and then the
+unknown key, if the key is at most 40 lowercase letters, digits or underscores.
+Inside a notebook operation, the path stops at `action`. No code holds a value, text
 or ID from the model output. The decoded `output` shape also reports review,
 dream, development, interruption, `request_dream`, a nonempty note and the
 rating count.

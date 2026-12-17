@@ -280,72 +280,85 @@ impl App {
                             *self.active.lock().await = None;
                             continue;
                         }
-                        let mut prompt_shape = inference_feedback::prompt_shape(&request);
                         // Verbose mode asks for raw output to print it; the store
                         // keeps it only when capture_rejected_decision is on.
                         let capture =
                             self.store.capture_rejected_decision() || crate::verbose::on();
-                        let (result, mut captured) = generate_decision(
-                            &provider,
-                            request.clone(),
-                            &cancel,
-                            !memory_review,
-                            capture,
-                        )
-                        .await;
-                        if settle_usage
-                            && !cancel.is_cancelled()
-                            && let Ok((response, _)) = &result
-                        {
-                            let _ = self
-                                .store
-                                .settle_local_usage(&job, &job.reservation_id, response.usage)
-                                .await;
-                        }
-                        let result = match result {
-                            Ok((response, _))
-                                if matches!(
-                                    response.decision.action,
-                                    crate::policy::Action::Research { .. }
-                                ) =>
+                        let mut reservation = job.reservation_id.clone();
+                        let mut retried = false;
+                        // One decision can take more than one generation: one more
+                        // after a research call, and one more after a malformed
+                        // answer. The request keeps the research result.
+                        let (result, captured, prompt_shape) = loop {
+                            let shape = inference_feedback::prompt_shape(&request);
+                            let (result, captured) = generate_decision(
+                                &provider,
+                                request.clone(),
+                                &cancel,
+                                !memory_review,
+                                capture,
+                            )
+                            .await;
+                            if settle_usage
+                                && !cancel.is_cancelled()
+                                && let Ok((response, _)) = &result
                             {
-                                match self
+                                let _ = self
                                     .store
-                                    .run_granted_research(
-                                        &job,
-                                        &mut request,
-                                        &response,
-                                        &research,
-                                        &cancel,
-                                    )
-                                    .await
-                                {
-                                    Ok(reservation) => {
-                                        prompt_shape = inference_feedback::prompt_shape(&request);
-                                        let result;
-                                        (result, captured) = generate_decision(
-                                            &provider, request, &cancel, true, capture,
-                                        )
-                                        .await;
-                                        if settle_usage
-                                            && !cancel.is_cancelled()
-                                            && let Ok((response, _)) = &result
-                                        {
-                                            let _ = self
-                                                .store
-                                                .settle_local_usage(
-                                                    &job,
-                                                    &reservation,
-                                                    response.usage,
-                                                )
-                                                .await;
-                                        }
-                                        result
-                                    }
-                                    Err(error) => Err(error),
-                                }
+                                    .settle_local_usage(&job, &reservation, response.usage)
+                                    .await;
                             }
-                            result => result,
+                            let result = match result {
+                                Ok((response, _))
+                                    if matches!(
+                                        response.decision.action,
+                                        crate::policy::Action::Research { .. }
+                                    ) =>
+                                {
+                                    match self
+                                        .store
+                                        .run_granted_research(
+                                            &job,
+                                            &mut request,
+                                            &response,
+                                            &research,
+                                            &cancel,
+                                        )
+                                        .await
+                                    {
+                                        Ok(next) => {
+                                            reservation = next;
+                                            continue;
+                                        }
+                                        Err(error) => Err(error),
+                                    }
+                                }
+                                result => result,
+                            };
+                            if let Err(error) = &result
+                                && error.is_invalid_decision()
+                                && !retried
+                                && !memory_review
+                                && !cancel.is_cancelled()
+                                && let Ok(next) = self
+                                    .store
+                                    .reserve_decision_retry(&job, error, captured.clone())
+                                    .await
+                            {
+                                crate::verbose::line(
+                                    &name,
+                                    "retry",
+                                    &crate::verbose::describe(error),
+                                );
+                                if let Some(output) = &captured {
+                                    crate::verbose::text("output", output.answer.text());
+                                }
+                                inference_feedback::ask_again(&mut request, error);
+                                reservation = next;
+                                retried = true;
+                                continue;
+                            }
+                            break (result, captured, shape);
                         };
                         let elapsed = started.elapsed().as_secs_f64();
                         match &result {

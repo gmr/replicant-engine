@@ -54,6 +54,47 @@ impl Store {
         tx.commit().await?;
         Ok(true)
     }
+    /// Record a malformed answer and reserve tokens to ask for it once more.
+    pub(crate) async fn reserve_decision_retry(
+        &self,
+        job: &Job,
+        error: &crate::inference::InferenceError,
+        captured: Option<crate::inference::RejectedOutput>,
+    ) -> Result<String> {
+        let pool = self.pool(&job.life_id).await?;
+        let mut tx = pool.begin().await?;
+        let life = state(&mut tx).await?;
+        let claimed: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM inbox JOIN inbox_attempts USING (receipt_id)
+             WHERE receipt_id = ? AND job_status = 'processing' AND claim_epoch = ?
+             AND reservation_id = ?)",
+        )
+        .bind(&job.receipt_id)
+        .bind(job.epoch)
+        .bind(&job.reservation_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if life.status != "running" || life.epoch != job.epoch || !claimed {
+            return Err(Error::Stale);
+        }
+        tick(&mut tx, self.now()).await?;
+        let active_hour = state(&mut tx).await?.active_ms / 3_600_000;
+        let reservation = self.reserve_followup(&mut tx, job, active_hour).await?;
+        let attempt = self
+            .record_failed_attempt(&mut tx, job, error, captured)
+            .await?;
+        event(
+            &mut tx,
+            "inference_retried",
+            "observer",
+            &job.receipt_id,
+            json!({"error": error.to_string(), "attempt_id": attempt}),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(reservation)
+    }
+
     pub(super) async fn reserve_followup(
         &self,
         tx: &mut Transaction<'_, Sqlite>,

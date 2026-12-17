@@ -514,13 +514,79 @@ async fn provider_context_is_private_and_unassessed_response_is_withheld() {
 }
 
 #[tokio::test]
-async fn worker_records_invalid_provider_output_without_retrying_or_delivering() {
+async fn worker_asks_again_once_for_a_malformed_answer() {
     use replicant_engine::{
         daemon::App,
         inference::{Script, ScriptedProvider},
     };
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(dir.path()).await.unwrap();
+    // The prompt holds the local time, so a script needs a clock that stands still.
+    let store = Store::with_clock(dir.path(), std::sync::Arc::new(TestClock::default()))
+        .await
+        .unwrap();
+    let life = store.create(&owner(), "a", SEED, "UTC").await.unwrap();
+    store
+        .deliver(&owner(), &life.id, "m", "hello")
+        .await
+        .unwrap();
+    let job = store.claim().await.unwrap().unwrap();
+    let request = store.inference_request(&job).await.unwrap();
+    store.release(&job).await.unwrap();
+    // The second prompt is the first one plus a note about the failure.
+    let mut again: serde_json::Value = serde_json::from_str(&request.prompt).unwrap();
+    again["retry_instructions"] = "Your last answer for this turn was not accepted and had no effect: invalid structured decision; output withheld. Answer this turn again with one complete JSON object. The fields note and next_wake_seconds go beside action, not inside it.".into();
+    let script = |prompt: String, output: &str| Script {
+        life_id: life.id.clone(),
+        prompt,
+        output: output.into(),
+        delay: Duration::ZERO,
+    };
+    let provider = ScriptedProvider::new([
+        script(request.prompt, "private invalid output"),
+        script(again.to_string(), r#"{"action":{"kind":"wait"},"note":""}"#),
+    ]);
+    let app = App::new(store.clone(), Duration::ZERO);
+    let worker = tokio::spawn(app.clone().worker_with_provider(provider));
+    let events = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let events = store.events(&owner(), &life.id, 0).await.unwrap();
+            if events
+                .iter()
+                .any(|e| e.kind == "policy_audit" || e.kind == "inference_failed")
+            {
+                break events;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    app.shutdown.cancel();
+    worker.await.unwrap();
+    let count = |kind: &str| events.iter().filter(|e| e.kind == kind).count();
+    assert_eq!(count("message"), 1);
+    assert_eq!(count("inference_retried"), 1);
+    assert_eq!(count("inference_failed"), 0);
+    assert_eq!(count("policy_audit"), 1);
+    assert!(
+        !serde_json::to_string(&events)
+            .unwrap()
+            .contains("private invalid output")
+    );
+    assert!(store.claim().await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn worker_records_invalid_provider_output_after_one_retry_without_delivering() {
+    use replicant_engine::{
+        daemon::App,
+        inference::{Script, ScriptedProvider},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    // The prompt holds the local time, so a script needs a clock that stands still.
+    let store = Store::with_clock(dir.path(), std::sync::Arc::new(TestClock::default()))
+        .await
+        .unwrap();
     let life = store.create(&owner(), "a", SEED, "UTC").await.unwrap();
     store
         .deliver(&owner(), &life.id, "m", "hello")
@@ -551,6 +617,13 @@ async fn worker_records_invalid_provider_output_without_retrying_or_delivering()
     app.shutdown.cancel();
     worker.await.unwrap();
     assert_eq!(events.iter().filter(|e| e.kind == "message").count(), 1);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e.kind == "inference_retried")
+            .count(),
+        1
+    );
     assert!(
         !serde_json::to_string(&events)
             .unwrap()

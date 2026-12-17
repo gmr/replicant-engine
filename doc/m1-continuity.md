@@ -317,7 +317,8 @@ By default, retries stop after three reported failures. The first delay is one
 second of active-life time; subsequent delays double up to a 60-second ceiling.
 Failure count and due time are persisted in the life store. Pause freezes the
 countdown, restart preserves it, and removal cancels the pending input. Other
-eligible messages can run while a retry waits. Malformed output, invalid requests,
+eligible messages can run while a retry waits. The daemon asks once more for a
+malformed waking answer in the same turn. A second malformed answer, invalid requests,
 missing scripts and context/output budget errors are terminal. Cancellation does
 not count as a reported failure, but every new claim still charges both budgets.
 

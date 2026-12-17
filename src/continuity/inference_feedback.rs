@@ -1,6 +1,20 @@
 //! Safe feedback for failed decisions in the same private life.
 use super::*;
 
+/// Ask for the same decision again. The models run at temperature zero, so an
+/// unchanged prompt would give the same malformed answer.
+pub(crate) fn ask_again(
+    request: &mut crate::inference::Request,
+    error: &crate::inference::InferenceError,
+) {
+    if let Ok(mut prompt) = serde_json::from_str::<Value>(&request.prompt) {
+        prompt["retry_instructions"] = json!(format!(
+            "Your last answer for this turn was not accepted and had no effect: {error}. Answer this turn again with one complete JSON object. The fields note and next_wake_seconds go beside action, not inside it."
+        ));
+        request.prompt = prompt.to_string();
+    }
+}
+
 pub(crate) fn prompt_shape(request: &crate::inference::Request) -> Value {
     let Ok(Value::Object(prompt)) = serde_json::from_str(&request.prompt) else {
         return Value::Null;
