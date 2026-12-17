@@ -57,7 +57,7 @@ impl Store {
         let actions = Self::recent_actions(tx, life, now).await?;
         if !actions.is_empty() {
             prompt["recent_actions"] = json!({
-                "instructions": "Your short-term memory of what you did, newest first. Compare it with what you are about to do. If an action is here, you did it. If you cannot see its result, or the same action is here more than once, something is wrong: do not repeat it. Look for the result with notebook open and the action_id, or notebook search. If it is missing, note the problem in your notebook and tell your creator when you next talk. not_allowed means the action had no effect, and reason says why. Research results are kept only if you wrote them down.",
+                "instructions": "Your short-term memory of what you did, newest first. Compare it with what you are about to do. If an action is here, you did it. If you cannot see its result, or the same action is here more than once, something is wrong: do not repeat it. Look for the result with notebook open and the action_id, or notebook search. Results of notebook list, search and open are in notebook.lookup_result. Only the newest one is shown, for about 12 turns, and then it leaves your view: that is normal. If a result is missing, note the problem in your notebook and tell your creator when you next talk. not_allowed means the action had no effect, and reason says why. Research results are kept only if you wrote them down.",
                 "items": actions,
             });
         }
@@ -98,7 +98,12 @@ impl Store {
                     "notebook" if operation["kind"] != "margin_note" => text(&operation["body"])
                         .or_else(|| text(&operation["query"]))
                         .or_else(|| text(&operation["resolution"]))
-                        .or_else(|| text(&operation["entry_id"])),
+                        .or_else(|| text(&operation["entry_id"]))
+                        .or_else(|| {
+                            (operation["kind"] == "list").then(|| {
+                                format!("page {}", operation["page"].as_u64().unwrap_or(1))
+                            })
+                        }),
                     "research" => text(&action["input"]).or_else(|| text(&action["grant"])),
                     "send" | "approach"
                         if action["recipient"] == "creator"

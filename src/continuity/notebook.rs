@@ -4,6 +4,7 @@ use crate::policy::{MAX_NOTE_BYTES as NOTE_BYTES, NotebookAction};
 
 const SEARCH_BYTES: usize = 256;
 const LIST_PAGE: i64 = 20;
+const LOOKUP_TURNS: i64 = 12;
 
 fn valid_text(text: &str, limit: usize) -> bool {
     !text.trim().is_empty() && text.len() <= limit
@@ -560,35 +561,51 @@ impl Store {
                 json!({"entry_id":id,"kind":kind,"body":excerpt(&body,400),"written_ago":elapsed(now,at)})
             })
             .collect();
-        let lookup: Option<String> = sqlx::query_scalar(
-            "SELECT json_extract(d.decision,'$.action.operation')
-             FROM wake_inputs i JOIN decisions d ON d.decision_id=i.cause_id
-             WHERE i.receipt_id=? AND json_extract(d.decision,'$.action.kind')='notebook'
-             AND json_extract(d.decision,'$.action.operation.kind') IN ('search','open','list')",
+        // The lookup that caused this turn, or else the newest recent one. It
+        // stays in view for some turns, because work on a page of entries, for
+        // example to merge duplicates, takes more than one action.
+        let lookup: Option<(String, String, bool)> = sqlx::query_as(
+            "SELECT d.decision_id, json_extract(d.decision,'$.action.operation'),
+                    i.receipt_id IS NOT NULL AS new
+             FROM decisions d LEFT JOIN wake_inputs i ON i.cause_id=d.decision_id AND i.receipt_id=?
+             WHERE json_extract(d.decision,'$.action.kind')='notebook'
+             AND json_extract(d.decision,'$.action.operation.kind') IN ('search','open','list')
+             AND (i.receipt_id IS NOT NULL OR d.rowid > (SELECT MAX(rowid) FROM decisions) - ?)
+             ORDER BY new DESC, d.rowid DESC LIMIT 1",
         )
         .bind(receipt)
+        .bind(LOOKUP_TURNS)
         .fetch_optional(&mut **tx)
         .await?;
-        let result = match lookup.as_deref().map(serde_json::from_str).transpose()? {
-            Some(NotebookAction::Search { query }) => {
-                let items = Self::search_notebook(tx, now, &query, None, None).await?;
-                Some(json!({"query":query,"items":items}))
-            }
-            Some(NotebookAction::Open { entry_id }) => {
-                let items = Self::search_notebook(tx, now, "", Some(&entry_id), None).await?;
-                Some(json!({"entry_id":entry_id,"items":items}))
-            }
-            Some(NotebookAction::List { page }) => {
-                let page = page.unwrap_or(1).max(1);
-                let mut items = Self::search_notebook(tx, now, "", None, Some(page)).await?;
-                let next = (items.len() > LIST_PAGE as usize).then(|| page + 1);
-                items.truncate(LIST_PAGE as usize);
-                Some(json!({"page":page,"next_page":next,"items":items}))
-            }
-            _ => None,
-        };
+        let mut result = Value::Null;
+        if let Some((id, operation, new)) = lookup {
+            let action = match serde_json::from_str(&operation)? {
+                NotebookAction::Search { query } => {
+                    let items = Self::search_notebook(tx, now, &query, None, None).await?;
+                    result = json!({"query":query,"items":items});
+                    "search"
+                }
+                NotebookAction::Open { entry_id } => {
+                    let items = Self::search_notebook(tx, now, "", Some(&entry_id), None).await?;
+                    result = json!({"entry_id":entry_id,"items":items});
+                    "open"
+                }
+                NotebookAction::List { page } => {
+                    let page = page.unwrap_or(1).max(1);
+                    let mut items = Self::search_notebook(tx, now, "", None, Some(page)).await?;
+                    let next = (items.len() > LIST_PAGE as usize).then(|| page + 1);
+                    items.truncate(LIST_PAGE as usize);
+                    result = json!({"page":page,"next_page":next,"items":items});
+                    "list"
+                }
+                _ => return Err(Error::Invalid),
+            };
+            result["action"] = json!(action);
+            result["action_id"] = json!(id);
+            result["new"] = json!(new);
+        }
         Ok(
-            json!({"entry_limit_bytes":NOTE_BYTES, "recent_entries":recent, "open_questions":questions, "search_result":result}),
+            json!({"entry_limit_bytes":NOTE_BYTES, "recent_entries":recent, "open_questions":questions, "lookup_result":result}),
         )
     }
 

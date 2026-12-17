@@ -1102,7 +1102,7 @@ async fn marginalia_reappears_on_its_page_and_notebook_search_survives_restart()
         .unwrap();
     let found = store.claim().await.unwrap().unwrap();
     let view = reading_prompt(&store, &found).await;
-    let results = view["notebook"]["search_result"]["items"]
+    let results = view["notebook"]["lookup_result"]["items"]
         .as_array()
         .unwrap();
     assert_eq!(results.len(), 3);
@@ -1129,7 +1129,7 @@ async fn marginalia_reappears_on_its_page_and_notebook_search_survives_restart()
     let opened = store.claim().await.unwrap().unwrap();
     let view = reading_prompt(&store, &opened).await;
     assert!(
-        view["notebook"]["search_result"]["items"][0]["body"]
+        view["notebook"]["lookup_result"]["items"][0]["body"]
             .as_str()
             .unwrap()
             .contains("OPEN_ENTRY_CANARY")
@@ -1170,7 +1170,7 @@ async fn marginalia_reappears_on_its_page_and_notebook_search_survives_restart()
         .unwrap();
     let found = store.claim().await.unwrap().unwrap();
     let view = reading_prompt(&store, &found).await;
-    let entries = view["notebook"]["search_result"]["items"]
+    let entries = view["notebook"]["lookup_result"]["items"]
         .as_array()
         .unwrap();
     assert_eq!(entries.len(), 1);
@@ -1293,7 +1293,7 @@ async fn provisional_assessments_can_be_revised_and_open_questions_can_be_resolv
         .unwrap();
     let found = store.claim().await.unwrap().unwrap();
     let view = reading_prompt(&store, &found).await;
-    let results = view["notebook"]["search_result"]["items"]
+    let results = view["notebook"]["lookup_result"]["items"]
         .as_array()
         .unwrap();
     assert!(
@@ -1334,7 +1334,7 @@ async fn provisional_assessments_can_be_revised_and_open_questions_can_be_resolv
     let found = store.claim().await.unwrap().unwrap();
     let view = reading_prompt(&store, &found).await;
     assert!(
-        view["notebook"]["search_result"]["items"]
+        view["notebook"]["lookup_result"]["items"]
             .as_array()
             .unwrap()
             .iter()
@@ -1408,7 +1408,7 @@ async fn reading_assessments_use_a_four_kib_byte_limit_and_report_the_failed_che
     let request = store.inference_request(&wake).await.unwrap();
     let prompt: Value = serde_json::from_str(&request.prompt).unwrap();
     assert_eq!(
-        prompt["notebook"]["search_result"]["items"][0]["body"],
+        prompt["notebook"]["lookup_result"]["items"][0]["body"],
         assessment
     );
     store
@@ -1510,7 +1510,7 @@ async fn notebook_entries_can_be_listed_revised_and_deleted() {
         .unwrap();
     let job = store.claim().await.unwrap().unwrap();
     let view = reading_prompt(&store, &job).await;
-    let result = &view["notebook"]["search_result"];
+    let result = &view["notebook"]["lookup_result"];
     assert_eq!(result["items"].as_array().unwrap().len(), 20);
     assert_eq!(result["items"][0]["entry_id"], ids[20]);
     assert_eq!(result["next_page"], 2);
@@ -1520,10 +1520,16 @@ async fn notebook_entries_can_be_listed_revised_and_deleted() {
         .unwrap();
     let job = store.claim().await.unwrap().unwrap();
     let view = reading_prompt(&store, &job).await;
-    let result = &view["notebook"]["search_result"];
+    let result = &view["notebook"]["lookup_result"];
     assert_eq!(result["items"].as_array().unwrap().len(), 1);
     assert_eq!(result["items"][0]["entry_id"], ids[0]);
     assert!(result["next_page"].is_null());
+
+    assert_eq!(result["action"], "list");
+    assert_eq!(result["new"], true);
+    assert_eq!(view["wake"]["kind"], "notebook_result");
+    assert!(view["notebook_focus"].is_string());
+    assert_eq!(view["recent_actions"]["items"][0]["about"], "page 2");
 
     let revise = notebook(NotebookAction::Revise {
         entry_id: ids[20].clone(),
@@ -1549,6 +1555,10 @@ async fn notebook_entries_can_be_listed_revised_and_deleted() {
         .unwrap();
     let job = wake_for(&store, &id, "look").await;
     let view = reading_prompt(&store, &job).await;
+    // The list stays in view while the life works on its entries.
+    let result = &view["notebook"]["lookup_result"];
+    assert_eq!(result["page"], 2);
+    assert_eq!(result["new"], false);
     let recent = view["notebook"]["recent_entries"].as_array().unwrap();
     assert_eq!(recent[0]["body"], "The better text.");
     assert_eq!(recent[1]["entry_id"], ids[18]);

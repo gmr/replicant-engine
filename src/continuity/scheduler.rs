@@ -82,6 +82,17 @@ impl Store {
         if idle {
             return Ok("idle");
         }
+        let lookup: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM decisions WHERE decision_id = ?
+             AND json_extract(decision,'$.action.kind')='notebook'
+             AND json_extract(decision,'$.action.operation.kind') IN ('search','open','list'))",
+        )
+        .bind(cause)
+        .fetch_one(&mut **tx)
+        .await?;
+        if lookup {
+            return Ok("notebook_result");
+        }
         let sleep: Option<String> =
             sqlx::query_scalar("SELECT wake_reason FROM sleep_cycles WHERE cycle_id = ?")
                 .bind(cause)
