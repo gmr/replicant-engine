@@ -198,6 +198,41 @@ impl Store {
         )
     }
 
+    /// Remove all tiredness at the operator's request. A sleeping life wakes.
+    pub async fn refresh(&self, p: &Principal, id: &str, key: &str) -> Result<Life> {
+        p.allows(id, &[Role::Operator])?;
+        let cid = command_id(p, key)?;
+        let hash = digest("refresh");
+        let pool = self.pool(id).await?;
+        let mut tx = pool.begin().await?;
+        if let Some(value) = replay(&mut tx, &cid, &hash).await? {
+            return Ok(serde_json::from_value(value)?);
+        }
+        if state(&mut tx).await?.status == "removed" {
+            return Err(Error::NotFound);
+        }
+        tick(&mut tx, self.now()).await?;
+        Self::end_sleep(&mut tx, None, "refreshed_by_creator").await?;
+        let life = state(&mut tx).await?;
+        sqlx::query("UPDATE rest SET pressure = 0, updated_active_ms = ?")
+            .bind(life.active_ms)
+            .execute(&mut *tx)
+            .await?;
+        event(
+            &mut tx,
+            "rest_refreshed",
+            "observer",
+            &cid,
+            json!({"actor_id": p.actor_id}),
+        )
+        .await?;
+        let life = state(&mut tx).await?;
+        save_command(&mut tx, &cid, &hash, &serde_json::to_value(&life)?).await?;
+        tx.commit().await?;
+        self.project(&life).await?;
+        Ok(life)
+    }
+
     async fn anchor_rest(tx: &mut Transaction<'_, Sqlite>, active_ms: i64) -> Result<()> {
         let snapshot = Self::rest_snapshot(tx, active_ms).await?;
         sqlx::query("UPDATE rest SET pressure = ?, updated_active_ms = ?")

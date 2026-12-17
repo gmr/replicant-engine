@@ -883,3 +883,39 @@ async fn repeated_dst_bedtime_and_backward_clock_cannot_duplicate_opportunity() 
     );
     store.close().await;
 }
+
+#[tokio::test]
+async fn refresh_ends_sleep_and_removes_all_tiredness_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = TestClock::default();
+    let store = Store::with_clock(dir.path(), Arc::new(clock.clone()))
+        .await
+        .unwrap();
+    let id = create(&store, "a").await;
+    clock.advance(Duration::from_secs(15 * 3600));
+    sleep(&store, 8 * 3600).await;
+    clock.advance(Duration::from_secs(60));
+    let status = store.inspect_status(&owner(), &id).await.unwrap();
+    assert_eq!(status["rest"]["felt"], "exhausted");
+    let observer = Principal {
+        role: Role::Observer,
+        ..owner()
+    };
+    assert!(matches!(
+        store.refresh(&observer, &id, "refresh").await,
+        Err(Error::Denied)
+    ));
+    let life = store.refresh(&owner(), &id, "refresh").await.unwrap();
+    let status = store.inspect_status(&owner(), &id).await.unwrap();
+    assert_eq!(status["sleep"]["state"], "awake");
+    assert_eq!(status["sleep"]["wake_reason"], "refreshed_by_creator");
+    assert_eq!(status["rest"]["pressure"], 0.0);
+    // A replay changes nothing.
+    let again = store.refresh(&owner(), &id, "refresh").await.unwrap();
+    assert_eq!(life.epoch, again.epoch);
+    let wake = store.claim().await.unwrap().unwrap();
+    let prompt = store.inference_request(&wake).await.unwrap().prompt;
+    let prompt: serde_json::Value = serde_json::from_str(&prompt).unwrap();
+    assert_eq!(prompt["felt_state"]["rest"], "rested");
+    store.close().await;
+}

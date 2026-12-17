@@ -589,6 +589,7 @@ pub fn router(app: App) -> Router {
         .route("/v1/replicants/{id}", get(show).delete(remove))
         .route("/v1/replicants/{id}/pause", post(pause))
         .route("/v1/replicants/{id}/resume", post(resume))
+        .route("/v1/replicants/{id}/refresh", post(refresh))
         .route("/v1/replicants/{id}/timeline", get(timeline))
         .route("/v1/replicants/{id}/status", get(inspect_status))
         .route("/v1/replicants/{id}/decisions", get(inspect_decisions))
@@ -671,6 +672,18 @@ async fn resume(
 ) -> ApiResult {
     empty_control(&body)?;
     change(app, headers, id, "running").await
+}
+async fn refresh(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    empty_control(&body)?;
+    let p = principal(&app, &headers).await?;
+    let life = app.store.refresh(&p, &id, key(&headers)?).await?;
+    app.cancel(&id, life.epoch).await;
+    value(life)
 }
 async fn remove(
     State(app): State<App>,

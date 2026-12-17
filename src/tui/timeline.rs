@@ -287,6 +287,7 @@ impl TimelineEntry {
             "commitment_changed" => ("Commitment".into(), label(text("change"))),
             "recall_planning" => ("Recall planning".into(), label(text("status"))),
             "sleep_started" => ("Fell asleep".into(), String::new()),
+            "rest_refreshed" => ("Rested".into(), "by the creator".into()),
             "sleep_ended" | "wake" => ("Woke".into(), label(text("reason"))),
             _ => (label(kind), String::new()),
         };

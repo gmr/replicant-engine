@@ -133,6 +133,9 @@ does not stop these turns. Set it to 0 to turn idle wakes off. Each waking turn
 lists the ten newest actions of the life, so it can see that it did something
 before and look for a missing result instead of repeating the action. Each decision describes current action and research-tool availability.
 
+To remove a life's tiredness and wake it if it sleeps, run `just refresh Mara`.
+The terminal client has the same command, `refresh`, for the selected life.
+
 With the daemon running, export the creator conversation as plain text:
 
 ```sh

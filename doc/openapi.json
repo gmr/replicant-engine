@@ -345,6 +345,61 @@
         ]
       }
     },
+    "/v1/replicants/{id}/refresh": {
+      "post": {
+        "summary": "Remove all tiredness and wake a sleeping life",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Committed result or authorized snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Life"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request/cursor"
+          },
+          "403": {
+            "description": "Missing credential or scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/record"
+          },
+          "409": {
+            "description": "Idempotency conflict or stale/paused state"
+          },
+          "429": {
+            "description": "Pending input queue is full"
+          }
+        },
+        "x-roles": [
+          "operator"
+        ]
+      }
+    },
     "/v1/replicants/{id}/resume": {
       "post": {
         "summary": "Resume life with authoritative epoch fence",

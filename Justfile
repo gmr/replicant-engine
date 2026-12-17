@@ -29,6 +29,15 @@ daemon-verbose data_dir="data/engine" address="127.0.0.1:8080" delay_ms="2000":
 tui url="http://127.0.0.1:8080" token_file="data/operator.token":
     @cargo run --locked -- tui {{quote(url)}} {{quote(token_file)}}
 
+# Remove a life's tiredness and wake it if it sleeps. The daemon must be running.
+refresh name="Mara" url="http://127.0.0.1:8080" token_file="data/operator.token":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    auth="Authorization: Bearer $(cat {{quote(token_file)}})"
+    id=$(curl -fsS -H @- {{quote(url)}}/v1/replicants <<<"$auth" | jq -er --arg name {{quote(name)}} '[.[] | select((.name | ascii_downcase) == ($name | ascii_downcase) or .id == $name)] | if length == 1 then .[0].id else error("expected one matching life") end')
+    curl -fsS -X POST -H @- -H "Idempotency-Key: $(uuidgen)" {{quote(url)}}/v1/replicants/"$id"/refresh <<<"$auth" > /dev/null
+    echo {{quote(name)}} is rested and awake.
+
 # Print the creator conversation from the running daemon.
 transcript life url="http://127.0.0.1:8080" token_file="data/operator.token":
     @cargo run --locked -- transcript {{quote(life)}} {{quote(url)}} {{quote(token_file)}}
