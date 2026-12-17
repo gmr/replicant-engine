@@ -426,13 +426,29 @@ pub fn decode_decision(text: &str) -> Result<Decision, InferenceError> {
     }
     match serde_json::from_str::<serde_json::Value>(text) {
         Ok(value) => decision_from_value(value),
-        Err(error) if error.to_string().starts_with("trailing characters") => fail("trailing_text"),
+        Err(error) if error.to_string().starts_with("trailing characters") => {
+            match without_extra_braces(text) {
+                Some(value) => decision_from_value(value),
+                None => fail("trailing_text"),
+            }
+        }
         Err(_) if text.contains("```") => fail("code_fence"),
         Err(_) => match close_object(text) {
             Some(value) => decision_from_value(value),
             None => fail("not_json"),
         },
     }
+}
+
+/// Parse an object that has one or more closing braces too many at its end.
+/// Other text after the object is still an error.
+fn without_extra_braces(text: &str) -> Option<serde_json::Value> {
+    let mut values = serde_json::Deserializer::from_str(text).into_iter::<serde_json::Value>();
+    let value = values.next()?.ok()?;
+    text[values.byte_offset()..]
+        .chars()
+        .all(|c| c == '}' || c.is_whitespace())
+        .then_some(value)
 }
 
 /// Parse an object that is complete except for its last closing brace.
@@ -942,6 +958,15 @@ mod tests {
             code(&format!("{{{development},{rest}}}")),
             "unknown_field:decision.development"
         );
+    }
+
+    #[test]
+    fn extra_closing_braces_are_dropped() {
+        let wait = r#"{"action":{"kind":"wait"},"note":"","next_wake_seconds":null}"#;
+        assert!(decode_decision(&format!("{wait}}}")).is_ok());
+        assert!(decode_decision(&format!("{wait}}}\n}} ")).is_ok());
+        assert_eq!(code(&format!("{wait}}} and more")), "trailing_text");
+        assert_eq!(code(&format!("{wait}{wait}")), "trailing_text");
     }
 
     #[test]

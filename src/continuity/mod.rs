@@ -1534,6 +1534,13 @@ impl Store {
             .bind(&job.receipt_id)
             .execute(&mut *tx)
             .await?;
+        if !retry {
+            // A sleep review that is given up must not hold back the dream.
+            sqlx::query("UPDATE sleep_reviews SET status = 'deferred' WHERE receipt_id = ? AND status = 'pending'")
+                .bind(&job.receipt_id)
+                .execute(&mut *tx)
+                .await?;
+        }
         let attempt = self
             .record_failed_attempt(&mut tx, job, error, captured)
             .await?;

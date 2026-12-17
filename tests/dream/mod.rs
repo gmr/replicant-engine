@@ -333,6 +333,67 @@ async fn forgotten_or_declined_dreams_do_not_enter_ordinary_recall() {
 }
 
 #[tokio::test]
+async fn a_failed_sleep_review_does_not_hold_back_the_dream() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::with_clock(root.path(), Arc::new(TestClock::default()))
+        .await
+        .unwrap();
+    let id = store
+        .create(
+            &owner(),
+            "create",
+            include_str!("../../examples/mara.toml"),
+            "UTC",
+        )
+        .await
+        .unwrap()
+        .id;
+    store
+        .grant_work(&owner(), &id, "grant", &story())
+        .await
+        .unwrap();
+    let read = store.claim().await.unwrap().unwrap();
+    let work = Action::Read {
+        work_id: story().work_id,
+        revision: story().revision(),
+    };
+    store
+        .finish_response(&read, response(&read, work))
+        .await
+        .unwrap();
+    let job = store.claim().await.unwrap().unwrap();
+    let mut sleep = response(
+        &job,
+        Action::Sleep {
+            duration_seconds: 8 * 3600,
+        },
+    );
+    sleep.decision.request_dream = true;
+    store.finish_response(&job, sleep).await.unwrap();
+    let mut next = store.claim().await.unwrap().unwrap();
+    for _ in 0..10 {
+        let prompt: serde_json::Value =
+            serde_json::from_str(&store.inference_request(&next).await.unwrap().prompt).unwrap();
+        if prompt["wake"]["kind"] != "sleep_review" {
+            break;
+        }
+        let error =
+            replicant_engine::inference::InferenceError::DecodeFailed("trailing_text".into());
+        store.fail_inference(&next, &error).await.unwrap();
+        // Before the fix, nothing could be claimed here: the dream waited for
+        // the review, which nothing would run again.
+        next = store
+            .claim()
+            .await
+            .unwrap()
+            .expect("the dream is claimable");
+    }
+    let prompt: serde_json::Value =
+        serde_json::from_str(&store.inference_request(&next).await.unwrap().prompt).unwrap();
+    assert_eq!(prompt["wake"]["kind"], "dream");
+}
+
+#[tokio::test]
 async fn dream_restart_and_deadline_fence_old_attempts_without_blocking_wake() {
     let dir = tempfile::tempdir().unwrap();
     let clock = TestClock::default();
