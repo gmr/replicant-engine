@@ -1531,8 +1531,9 @@ async fn notebook_entries_can_be_listed_revised_and_deleted() {
     assert!(view["notebook_focus"].is_string());
     assert_eq!(view["recent_actions"]["items"][0]["about"], "page 2");
 
+    // A short ID works, alone or padded with zeros.
     let revise = notebook(NotebookAction::Revise {
-        entry_id: ids[20].clone(),
+        entry_id: ids[20][..8].into(),
         body: "The better text.".into(),
     });
     store
@@ -1540,7 +1541,7 @@ async fn notebook_entries_can_be_listed_revised_and_deleted() {
         .await
         .unwrap();
     let delete = notebook(NotebookAction::Delete {
-        entry_id: ids[19].clone(),
+        entry_id: format!("{}-0000-0000-0000-000000000000", &ids[19][..8]),
     });
     let job = wake_for(&store, &id, "delete").await;
     store

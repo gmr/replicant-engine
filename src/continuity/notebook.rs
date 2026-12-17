@@ -97,6 +97,48 @@ impl Store {
         }
     }
 
+    /// Replace a short ID with the full ID when exactly one entry matches. A
+    /// life often writes the first 8 characters, alone or padded with zeros.
+    /// Any other ID stays as it is, and the usual checks refuse it.
+    pub(super) async fn expand_notebook_id(
+        tx: &mut Transaction<'_, Sqlite>,
+        action: &mut NotebookAction,
+    ) -> Result<()> {
+        let (NotebookAction::Open { entry_id: id }
+        | NotebookAction::Revise { entry_id: id, .. }
+        | NotebookAction::Delete { entry_id: id }
+        | NotebookAction::ResolveQuestion { entry_id: id, .. }
+        | NotebookAction::ReviseCommitment {
+            commitment_id: id, ..
+        }
+        | NotebookAction::CloseCommitment { commitment_id: id }) = action
+        else {
+            return Ok(());
+        };
+        let short = id
+            .strip_suffix("-0000-0000-0000-000000000000")
+            .unwrap_or(id);
+        if !(8..36).contains(&short.len())
+            || !short.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+        {
+            return Ok(());
+        }
+        let matches: Vec<String> = sqlx::query_scalar(
+            "SELECT id FROM (SELECT entry_id AS id FROM live_notebook
+                 UNION SELECT reflection_id FROM reflections
+                 UNION SELECT opinion_id FROM opinions
+                 UNION SELECT commitment_id FROM conversation_commitments)
+             WHERE id LIKE ? || '%' LIMIT 2",
+        )
+        .bind(short)
+        .fetch_all(&mut **tx)
+        .await?;
+        if let [full] = matches.as_slice() {
+            *id = full.clone();
+        }
+        Ok(())
+    }
+
     /// Notes, margin notes and questions. A margin note follows its work's grant.
     async fn entry_editable(tx: &mut Transaction<'_, Sqlite>, id: &str) -> Result<bool> {
         Ok(sqlx::query_scalar(

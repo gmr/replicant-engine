@@ -1524,7 +1524,7 @@ impl Store {
     pub(crate) async fn finish_recorded_response(
         &self,
         job: &Job,
-        response: crate::inference::Response,
+        mut response: crate::inference::Response,
         reasoning: Option<crate::inference::ReasoningSegment>,
     ) -> Result<()> {
         if response.life_id != job.life_id || response.epoch != job.epoch as u64 {
@@ -1614,6 +1614,9 @@ impl Store {
         {
             tx.commit().await?;
             return Ok(());
+        }
+        if let Action::Notebook { operation } = &mut response.decision.action {
+            Self::expand_notebook_id(&mut tx, operation).await?;
         }
         let proposal = Proposal {
             action_id: job.receipt_id.clone(),
