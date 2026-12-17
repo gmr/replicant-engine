@@ -111,14 +111,18 @@ async fn request<T>(
             continue;
         }
         if !response.status().is_success() {
-            return Err("source_unavailable");
+            return Err(failure(response.status().as_u16()));
         }
-        let kind = response
+        let content_type = response
             .headers()
             .get(header::CONTENT_TYPE)
             .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.split(';').next())
-            .and_then(|kind| content(&kind.trim().to_ascii_lowercase()))
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let kind = content_type
+            .split(';')
+            .next()
+            .and_then(|kind| content(kind.trim()))
             .ok_or("unsupported_reading_format")?;
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|_| "source_unavailable")? {
@@ -127,10 +131,50 @@ async fn request<T>(
             }
             bytes.extend_from_slice(&chunk);
         }
-        let text = String::from_utf8(bytes).map_err(|_| "unsupported_text_encoding")?;
+        let text = decode(bytes, &content_type).ok_or("unsupported_text_encoding")?;
         return Ok((url, kind, text));
     }
     Err("too_many_redirects")
+}
+
+/// A wrong address and a refusal need a different next step than a source that
+/// is down, so a life must see which one it is.
+fn failure(status: u16) -> &'static str {
+    match status {
+        404 | 410 => "page_not_found_at_this_address",
+        401 | 403 | 451 => "site_refused_access",
+        _ => "source_unavailable",
+    }
+}
+
+/// Old pages are often Western text (ISO-8859-1 or Windows-1252) and say so.
+/// Browsers read both names as Windows-1252.
+fn decode(bytes: Vec<u8>, content_type: &str) -> Option<String> {
+    const HIGH: &str = "€�‚ƒ„…†‡ˆ‰Š‹Œ�Ž��‘’“”•–—˜™š›œ�žŸ";
+    let bytes = match String::from_utf8(bytes) {
+        Ok(text) => return Some(text),
+        Err(error) => error.into_bytes(),
+    };
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(2048)]).to_ascii_lowercase();
+    if !["iso-8859-1", "windows-1252"].iter().any(|name| {
+        [content_type, &head].iter().any(|text| {
+            text.split("charset=")
+                .skip(1)
+                .any(|rest| rest.trim_start_matches(['"', '\'']).starts_with(name))
+        })
+    }) {
+        return None;
+    }
+    let high: Vec<char> = HIGH.chars().collect();
+    Some(
+        bytes
+            .into_iter()
+            .map(|byte| match byte {
+                0x80..=0x9f => high[usize::from(byte - 0x80)],
+                _ => char::from(byte),
+            })
+            .collect(),
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -245,5 +289,28 @@ mod tests {
             .err(),
             Some("reading_text_too_large")
         );
+    }
+
+    #[test]
+    fn a_wrong_address_is_not_an_unavailable_source() {
+        assert_eq!(failure(404), "page_not_found_at_this_address");
+        assert_eq!(failure(403), "site_refused_access");
+        assert_eq!(failure(503), "source_unavailable");
+    }
+
+    #[test]
+    fn declared_western_text_is_decoded() {
+        let page = |charset: &str| {
+            [
+                format!("<meta charset={charset}>").as_bytes(),
+                b"\x93caf\xe9\x94 \x9f",
+            ]
+            .concat()
+        };
+        let text = decode(page("\"ISO-8859-1\""), "text/html").unwrap();
+        assert!(text.ends_with("“café” Ÿ"), "{text}");
+        assert!(decode(page("x"), "text/html; charset=windows-1252").is_some());
+        assert_eq!(decode(page("shift_jis"), "text/html"), None);
+        assert_eq!(decode("é".into(), "").unwrap(), "é");
     }
 }
