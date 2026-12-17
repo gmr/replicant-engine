@@ -594,7 +594,10 @@ fn schema_reason(error: &serde_path_to_error::Error<serde_json::Error>) -> Strin
             None => format!("missing_field:{path}"),
         }
     } else if message.starts_with("unknown variant") {
-        format!("invalid_variant:{path}")
+        match backticked(&message).and_then(schema_name) {
+            Some(name) => format!("invalid_variant:{path}={name}"),
+            None => format!("invalid_variant:{path}"),
+        }
     } else {
         format!("type_mismatch:{path}")
     }
@@ -996,7 +999,15 @@ mod tests {
             ),
             (
                 r#"{"recall_plan":{"needed":true,"queries":[],"entities":[],"time_scope":"soon"},"action":{"kind":"wait"},"note":"","next_wake_seconds":null}"#,
-                "invalid_variant:decision.recall_plan.time_scope",
+                "invalid_variant:decision.recall_plan.time_scope=soon",
+            ),
+            (
+                r#"{"action":{"kind":"notebook","operation":{"kind":"jot","body":"x"}}}"#,
+                "invalid_variant:decision.action=jot",
+            ),
+            (
+                r#"{"action":{"kind":"notebook","operation":{"kind":"set_commitment","body":"x","priority":"medium"}}}"#,
+                "invalid_variant:decision.action=medium",
             ),
             (
                 r#"{"review":{"cycle_id":"c","ratings":[{"encounter_id":"e","importance":"SECRET_VALUE","reason":"r"}]},"action":{"kind":"wait"},"note":"","next_wake_seconds":null}"#,
