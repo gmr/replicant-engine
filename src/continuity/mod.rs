@@ -357,6 +357,16 @@ async fn connect(
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     Ok(pool)
 }
+
+/// Close a store file completely. When a connection is on its way back to the
+/// pool, the first `close` waits for it but leaves it open (sqlx 0.8). SQLite
+/// then removes its `-wal` and `-shm` files at some later time. The second
+/// `close` finds that connection and closes it.
+async fn close_pool(pool: &SqlitePool) {
+    pool.close().await;
+    pool.close().await;
+}
+
 impl Store {
     pub async fn open(root: &Path) -> Result<Arc<Self>> {
         Self::with_clock(root, Arc::new(WallClock)).await
@@ -491,9 +501,9 @@ impl Store {
     }
     pub async fn close(&self) {
         for pool in self.lives.read().await.values() {
-            pool.close().await;
+            close_pool(pool).await;
         }
-        self.host.close().await;
+        close_pool(&self.host).await;
     }
     pub async fn issue_credential(&self, p: &Principal) -> Result<String> {
         if p.actor_id.is_empty()

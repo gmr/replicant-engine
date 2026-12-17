@@ -97,7 +97,7 @@ impl Store {
         )
         .await?;
         let life = Self::snapshot(&copy).await?;
-        copy.close().await;
+        close_pool(&copy).await;
         if life.id != id || life.status != "paused" {
             return Err(Error::Conflict);
         }
@@ -345,7 +345,7 @@ pub async fn restore_backup(
         .await?;
     event(&mut tx, "operator_restored", "observer", &Uuid::new_v4().to_string(), json!({"backup_sequence": manifest.sequence, "backup_policy_id": manifest.policy_id, "policy_id": policy::policy_id(), "unfinished_work_cancelled": true, "source_grants_revoked": true, "credentials_restored": false})).await?;
     tx.commit().await?;
-    pool.close().await;
+    close_pool(&pool).await;
     // Create fresh host state and projections, never restore host credentials.
     let restored = Store::open(staging.path()).await?;
     restored.close().await;
@@ -404,4 +404,24 @@ fn publish_directory(source: &Path, destination: &Path) -> Result<()> {
         return Err(Error::Io(std::io::Error::last_os_error()));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_closed_store_file_has_no_open_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x.sqlite");
+        let pool = connect(&path, "CREATE TABLE t(a);", 0, &[]).await.unwrap();
+        sqlx::query("INSERT INTO t VALUES (1)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        // Let the connection start its way back to the pool.
+        tokio::task::yield_now().await;
+        close_pool(&pool).await;
+        assert!(!dir.path().join("x.sqlite-wal").exists());
+    }
 }
