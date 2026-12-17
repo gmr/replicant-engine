@@ -487,9 +487,38 @@ fn lift_top_level_fields(value: &mut serde_json::Value) {
     }
 }
 
+/// A life can describe itself in plain text and propose no trait change. The
+/// meaning is clear, so fill in the parts that it left out.
+fn complete_development(value: &mut serde_json::Value) {
+    let Some(development) = value
+        .pointer_mut("/review/development")
+        .and_then(|development| development.as_object_mut())
+    else {
+        return;
+    };
+    for key in ["changes", "conflicting"] {
+        let list = development
+            .entry(key)
+            .or_insert_with(|| serde_json::json!([]));
+        if list.is_null() {
+            *list = serde_json::json!([]);
+        }
+    }
+    if let Some(image) = development.get_mut("self_image") {
+        if image.is_string() {
+            *image = serde_json::json!({"body": image.take()});
+        }
+        if let Some(image) = image.as_object_mut() {
+            // Neither sure nor unsure.
+            image.entry("confidence").or_insert(0.5.into());
+        }
+    }
+}
+
 /// Decode a JSON value into a decision, naming the failing schema path.
 pub fn decision_from_value(mut value: serde_json::Value) -> Result<Decision, InferenceError> {
     lift_top_level_fields(&mut value);
+    complete_development(&mut value);
     let decode = |value: &serde_json::Value| {
         serde_path_to_error::deserialize::<_, Decision>(value)
             .map_err(|error| schema_reason(&error))
@@ -910,6 +939,22 @@ mod tests {
             code(&format!("{{{development},{rest}}}")),
             "unknown_field:decision.development"
         );
+    }
+
+    #[test]
+    fn a_plain_text_self_image_is_accepted() {
+        let text = r#"{"review":{"cycle_id":"c","ratings":[],"development":{"supporting":["e"],
+            "self_image":"I return to windows.","reason":"r"}},"action":{"kind":"wait"}}"#;
+        let development = decode_decision(text)
+            .unwrap()
+            .review
+            .unwrap()
+            .development
+            .unwrap();
+        assert!(development.changes.is_empty() && development.conflicting.is_empty());
+        let image = development.self_image.unwrap();
+        assert_eq!(image.body, "I return to windows.");
+        assert_eq!(image.confidence, 0.5);
     }
 
     #[test]

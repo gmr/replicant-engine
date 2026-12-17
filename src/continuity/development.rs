@@ -125,7 +125,9 @@ impl Store {
             "sources": sources,
             "trait_changes_possible": traits,
             "current_self_image": previous,
-            "instructions": "This is the moment to notice whether what you read has changed you. If it has, add development to the review: a self_image in your own words, and trait changes only when trait_changes_possible is true. Support it with encounter IDs from items and sources here, in a combination that you did not use before. If nothing changed, leave development out."
+            "instructions": "This is the moment to notice whether what you read has changed you. If it has, add development to the review: a self_image in your own words, and trait changes only when trait_changes_possible is true. Support it with encounter IDs from items and sources here, in a combination that you did not use before. If nothing changed, leave development out.",
+            "shape": {"supporting":["ENCOUNTER_ID"],"conflicting":[],"changes":[],"self_image":{"body":"How you see yourself, in your own words","confidence":0.5},"reason":"Why these readings support it"},
+            "change_shape": {"target":"curiosity","delta":0.01}
         }))
     }
 

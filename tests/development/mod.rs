@@ -282,6 +282,8 @@ async fn older_memories_outside_the_batch_support_a_change() {
     let offered = &prompt["sleep_review"]["development"];
     assert_eq!(offered["sources"].as_array().unwrap().len(), 3);
     assert_eq!(offered["trait_changes_possible"], true);
+    serde_json::from_value::<Development>(offered["shape"].clone()).unwrap();
+    serde_json::from_value::<TraitChange>(offered["change_shape"].clone()).unwrap();
     let change = output(&store, &review, development(&ids), false).await;
     store.finish_response(&review, change).await.unwrap();
     let image = store.inspect_self_image(&owner(), &id).await.unwrap();
