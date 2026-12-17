@@ -98,6 +98,9 @@ You can also run these commands from chat with a slash, for example `/status`,
 for a second Enter. A mistyped command stays in the message box and is not sent.
 `/clear` empties the chat screen, also for later sessions. The life keeps its
 memory of the conversation, and `/history` shows it on the screen again.
+A life can ask for an ability that it does not have. `/status` shows when a
+request waits. `/requests` lists them, and `/approve <id> <note>` or
+`/decline <id> <note>` answers. An approval adds no ability: you still add it.
 In chat, `/search` is a web search; use `search` in F2 to search memories.
 F5 opens the live timeline with time, action, actor, and content columns. New
 events appear automatically. Use ↑/↓ to inspect older entries, Enter for the

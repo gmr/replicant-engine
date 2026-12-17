@@ -161,6 +161,12 @@ pub enum NotebookAction {
         project_id: String,
         outcome: String,
     },
+    /// Ask the operator for an ability. It records a request and adds nothing.
+    RequestTool {
+        capability: String,
+        reason: String,
+        example: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -607,6 +607,8 @@ pub fn router(app: App) -> Router {
         .route("/v1/replicants/{id}/pause", post(pause))
         .route("/v1/replicants/{id}/resume", post(resume))
         .route("/v1/replicants/{id}/refresh", post(refresh))
+        .route("/v1/replicants/{id}/tool-requests", get(tool_requests))
+        .route("/v1/replicants/{id}/tool-requests/{request}", post(answer_tool_request))
         .route("/v1/replicants/{id}/timeline", get(timeline))
         .route("/v1/replicants/{id}/status", get(inspect_status))
         .route("/v1/replicants/{id}/decisions", get(inspect_decisions))
@@ -702,6 +704,44 @@ async fn refresh(
     let life = app.store.refresh(&p, &id, key(&headers)?).await?;
     app.cancel(&id, life.epoch).await;
     value(life)
+}
+async fn tool_requests(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult {
+    value(
+        app.store
+            .inspect_tool_requests(&principal(&app, &headers).await?, &id)
+            .await?,
+    )
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ToolAnswer {
+    approved: bool,
+    #[serde(default)]
+    answer: String,
+}
+async fn answer_tool_request(
+    State(app): State<App>,
+    Path((id, request)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(body): Json<ToolAnswer>,
+) -> ApiResult {
+    let p = principal(&app, &headers).await?;
+    value(
+        app.store
+            .answer_tool_request(
+                &p,
+                &id,
+                key(&headers)?,
+                &request,
+                body.approved,
+                &body.answer,
+            )
+            .await?,
+    )
 }
 async fn remove(
     State(app): State<App>,

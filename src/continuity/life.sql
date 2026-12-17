@@ -581,4 +581,14 @@ CREATE TABLE IF NOT EXISTS project_steps (
     active_ms INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS project_steps_project ON project_steps(project_id);
-PRAGMA user_version = 38;
+-- Abilities that a life asked for. An approval adds no ability by itself.
+CREATE TABLE IF NOT EXISTS tool_requests (
+    request_id TEXT PRIMARY KEY REFERENCES inbox(receipt_id),
+    capability TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    example TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'approved', 'declined')),
+    answer TEXT,
+    active_ms INTEGER NOT NULL
+);
+PRAGMA user_version = 39;

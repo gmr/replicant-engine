@@ -97,6 +97,15 @@ impl Store {
             } => Ok((valid_text(outcome, NOTE_BYTES)
                 && Self::project_open(tx, project_id).await?)
                 .then(Vec::new)),
+            NotebookAction::RequestTool {
+                capability,
+                reason,
+                example,
+            } => Ok(([capability, reason, example]
+                .iter()
+                .all(|text| valid_text(text, super::tool_requests::MAX_TEXT_BYTES))
+                && !Self::tool_request_waits(tx, capability).await?)
+                .then(Vec::new)),
             NotebookAction::Search { query } => {
                 Ok((valid_text(query, SEARCH_BYTES) && !terms(query).is_empty()).then(Vec::new))
             }
@@ -457,6 +466,14 @@ impl Store {
             | NotebookAction::ProjectStep { .. }
             | NotebookAction::FinishProject { .. } => {
                 return Self::commit_project(tx, life, receipt, action).await;
+            }
+            NotebookAction::RequestTool {
+                capability,
+                reason,
+                example,
+            } => {
+                return Self::commit_tool_request(tx, life, receipt, [capability, reason, example])
+                    .await;
             }
             NotebookAction::Write { body } => ("note", body, None),
             NotebookAction::OpenQuestion { body } => ("question", body, None),

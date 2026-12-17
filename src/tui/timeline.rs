@@ -285,6 +285,11 @@ impl TimelineEntry {
                 "Reply replaced".into(),
                 "Newer creator input arrived before the decision committed.".into(),
             ),
+            "tool_requested" => ("Asked for a tool".into(), text("capability").into()),
+            "tool_request_answered" => (
+                format!("Tool request {}", text("status")),
+                text("capability").into(),
+            ),
             "project_changed" => (format!("Project {}", text("change")), text("text").into()),
             "commitment_changed" => ("Commitment".into(), label(text("change"))),
             "recall_planning" => ("Recall planning".into(), label(text("status"))),

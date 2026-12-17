@@ -73,6 +73,15 @@ impl Store {
         if agenda {
             return Ok("agenda");
         }
+        let answered: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM events WHERE event_kind = 'tool_request_answered' AND cause_id = ?)",
+        )
+        .bind(cause)
+        .fetch_one(&mut **tx)
+        .await?;
+        if answered {
+            return Ok("tool_request_answered");
+        }
         let idle: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM events WHERE event_kind = 'idle_offered' AND cause_id = ?)",
         )

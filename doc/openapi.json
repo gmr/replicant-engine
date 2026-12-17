@@ -345,6 +345,110 @@
         ]
       }
     },
+    "/v1/replicants/{id}/tool-requests": {
+      "get": {
+        "summary": "List the abilities that a life asked for",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [
+          "operator",
+          "observer"
+        ],
+        "responses": {
+          "200": {
+            "description": "Requests, waiting ones first"
+          },
+          "403": {
+            "description": "Scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life"
+          }
+        }
+      }
+    },
+    "/v1/replicants/{id}/tool-requests/{request}": {
+      "post": {
+        "summary": "Answer a waiting request. An approval adds no ability",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "request",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [
+          "operator"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "approved"
+                ],
+                "properties": {
+                  "approved": {
+                    "type": "boolean"
+                  },
+                  "answer": {
+                    "type": "string",
+                    "maxLength": 1024
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Recorded answer"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "403": {
+            "description": "Scope denied"
+          },
+          "404": {
+            "description": "Unknown life or request"
+          },
+          "409": {
+            "description": "The request already has an answer"
+          }
+        }
+      }
+    },
     "/v1/replicants/{id}/refresh": {
       "post": {
         "summary": "Remove all tiredness and wake a sleeping life",

@@ -343,7 +343,7 @@ fn run_commands_view(
                         continue;
                     }
                     if cmd == "help" {
-                        output = "list | host | create <seed.toml> | select <id>\nsay <text> | timeline | decisions | more | status\nTimeline: ↑↓ select, Enter opens the full event, End follows the latest. Use timeline all and more to page through history. Select a decision or failed inference, then type reasoning for its reasoning and model output.\nlibrary | import <work.json> | revoke <work-id>\nshare-permissions | approve-share <peer> <work> <revision> | revoke-share <permission>\ngoals | self | graph | contacts | invitations | introduce <other-id> <note> | block | unblock | mute | unmute | drafts | draft <id> | memories | search <words> | search-options <JSON> (scoped recall; use graph <graph_node> on a hit)\ngraph [node-id] | graph-at <sequence> | rebuild-graph\npause | resume | refresh (end tiredness and sleep) | remove | pending | retry <id> | quit\nshutdown (stop the daemon after the current operation)\nReads never wake a life. PgUp/PgDn scroll. Provider shown above.".into();
+                        output = "list | host | create <seed.toml> | select <id>\nsay <text> | timeline | decisions | more | status\nTimeline: ↑↓ select, Enter opens the full event, End follows the latest. Use timeline all and more to page through history. Select a decision or failed inference, then type reasoning for its reasoning and model output.\nlibrary | import <work.json> | revoke <work-id>\nshare-permissions | approve-share <peer> <work> <revision> | revoke-share <permission>\ngoals | self | graph | contacts | invitations | introduce <other-id> <note> | block | unblock | mute | unmute | drafts | draft <id> | memories | search <words> | search-options <JSON> (scoped recall; use graph <graph_node> on a hit)\ngraph [node-id] | graph-at <sequence> | rebuild-graph\npause | resume | refresh (end tiredness and sleep) | remove | pending | retry <id> | quit\nrequests (tools that the life asked for) | approve <id> [answer] | decline <id> [answer]\nshutdown (stop the daemon after the current operation)\nReads never wake a life. PgUp/PgDn scroll. Provider shown above.".into();
                         continue;
                     }
                     if cmd == "pending" {
@@ -525,6 +525,31 @@ fn run_commands_view(
                                 ),
                                 None,
                             )),
+                            "requests" => Ok((
+                                Method::GET,
+                                format!("/v1/replicants/{selected}/tool-requests"),
+                                None,
+                            )),
+                            "approve" | "decline" => {
+                                let (request, answer) = arg.split_once(' ').unwrap_or((arg, ""));
+                                if request.len() >= 8
+                                    && request.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+                                {
+                                    Ok((
+                                        Method::POST,
+                                        format!(
+                                            "/v1/replicants/{selected}/tool-requests/{request}"
+                                        ),
+                                        Some(
+                                            json!({"approved": cmd == "approve", "answer": answer}),
+                                        ),
+                                    ))
+                                } else {
+                                    Err(format!(
+                                        "Use {cmd} <id> [answer]. Type requests to see the IDs."
+                                    ))
+                                }
+                            }
                             "pause" | "resume" | "refresh" => Ok((
                                 Method::POST,
                                 format!("/v1/replicants/{selected}/{cmd}"),
@@ -633,6 +658,11 @@ fn run_commands_view(
                                                     view = previous;
                                                 }
                                                 timeline = Some(view);
+                                                continue;
+                                            }
+                                            if cmd == "requests" && status.is_success() {
+                                                output_title = " Tool requests ";
+                                                output = status::tool_requests(&body);
                                                 continue;
                                             }
                                             if cmd == "status" {

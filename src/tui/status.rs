@@ -104,6 +104,10 @@ pub fn summarize(status: &Value) -> String {
     lines.push(format!(
         "Contact       {muted} held by mute · {outgoing} outgoing pending"
     ));
+    let requests = status["tool_requests_waiting"].as_u64().unwrap_or(0);
+    if requests > 0 {
+        lines.push(format!("Tool requests {requests} waiting · type requests"));
+    }
     if let Some(retry) = deadline(&q["next_retry_active_ms"], now, paused) {
         lines.push(format!("Next retry    {retry}"));
     }
@@ -161,4 +165,32 @@ pub fn summarize(status: &Value) -> String {
         lines.extend([String::new(), format!("Last outcome  {at} · {summary}")]);
     }
     sanitize(&lines.join("\n"))
+}
+
+/// Tool requests as text, with the command that answers each waiting one.
+pub fn tool_requests(list: &Value) -> String {
+    let mut text = String::new();
+    for request in list.as_array().into_iter().flatten() {
+        let field = |name: &str| request[name].as_str().unwrap_or("");
+        let id = field("request_id").get(..8).unwrap_or("");
+        text.push_str(&format!(
+            "{} · {}\nWhy      {}\nExample  {}\n",
+            timeline::label(field("status")),
+            field("capability"),
+            field("reason"),
+            field("example")
+        ));
+        if field("status") == "waiting" {
+            text.push_str(&format!(
+                "Answer   approve {id} <note>  or  decline {id} <note>\n"
+            ));
+        } else if !field("answer").is_empty() {
+            text.push_str(&format!("Answer   {}\n", field("answer")));
+        }
+        text.push('\n');
+    }
+    if text.is_empty() {
+        text.push_str("No tool requests yet.");
+    }
+    sanitize(&text)
 }

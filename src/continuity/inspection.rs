@@ -126,6 +126,10 @@ impl Store {
             "queued_behind": r.get::<i64,_>("queued_behind"),
         }));
         let contact_waiting = Self::contact_waiting(&mut tx).await?;
+        let tool_requests: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM tool_requests WHERE status='waiting'")
+                .fetch_one(&mut *tx)
+                .await?;
         let relationships = Self::relationship_records(&mut tx, active_ms).await?;
         let contacts = Self::contact_context(&mut tx, &life).await?;
         let graph = Self::graph_progress(&mut tx, life.sequence).await?;
@@ -140,7 +144,7 @@ impl Store {
         Ok(
             json!({"life_id": id, "name": life.name, "lifecycle_status": life.status,
             "epoch": life.epoch, "sequence": life.sequence, "active_ms": active_ms,
-            "next_wake_active_ms": next_wake, "next_creator_followup_active_ms":followup_due, "sleep": sleep, "sleep_review": sleep_review, "dream": dream, "development": development, "graph": graph, "contacts": contacts, "relationships": relationships, "contact_waiting": contact_waiting, "drives": drives, "affect": affect, "rest": rest, "daily_routine": daily_routine,
+            "next_wake_active_ms": next_wake, "next_creator_followup_active_ms":followup_due, "sleep": sleep, "sleep_review": sleep_review, "dream": dream, "development": development, "graph": graph, "contacts": contacts, "relationships": relationships, "contact_waiting": contact_waiting, "tool_requests_waiting": tool_requests, "drives": drives, "affect": affect, "rest": rest, "daily_routine": daily_routine,
             "work_state": work_state, "queue": {"pending": pending, "processing": processing, "delayed": delayed, "next_retry_active_ms": next_retry},
             "budget": {"unit": self.token_unit(), "limit": self.config.life_tokens_per_active_hour,
                 "reserved": reserved, "remaining": remaining, "reservation_per_attempt": self.config.reservation(),

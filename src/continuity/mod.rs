@@ -37,6 +37,7 @@ pub use semantic::{RecallKind, SearchOptions};
 mod sharing;
 pub use sharing::SharePermissionInput;
 mod sleep;
+mod tool_requests;
 pub use backup::{create_backup_key, restore_backup};
 pub(crate) use reading::MAX_WORK_BYTES;
 pub use reading::WorkInput;
@@ -158,6 +159,14 @@ fn hold_reason(action: &Action, life: &Life) -> Option<String> {
                 other
             }
         }
+        Action::Notebook {
+            operation: NotebookAction::RequestTool { .. },
+        } => {
+            return Some(format!(
+                "The request was not sent. Each of the three texts needs 1 to {} bytes, and you cannot repeat a request that still waits.",
+                tool_requests::MAX_TEXT_BYTES
+            ));
+        }
         Action::Send { recipient, .. } | Action::Approach { recipient, .. }
             if recipient == "creator" || recipient == &life.creator_id =>
         {
@@ -185,7 +194,7 @@ fn hold_reason(action: &Action, life: &Life) -> Option<String> {
         text.len()
     ))
 }
-const LIFE_SCHEMA_VERSION: i64 = 38;
+const LIFE_SCHEMA_VERSION: i64 = 39;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -1248,6 +1257,7 @@ impl Store {
                 );
             }
             prompt["projects"] = Self::projects_context(&mut tx).await?;
+            prompt["tool_requests"] = Self::tool_requests_context(&mut tx).await?;
             if let Some(focus) = Self::agenda_focus(&mut tx, &job.receipt_id).await? {
                 prompt["agenda_focus"] = focus;
             }
@@ -1255,6 +1265,10 @@ impl Store {
             if kind == "notebook_result" {
                 prompt["notebook_focus"] = json!(
                     "The result you asked for is here: notebook.lookup_result. Use it now. For a list, items holds the entries with their IDs, and next_page is the page to list next."
+                );
+            } else if kind == "tool_request_answered" {
+                prompt["tool_request_focus"] = json!(
+                    "Your creator answered a tool request. See the newest answer in tool_requests.requests and decide what it changes for you."
                 );
             } else if kind == "idle" {
                 prompt["idle_focus"] = json!(

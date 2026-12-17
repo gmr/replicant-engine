@@ -28,13 +28,15 @@ use uuid::Uuid;
 /// Tools commands that chat accepts after a slash. `/search`, `/fetch` and
 /// `/file` are messages. Chat itself runs `/clear`, `/history`, `/help`, `/list`
 /// and `/quit`.
-const COMMANDS: [&str; 37] = [
+const COMMANDS: [&str; 40] = [
+    "approve",
     "approve-share",
     "block",
     "clear",
     "contacts",
     "create",
     "decisions",
+    "decline",
     "draft",
     "drafts",
     "goals",
@@ -54,6 +56,7 @@ const COMMANDS: [&str; 37] = [
     "rebuild-graph",
     "refresh",
     "remove",
+    "requests",
     "resume",
     "revoke",
     "revoke-share",
@@ -177,6 +180,7 @@ pub struct Conversation {
     pub clearing: bool,
     pub activity: Option<&'static str>,
     pub queue_notice: Option<String>,
+    pub tool_requests: u64,
     pub last_action: Option<&'static str>,
     pub scroll: usize,
 }
@@ -339,6 +343,7 @@ impl Chat {
             return;
         }
         if let Some(c) = self.conversations.get_mut(id) {
+            c.tool_requests = status["tool_requests_waiting"].as_u64().unwrap_or(0);
             let turn = &status["last_creator_turn"];
             c.queue_notice = (turn["job_status"] == "pending").then(|| {
                 let ahead = turn["queued_behind"].as_u64().unwrap_or(0);
@@ -765,7 +770,11 @@ pub fn draw(frame: &mut Frame, chat: &Chat) {
     frame.render_widget(
         Paragraph::new(sanitize(&format!(
             "{}\nlist / Tab choose life · ↑↓ move · Enter select or send · Ctrl+R retry · /help",
-            chat.notice
+            match conversation.map_or(0, |c| c.tool_requests) {
+                waiting if waiting > 0 && chat.notice.is_empty() =>
+                    format!("Tool requests waiting: {waiting}. Type /requests to see them."),
+                _ => chat.notice.clone(),
+            }
         ))),
         rows[2],
     );
