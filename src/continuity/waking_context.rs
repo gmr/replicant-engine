@@ -59,9 +59,14 @@ impl Store {
             .await?;
         let wall = chrono::DateTime::from_timestamp_millis(last_tick).ok_or(Error::Invalid)?;
         let zone = Self::life_zone(tx).await?;
+        let created: Option<String> =
+            sqlx::query_scalar("SELECT observed_at FROM events ORDER BY event_seq LIMIT 1")
+                .fetch_one(&mut **tx)
+                .await?;
         prompt["clock"] = json!({
+            "created_at": notebook::local_time(zone, created),
             "now": notebook::local_time(zone, Some(wall.to_rfc3339())),
-            "instructions": "Your local time now. The engine saves the time of each entry, action and message: see written_at and at. Do not write a time in your text from memory. Before you say what came first or how long something took, compare those saved times.",
+            "instructions": "now is your local time. created_at is when you were created, so nothing you did is older than that. The engine saves the time of each entry, action and message: see written_at and at. Do not write a time in your text from memory. Before you say what came first or how long something took, compare those saved times.",
         });
         let actions = Self::recent_actions(tx, life, now).await?;
         if !actions.is_empty() {

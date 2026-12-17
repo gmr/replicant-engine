@@ -1533,6 +1533,7 @@ async fn notebook_entries_can_be_listed_revised_and_deleted() {
     // Saved times are local, so the life does not have to guess them.
     for at in [
         &view["clock"]["now"],
+        &view["clock"]["created_at"],
         &result["items"][0]["written_at"],
         &view["notebook"]["recent_entries"][0]["written_at"],
         &view["recent_actions"]["items"][0]["at"],
