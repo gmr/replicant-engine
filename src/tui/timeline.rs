@@ -285,6 +285,17 @@ impl TimelineEntry {
                 "Reply replaced".into(),
                 "Newer creator input arrived before the decision committed.".into(),
             ),
+            "feed_changed" => (format!("Feed {}", text("change")), text("url").into()),
+            "feed_updated" => (
+                format!("New in {}", text("title")),
+                p["items"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" · "),
+            ),
             "tool_requested" => ("Asked for a tool".into(), text("capability").into()),
             "tool_request_answered" => (
                 format!("Tool request {}", text("status")),

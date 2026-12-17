@@ -591,4 +591,24 @@ CREATE TABLE IF NOT EXISTS tool_requests (
     answer TEXT,
     active_ms INTEGER NOT NULL
 );
-PRAGMA user_version = 39;
+-- Public web feeds that a life follows. The key of an item prevents a second
+-- notice, so items stay here.
+CREATE TABLE IF NOT EXISTS feeds (
+    feed_id TEXT PRIMARY KEY REFERENCES inbox(receipt_id),
+    url TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    title TEXT,
+    status TEXT NOT NULL DEFAULT 'not_checked_yet',
+    checked_wall_ms INTEGER,
+    closed_active_ms INTEGER
+);
+CREATE TABLE IF NOT EXISTS feed_items (
+    feed_id TEXT NOT NULL REFERENCES feeds(feed_id),
+    item_key TEXT NOT NULL,
+    title TEXT NOT NULL,
+    link TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    active_ms INTEGER NOT NULL,
+    PRIMARY KEY (feed_id, item_key)
+);
+PRAGMA user_version = 40;

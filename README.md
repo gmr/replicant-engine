@@ -100,6 +100,9 @@ for a second Enter. A mistyped command stays in the message box and is not sent.
 memory of the conversation, and `/history` shows it on the screen again.
 A life's drafts are private, but it can show you one. The title and exact text
 arrive as a chat message, and you can answer in chat.
+A life can follow public RSS and Atom feeds. The daemon checks each feed about
+every hour, and the life gets a turn when a feed has something new. The
+timeline shows what it follows.
 A life can ask for an ability that it does not have. `/status` shows when a
 request waits. `/requests` lists them, and `/approve <id> <note>` or
 `/decline <id> <note>` answers. An approval adds no ability: you still add it.

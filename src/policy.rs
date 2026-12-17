@@ -168,6 +168,14 @@ pub enum NotebookAction {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
     },
+    /// Get a turn when a public web feed has something new.
+    FollowFeed {
+        url: String,
+        reason: String,
+    },
+    UnfollowFeed {
+        feed_id: String,
+    },
     /// Ask the operator for an ability. It records a request and adds nothing.
     RequestTool {
         capability: String,

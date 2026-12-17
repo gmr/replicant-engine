@@ -166,6 +166,33 @@ impl App {
                 encoder.shutdown().await;
             })
         });
+        let feed_task = tokio::spawn({
+            let store = self.store.clone();
+            let stop = self.drain.clone();
+            let shutdown = self.shutdown.clone();
+            async move {
+                loop {
+                    for due in store.claim_due_feeds().await.unwrap_or_default() {
+                        let result = tokio::select! {
+                            biased;
+                            _ = shutdown.cancelled() => return,
+                            _ = stop.cancelled() => return,
+                            result = async {
+                                let url = crate::openai_fetch::public_url(&due.url)
+                                    .ok_or("invalid_public_url")?;
+                                crate::feed::fetch(url).await
+                            } => result,
+                        };
+                        let _ = store.record_feed(&due, result).await;
+                    }
+                    tokio::select! {
+                        _ = shutdown.cancelled() => return,
+                        _ = stop.cancelled() => return,
+                        _ = tokio::time::sleep(Duration::from_secs(30)) => {}
+                    }
+                }
+            }
+        });
         let research = self.store.research_clients();
         let mut next_projection = tokio::time::Instant::now();
         let mut next_memory_review = next_projection;
@@ -490,6 +517,7 @@ impl App {
         if let Some(task) = index_task {
             let _ = task.await;
         }
+        let _ = feed_task.await;
     }
     /// Ask the provider for search intent before the main decision. Every
     /// failure falls back to deterministic recall; the decision proceeds.

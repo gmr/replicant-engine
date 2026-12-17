@@ -115,6 +115,7 @@ impl Store {
                         .or_else(|| text(&operation["resolution"]))
                         .or_else(|| text(&operation["aim"]))
                         .or_else(|| text(&operation["capability"]))
+                        .or_else(|| text(&operation["url"]))
                         .or_else(|| text(&operation["progress"]))
                         .or_else(|| text(&operation["outcome"]))
                         .or_else(|| text(&operation["entry_id"]))

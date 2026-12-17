@@ -97,6 +97,13 @@ impl Store {
             } => Ok((valid_text(outcome, NOTE_BYTES)
                 && Self::project_open(tx, project_id).await?)
                 .then(Vec::new)),
+            NotebookAction::FollowFeed { url, reason } => Ok((valid_text(reason, 1024)
+                && crate::openai_fetch::public_url(url).is_some()
+                && Self::feed_can_be_added(tx, url).await?)
+                .then(Vec::new)),
+            NotebookAction::UnfollowFeed { feed_id } => {
+                Ok(Self::feed_open(tx, feed_id).await?.then(Vec::new))
+            }
             // A draft that can be shown is a message by now.
             NotebookAction::ShowDraft { .. } => Ok(None),
             NotebookAction::RequestTool {
@@ -163,6 +170,7 @@ impl Store {
         }
         | NotebookAction::CloseCommitment { commitment_id: id }
         | NotebookAction::ShowDraft { draft_id: id, .. }
+        | NotebookAction::UnfollowFeed { feed_id: id }
         | NotebookAction::ProjectStep { project_id: id, .. }
         | NotebookAction::FinishProject { project_id: id, .. }) = action
         else {
@@ -181,6 +189,7 @@ impl Store {
                  UNION SELECT reflection_id FROM reflections
                  UNION SELECT opinion_id FROM opinions
                  UNION SELECT draft_id FROM drafts
+                 UNION SELECT feed_id FROM feeds
                  UNION SELECT commitment_id FROM conversation_commitments)
              WHERE id LIKE ? || '%' LIMIT 2",
         )
@@ -472,6 +481,9 @@ impl Store {
                 return Self::commit_project(tx, life, receipt, action).await;
             }
             NotebookAction::ShowDraft { .. } => return Err(Error::Invalid),
+            NotebookAction::FollowFeed { .. } | NotebookAction::UnfollowFeed { .. } => {
+                return Self::commit_feed(tx, life, receipt, action).await;
+            }
             NotebookAction::RequestTool {
                 capability,
                 reason,

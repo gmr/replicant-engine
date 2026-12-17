@@ -44,12 +44,31 @@ fn public_address(ip: IpAddr) -> bool {
 }
 
 pub(crate) async fn download(url: Url) -> Result<Download, &'static str> {
-    tokio::time::timeout(Duration::from_secs(20), get(url))
+    let content = |kind: &str| match kind {
+        "text/html" | "application/xhtml+xml" => Some(Content::Html),
+        "text/plain" => Some(Content::Plain),
+        _ => None,
+    };
+    let (url, kind, text) = get(url, "text/html, text/plain;q=0.9", content).await?;
+    extract(url, kind, text)
+}
+
+/// Get public text of an accepted type, with limits on time and size.
+pub(crate) async fn get<T>(
+    url: Url,
+    accept: &'static str,
+    content: impl Fn(&str) -> Option<T>,
+) -> Result<(Url, T, String), &'static str> {
+    tokio::time::timeout(Duration::from_secs(20), request(url, accept, content))
         .await
         .map_err(|_| "download_timed_out")?
 }
 
-async fn get(mut url: Url) -> Result<Download, &'static str> {
+async fn request<T>(
+    mut url: Url,
+    accept: &'static str,
+    content: impl Fn(&str) -> Option<T>,
+) -> Result<(Url, T, String), &'static str> {
     for hop in 0..=MAX_REDIRECTS {
         let host = url.domain().ok_or("invalid_public_url")?;
         let addresses: Vec<SocketAddr> = tokio::net::lookup_host((host, 443))
@@ -72,7 +91,7 @@ async fn get(mut url: Url) -> Result<Download, &'static str> {
             .map_err(|_| "source_unavailable")?;
         let mut response = client
             .get(url.clone())
-            .header(header::ACCEPT, "text/html, text/plain;q=0.9")
+            .header(header::ACCEPT, accept)
             .header(header::ACCEPT_ENCODING, "identity")
             .header(header::USER_AGENT, "replicant-engine/0.1")
             .send()
@@ -94,18 +113,13 @@ async fn get(mut url: Url) -> Result<Download, &'static str> {
         if !response.status().is_success() {
             return Err("source_unavailable");
         }
-        let kind = match response
+        let kind = response
             .headers()
             .get(header::CONTENT_TYPE)
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.split(';').next())
-            .map(|kind| kind.trim().to_ascii_lowercase())
-            .as_deref()
-        {
-            Some("text/html" | "application/xhtml+xml") => Content::Html,
-            Some("text/plain") => Content::Plain,
-            _ => return Err("unsupported_reading_format"),
-        };
+            .and_then(|kind| content(&kind.trim().to_ascii_lowercase()))
+            .ok_or("unsupported_reading_format")?;
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|_| "source_unavailable")? {
             if bytes.len() + chunk.len() > DOWNLOAD_BYTES {
@@ -114,7 +128,7 @@ async fn get(mut url: Url) -> Result<Download, &'static str> {
             bytes.extend_from_slice(&chunk);
         }
         let text = String::from_utf8(bytes).map_err(|_| "unsupported_text_encoding")?;
-        return extract(url, kind, text);
+        return Ok((url, kind, text));
     }
     Err("too_many_redirects")
 }

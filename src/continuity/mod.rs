@@ -13,6 +13,7 @@ mod development;
 mod draft;
 mod dream;
 mod drives;
+mod feeds;
 mod goals;
 mod graph;
 pub(crate) mod inference_feedback;
@@ -160,6 +161,14 @@ fn hold_reason(action: &Action, life: &Life) -> Option<String> {
             }
         }
         Action::Notebook {
+            operation: NotebookAction::FollowFeed { .. },
+        } => {
+            return Some(format!(
+                "The feed was not added. url must be the public HTTPS address of an RSS or Atom feed, without a query string, that you do not follow already. reason needs 1 to 1024 bytes. You can follow {} feeds.",
+                feeds::MAX_FEEDS
+            ));
+        }
+        Action::Notebook {
             operation: NotebookAction::RequestTool { .. },
         } => {
             return Some(format!(
@@ -197,7 +206,7 @@ fn hold_reason(action: &Action, life: &Life) -> Option<String> {
         text.len()
     ))
 }
-const LIFE_SCHEMA_VERSION: i64 = 39;
+const LIFE_SCHEMA_VERSION: i64 = 40;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -1261,6 +1270,14 @@ impl Store {
             }
             prompt["projects"] = Self::projects_context(&mut tx).await?;
             prompt["tool_requests"] = Self::tool_requests_context(&mut tx).await?;
+            if self.creator_chat_enabled() {
+                prompt["feeds"] = Self::feeds_context(
+                    &mut tx,
+                    active_now,
+                    prompt["wake"]["kind"] == "feed_updated",
+                )
+                .await?;
+            }
             if let Some(focus) = Self::agenda_focus(&mut tx, &job.receipt_id).await? {
                 prompt["agenda_focus"] = focus;
             }
@@ -1272,6 +1289,10 @@ impl Store {
             } else if kind == "tool_request_answered" {
                 prompt["tool_request_focus"] = json!(
                     "Your creator answered a tool request. See the newest answer in tool_requests.requests and decide what it changes for you."
+                );
+            } else if kind == "feed_updated" {
+                prompt["feed_focus"] = json!(
+                    "A feed that you follow has something new: see feeds.new_items. If an item interests you, read it: download its link with research when that tool is listed. If nothing does, go on with what you were doing."
                 );
             } else if kind == "idle" {
                 prompt["idle_focus"] = json!(
