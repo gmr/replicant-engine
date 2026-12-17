@@ -4025,6 +4025,10 @@
               "type": "string"
             }
           },
+          "observed_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
           "active_ms": {
             "type": "integer"
           },

@@ -191,7 +191,7 @@ fn run_commands_view(
         }
         terminal.draw(|frame| {
             let regions = Layout::vertical([Constraint::Length(6), Constraint::Min(2), Constraint::Length(3)]).split(frame.area());
-            frame.render_widget(Paragraph::new(format!("replicant-engine · {identity}\nSelected: {}\nlist | select <id> | say <text> | timeline | status | decisions | library | goals | self | graph | contacts | invitations | introduce <other-id> <note> | block | unblock | mute | unmute | drafts | memories | search <text> | help | quit · PgUp/PgDn", sanitize(&selected))).wrap(Wrap { trim: true }).block(Block::bordered()), regions[0]);
+            frame.render_widget(Paragraph::new(format!("replicant-engine · {identity}\nSelected: {}\nlist | select <id> | say <text> | timeline | status | decisions | library | goals | self-image | graph | contacts | invitations | introduce <other-id> <note> | block | unblock | mute | unmute | drafts | memories | search <text> | help | quit · PgUp/PgDn", sanitize(&selected))).wrap(Wrap { trim: true }).block(Block::bordered()), regions[0]);
             if let Some((lives, state)) = picker.as_mut() {
                 let rows = lives.iter().map(|life| ListItem::new(format!("{} · {}", life.name, life.status))).collect::<Vec<_>>();
                 frame.render_stateful_widget(
@@ -343,7 +343,7 @@ fn run_commands_view(
                         continue;
                     }
                     if cmd == "help" {
-                        output = "list | host | create <seed.toml> | select <id>\nsay <text> | timeline | decisions | more | status\nTimeline: ↑↓ select, Enter opens the full event, End follows the latest. Use timeline all and more to page through history. Select a decision or failed inference, then type reasoning for its reasoning and model output.\nlibrary | import <work.json> | revoke <work-id>\nshare-permissions | approve-share <peer> <work> <revision> | revoke-share <permission>\ngoals | self | graph | contacts | invitations | introduce <other-id> <note> | block | unblock | mute | unmute | drafts | draft <id> | memories | search <words> | search-options <JSON> (scoped recall; use graph <graph_node> on a hit)\ngraph [node-id] | graph-at <sequence> | rebuild-graph\npause | resume | refresh (end tiredness and sleep) | remove | pending | retry <id> | quit\nrequests (tools that the life asked for) | approve <id> [answer] | decline <id> [answer]\nshutdown (stop the daemon after the current operation)\nReads never wake a life. PgUp/PgDn scroll. Provider shown above.".into();
+                        output = "list | host | create <seed.toml> | select <id>\nsay <text> | timeline | decisions | more | status\nTimeline: ↑↓ select, Enter opens the full event, End follows the latest. Use timeline all and more to page through history. Select a decision or failed inference, then type reasoning for its reasoning and model output.\nlibrary | import <work.json> | revoke <work-id>\nshare-permissions | approve-share <peer> <work> <revision> | revoke-share <permission>\ngoals | self-image | graph | contacts | invitations | introduce <other-id> <note> | block | unblock | mute | unmute | drafts | draft <id> | memories | search <words> | search-options <JSON> (scoped recall; use graph <graph_node> on a hit)\ngraph [node-id] | graph-at <sequence> | rebuild-graph\npause | resume | refresh (end tiredness and sleep) | remove | pending | retry <id> | quit\nrequests (tools that the life asked for) | approve <id> [answer] | decline <id> [answer]\nshutdown (stop the daemon after the current operation)\nReads never wake a life. PgUp/PgDn scroll. Provider shown above.".into();
                         continue;
                     }
                     if cmd == "pending" {
@@ -472,7 +472,7 @@ fn run_commands_view(
                                 None,
                             )),
                             "status" | "decisions" | "library" | "memories" | "goals"
-                            | "drafts" | "self" => Ok((
+                            | "drafts" => Ok((
                                 Method::GET,
                                 format!("/v1/replicants/{selected}/{cmd}"),
                                 None,
@@ -525,6 +525,9 @@ fn run_commands_view(
                                 ),
                                 None,
                             )),
+                            "self" | "self-image" => {
+                                Ok((Method::GET, format!("/v1/replicants/{selected}/self"), None))
+                            }
                             "requests" => Ok((
                                 Method::GET,
                                 format!("/v1/replicants/{selected}/tool-requests"),
@@ -663,6 +666,13 @@ fn run_commands_view(
                                             if cmd == "requests" && status.is_success() {
                                                 output_title = " Tool requests ";
                                                 output = status::tool_requests(&body);
+                                                continue;
+                                            }
+                                            if matches!(cmd, "self" | "self-image")
+                                                && status.is_success()
+                                            {
+                                                output_title = " Self-image ";
+                                                output = status::self_image(&body);
                                                 continue;
                                             }
                                             if cmd == "status" {

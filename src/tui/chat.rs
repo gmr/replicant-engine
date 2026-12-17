@@ -28,7 +28,7 @@ use uuid::Uuid;
 /// Tools commands that chat accepts after a slash. `/search`, `/fetch` and
 /// `/file` are messages. Chat itself runs `/clear`, `/history`, `/help`, `/list`
 /// and `/quit`.
-const COMMANDS: [&str; 40] = [
+const COMMANDS: [&str; 41] = [
     "approve",
     "approve-share",
     "block",
@@ -63,6 +63,7 @@ const COMMANDS: [&str; 40] = [
     "search-options",
     "select",
     "self",
+    "self-image",
     "share-permissions",
     "shutdown",
     "status",

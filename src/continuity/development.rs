@@ -311,7 +311,7 @@ impl Store {
         now: Option<i64>,
     ) -> Result<Vec<Value>> {
         let rows =
-            sqlx::query("SELECT * FROM self_images ORDER BY active_ms DESC, rowid DESC LIMIT ?")
+            sqlx::query("SELECT *, (SELECT observed_at FROM events WHERE cause_id=self_image_id AND event_kind='development_consolidated') AS observed_at FROM self_images ORDER BY active_ms DESC, rowid DESC LIMIT ?")
                 .bind(if now.is_some() { 1 } else { 32 })
                 .fetch_all(&mut **tx)
                 .await?;
@@ -331,9 +331,13 @@ impl Store {
                 }
             }
             if eligible {
-                items.push(json!({"self_image_id": r.get::<String,_>("self_image_id"), "body": r.get::<String,_>("body"),
+                let mut item = json!({"self_image_id": r.get::<String,_>("self_image_id"), "body": r.get::<String,_>("body"),
                 "confidence": r.get::<f64,_>("confidence"), "supporting": supporting, "conflicting": conflicting,
-                "active_ms": r.get::<i64,_>("active_ms"), "origin": "self_account", "independent_evidence": false}));
+                "active_ms": r.get::<i64,_>("active_ms"), "origin": "self_account", "independent_evidence": false});
+                if now.is_none() {
+                    item["observed_at"] = json!(r.get::<Option<String>, _>("observed_at"));
+                }
+                items.push(item);
             }
         }
         Ok(items)

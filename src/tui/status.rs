@@ -194,3 +194,42 @@ pub fn tool_requests(list: &Value) -> String {
     }
     sanitize(&text)
 }
+
+/// How a life describes itself, newest first.
+pub fn self_image(list: &Value) -> String {
+    let mut text = String::new();
+    for (position, image) in list["items"].as_array().into_iter().flatten().enumerate() {
+        text.push_str(&format!(
+            "{} · {} · {:.0}% sure · from {} readings\n{}\n\n",
+            if position == 0 { "Newest" } else { "Earlier" },
+            timeline::time(
+                image["observed_at"].as_str().unwrap_or(""),
+                "%Y-%m-%d %H:%M %Z"
+            ),
+            image["confidence"].as_f64().unwrap_or(0.0) * 100.0,
+            image["supporting"].as_array().map_or(0, Vec::len),
+            image["body"].as_str().unwrap_or("")
+        ));
+    }
+    if text.is_empty() {
+        text.push_str("No self-image yet. One can come from a sleep review.");
+    }
+    sanitize(&text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_self_image_is_readable_text() {
+        let none = self_image(&serde_json::json!({"items": []}));
+        assert!(none.starts_with("No self-image yet."));
+        let text = self_image(&serde_json::json!({"items": [{
+            "body": "I keep returning to windows.", "confidence": 0.7,
+            "supporting": ["a", "b"], "observed_at": "2026-12-17T12:00:00.000Z"
+        }]}));
+        assert!(text.contains("2026-12-17"));
+        assert!(text.contains("70% sure · from 2 readings\nI keep returning to windows."));
+    }
+}

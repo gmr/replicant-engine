@@ -189,6 +189,7 @@ async fn distinct_experiences_consolidate_bounded_traits_without_rewriting_seed_
     let image = store.inspect_self_image(&owner(), &id).await.unwrap();
     assert_eq!(image["items"][0]["supporting"].as_array().unwrap().len(), 3);
     assert_eq!(image["items"][0]["independent_evidence"], false);
+    assert!(image["items"][0]["observed_at"].is_string());
     assert_eq!(store.get(&owner(), &id).await.unwrap().sequence, before);
     store.close().await;
     drop(store);
