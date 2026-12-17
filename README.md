@@ -96,6 +96,8 @@ and `pause`. Esc returns from advanced commands. F3 opens help.
 You can also run these commands from chat with a slash, for example `/status`,
 `/refresh` or `/shutdown`. The result opens in the F2 view. `/remove` waits there
 for a second Enter. A mistyped command stays in the message box and is not sent.
+`/clear` empties the chat screen, also for later sessions. The life keeps its
+memory of the conversation, and `/history` shows it on the screen again.
 In chat, `/search` is a web search; use `search` in F2 to search memories.
 F5 opens the live timeline with time, action, actor, and content columns. New
 events appear automatically. Use ↑/↓ to inspect older entries, Enter for the

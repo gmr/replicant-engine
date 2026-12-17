@@ -339,3 +339,28 @@ fn slash_commands_leave_the_chat_box_and_never_reach_the_life() {
         assert_eq!(enter(message), (None, message.into()));
     }
 }
+
+#[test]
+fn clear_hides_old_messages_until_history_is_asked_for() {
+    let mut chat = chat();
+    let page = |seq: i64, body: &str, cursor: &str| json!({"items":[{"life_id":A,"sequence":seq,"kind":"message","audience":"participant","observed_at":"2026-12-14T12:00:00Z","payload":{"sender_id":"creator","body":body}}],"next_cursor":cursor});
+    chat.apply_page(A, &page(1, "Old", "one"));
+    chat.conversations.get_mut(A).unwrap().clearing = true;
+    // A page that was already on its way does not bring old messages back.
+    chat.apply_page(A, &page(2, "Late", "two"));
+    chat.apply_clear(A, &page(3, "Newest", "three"));
+    assert!(chat.conversations[A].messages.is_empty());
+    assert_eq!(chat.conversations[A].cursor, "three");
+    chat.apply_page(A, &page(4, "New", "four"));
+    assert_eq!(chat.conversations[A].messages.len(), 1);
+
+    // A later session starts from the same place.
+    let mut later = self::chat();
+    later.conversations.clear();
+    later.cleared = chat.cleared.clone();
+    later.apply_lives(&json!([{"id":A,"name":"Mara","status":"running","creator_id":"creator"}]));
+    assert_eq!(later.conversations[A].cursor, "three");
+    later.show_history(A);
+    assert!(later.conversations[A].cursor.is_empty());
+    assert!(later.cleared.is_empty());
+}

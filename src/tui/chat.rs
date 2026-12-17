@@ -26,10 +26,12 @@ use std::{
 use uuid::Uuid;
 
 /// Tools commands that chat accepts after a slash. `/search`, `/fetch` and
-/// `/file` are messages, and `/list`, `/help` and `/quit` belong to chat.
-const COMMANDS: [&str; 35] = [
+/// `/file` are messages. Chat itself runs `/clear`, `/history`, `/help`, `/list`
+/// and `/quit`.
+const COMMANDS: [&str; 37] = [
     "approve-share",
     "block",
+    "clear",
     "contacts",
     "create",
     "decisions",
@@ -39,6 +41,7 @@ const COMMANDS: [&str; 35] = [
     "graph",
     "graph-at",
     "help",
+    "history",
     "host",
     "import",
     "introduce",
@@ -170,6 +173,8 @@ pub struct Conversation {
     pub pending: Option<Mutation>,
     pub sending: bool,
     pub polling: bool,
+    /// Waiting for the cursor of the newest event, to start again from there.
+    pub clearing: bool,
     pub activity: Option<&'static str>,
     pub queue_notice: Option<String>,
     pub last_action: Option<&'static str>,
@@ -187,6 +192,8 @@ pub struct Chat {
     pub hide_thinking: bool,
     pub help: bool,
     pub notice: String,
+    /// The cursor from which each cleared conversation starts, by life ID.
+    pub cleared: BTreeMap<String, String>,
 }
 impl Chat {
     pub fn selected_id(&self) -> Option<String> {
@@ -240,7 +247,34 @@ impl Chat {
             .and_then(|id| self.lives.iter().position(|l| l.id == id))
             .unwrap_or(0);
         for life in &self.lives {
-            self.conversations.entry(life.id.clone()).or_default();
+            self.conversations
+                .entry(life.id.clone())
+                .or_insert_with(|| Conversation {
+                    cursor: self.cleared.get(&life.id).cloned().unwrap_or_default(),
+                    ..Default::default()
+                });
+        }
+    }
+    /// Hide the messages up to the newest event. Only this client forgets them.
+    pub fn apply_clear(&mut self, id: &str, value: &Value) {
+        if let Some(c) = self.conversations.get_mut(id)
+            && let Some(cursor) = value["next_cursor"].as_str()
+        {
+            c.messages.clear();
+            c.clearing = false;
+            c.scroll = 0;
+            c.cursor = cursor.into();
+            c.notice = "Screen cleared. The replicant still remembers. /history shows it.".into();
+            self.cleared.insert(id.into(), cursor.into());
+        }
+    }
+    /// Load the whole conversation again, with the part that was cleared.
+    pub fn show_history(&mut self, id: &str) {
+        self.cleared.remove(id);
+        if let Some(c) = self.conversations.get_mut(id) {
+            c.clearing = false;
+            c.cursor.clear();
+            c.messages.clear();
         }
     }
     pub fn apply_page(&mut self, id: &str, value: &Value) {
@@ -248,6 +282,9 @@ impl Chat {
             return;
         };
         let conversation = self.conversations.entry(id.into()).or_default();
+        if conversation.clearing {
+            return;
+        }
         for event in value["items"].as_array().into_iter().flatten() {
             if chat_activity_allowed(&self.role)
                 && event["life_id"] == id
@@ -404,6 +441,7 @@ enum Kind {
     Lives,
     ScopedLives(Vec<String>),
     Page(String),
+    Clear(String),
     Activity(String),
     Send(String),
 }
@@ -757,11 +795,19 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
         .send()?
         .error_for_status()?
         .json()?;
+    // Beside the token, because a cursor is valid for one credential only.
+    let mut cleared_file = token_file.as_os_str().to_owned();
+    cleared_file.push(".chat.json");
+    let cleared_file = std::path::PathBuf::from(cleared_file);
     let mut chat = Chat {
         actor: identity["actor_id"].as_str().unwrap_or("").into(),
         role: identity["role"].as_str().unwrap_or("").into(),
         provider: health["provider"].as_str().unwrap_or("unknown").into(),
         sidebar: false,
+        cleared: std::fs::read(&cleared_file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default(),
         ..Default::default()
     };
     let scopes = identity["life_scope"]
@@ -817,6 +863,16 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
                         }
                         if reply.status == Some(200) {
                             chat.apply_page(&id, &reply.body);
+                            // A full page means that more events wait.
+                            if reply.body["items"]
+                                .as_array()
+                                .is_some_and(|i| i.len() >= 100)
+                            {
+                                next_page = Instant::now();
+                            }
+                        } else if reply.status == Some(400) {
+                            // A saved cursor from another store or credential.
+                            chat.show_history(&id);
                         } else if let Some(c) = chat.conversations.get_mut(&id) {
                             c.notice =
                                 "Cannot refresh conversation. Retrying automatically.".into();
@@ -824,6 +880,15 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
                                 c.messages.clear();
                                 c.cursor.clear();
                             }
+                        }
+                    }
+                    Kind::Clear(id) => {
+                        if let Some(c) = chat.conversations.get_mut(&id) {
+                            c.polling = false;
+                        }
+                        if reply.status == Some(200) {
+                            chat.apply_clear(&id, &reply.body);
+                            save_cleared(&cleared_file, &chat.cleared);
                         }
                     }
                     Kind::Activity(id) => chat.update_activity(&id, &reply.body),
@@ -856,7 +921,9 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
                 let c = chat.conversations.entry(id.clone()).or_default();
                 if !c.polling {
                     let mut path = format!("/v1/threads/{id}/messages");
-                    if !c.cursor.is_empty() {
+                    if c.clearing {
+                        path.push_str("?recent=true");
+                    } else if !c.cursor.is_empty() {
                         let mut uri = reqwest::Url::parse("http://localhost/")?;
                         uri.query_pairs_mut().append_pair("cursor", &c.cursor);
                         path.push('?');
@@ -864,7 +931,11 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
                     }
                     if tasks
                         .try_send(Task {
-                            kind: Kind::Page(id.clone()),
+                            kind: if c.clearing {
+                                Kind::Clear(id.clone())
+                            } else {
+                                Kind::Page(id.clone())
+                            },
                             request: get(path),
                         })
                         .is_ok()
@@ -963,6 +1034,17 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
                             Some("") => {}
                             Some("quit") => break None,
                             Some("help") => chat.help = true,
+                            Some(command @ ("clear" | "history")) => {
+                                if let Some(id) = chat.selected_id() {
+                                    if command == "history" {
+                                        chat.show_history(&id);
+                                        save_cleared(&cleared_file, &chat.cleared);
+                                    } else if let Some(c) = chat.conversations.get_mut(&id) {
+                                        c.clearing = true;
+                                    }
+                                }
+                                next_page = Instant::now();
+                            }
                             Some(command) => break Some(command.to_owned()),
                         }
                     }
@@ -1029,6 +1111,12 @@ pub fn run(url: &str, token_file: &Path) -> Result<(), Box<dyn std::error::Error
         }
         next_list = Instant::now();
         next_page = Instant::now();
+    }
+}
+/// Without the file, the next session shows the whole conversation again.
+fn save_cleared(path: &Path, cleared: &BTreeMap<String, String>) {
+    if let Ok(bytes) = serde_json::to_vec(cleared) {
+        let _ = std::fs::write(path, bytes);
     }
 }
 fn send(chat: &mut Chat, tasks: &mpsc::SyncSender<Task>, retry: bool) {
