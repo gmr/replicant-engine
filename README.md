@@ -171,6 +171,10 @@ before and look for a missing result instead of repeating the action. Each decis
 
 To remove a life's tiredness and wake it if it sleeps, run `just refresh Mara`.
 The terminal client has the same command, `refresh`, for the selected life.
+To put a life to sleep now, type `/sleep` or `/sleep <hours>`. Without hours it is
+a nap of 30 minutes by day and 8 hours near or in its night. The sleep reviews
+memories that are due and asks for a dream. It does not start while the life has
+a message to answer. A message or `/refresh` ends it early.
 
 With the daemon running, export the creator conversation as plain text:
 

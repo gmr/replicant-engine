@@ -233,6 +233,68 @@ impl Store {
         Ok(life)
     }
 
+    /// Put an awake life to sleep at the operator's request, with a dream. The
+    /// usual length is a nap by day and a full night near or in the night.
+    pub async fn put_to_sleep(
+        &self,
+        p: &Principal,
+        id: &str,
+        key: &str,
+        seconds: Option<u64>,
+    ) -> Result<Life> {
+        p.allows(id, &[Role::Operator])?;
+        if seconds.is_some_and(|seconds| !(1..86400).contains(&seconds)) {
+            return Err(Error::Invalid);
+        }
+        let cid = command_id(p, key)?;
+        let hash = digest(&format!("sleep:{seconds:?}"));
+        let pool = self.pool(id).await?;
+        let mut tx = pool.begin().await?;
+        if let Some(value) = replay(&mut tx, &cid, &hash).await? {
+            return Ok(serde_json::from_value(value)?);
+        }
+        let life = state(&mut tx).await?;
+        match life.status.as_str() {
+            "running" => {}
+            "removed" => return Err(Error::NotFound),
+            _ => return Err(Error::Conflict),
+        }
+        tick(&mut tx, self.now()).await?;
+        let routine = Self::bedtime_context(&mut tx, self.now()).await?;
+        let usual = if routine["tendency"] == "outside_rest_window" {
+            1800
+        } else {
+            28800
+        };
+        let seconds = seconds.unwrap_or(usual);
+        // Interrupt the current turn. If it answers a message, `start_sleep`
+        // finds that message and refuses, and nothing changes.
+        sqlx::query("UPDATE inbox SET job_status = 'pending', claim_epoch = NULL WHERE job_status = 'processing'")
+            .execute(&mut *tx)
+            .await?;
+        // A sleep belongs to an input. This one never gets a turn.
+        let receipt = Uuid::new_v4().to_string();
+        sqlx::query("INSERT INTO inbox (receipt_id, sender_id, body, job_status) VALUES (?, ?, '', 'cancelled')")
+            .bind(&receipt)
+            .bind(&life.id)
+            .execute(&mut *tx)
+            .await?;
+        event(
+            &mut tx,
+            "sleep_requested",
+            "observer",
+            &receipt,
+            json!({"actor_id": p.actor_id, "duration_seconds": seconds}),
+        )
+        .await?;
+        Self::start_sleep(&mut tx, &receipt, seconds, true).await?;
+        let life = state(&mut tx).await?;
+        save_command(&mut tx, &cid, &hash, &serde_json::to_value(&life)?).await?;
+        tx.commit().await?;
+        self.project(&life).await?;
+        Ok(life)
+    }
+
     async fn anchor_rest(tx: &mut Transaction<'_, Sqlite>, active_ms: i64) -> Result<()> {
         let snapshot = Self::rest_snapshot(tx, active_ms).await?;
         sqlx::query("UPDATE rest SET pressure = ?, updated_active_ms = ?")
@@ -335,7 +397,7 @@ impl Store {
         tx: &mut Transaction<'_, Sqlite>,
         active_ms: i64,
     ) -> Result<Option<Value>> {
-        let row = sqlx::query("SELECT cycle_id, started_active_ms, due_active_ms, ended_active_ms, wake_reason FROM sleep_cycles ORDER BY started_active_ms DESC, rowid DESC LIMIT 1")
+        let row = sqlx::query("SELECT cycle_id, started_active_ms, due_active_ms, ended_active_ms, wake_reason, EXISTS(SELECT 1 FROM events WHERE cause_id=decision_id AND event_kind='sleep_requested') AS by_creator FROM sleep_cycles ORDER BY started_active_ms DESC, rowid DESC LIMIT 1")
             .fetch_optional(&mut **tx).await?;
         Ok(row.map(|row| {
             let start: i64 = row.get("started_active_ms");
@@ -345,6 +407,7 @@ impl Store {
                 "started_active_ms": start, "due_active_ms": due, "ended_active_ms": ended,
                 "rest_ms": ended.unwrap_or(active_ms.min(due)).saturating_sub(start).max(0),
                 "remaining_ms": if ended.is_none() {due.saturating_sub(active_ms).max(0)} else {0},
+                "started_by": if row.get("by_creator") {"creator"} else {"self"},
                 "wake_reason": row.get::<Option<String>, _>("wake_reason")})
         }))
     }

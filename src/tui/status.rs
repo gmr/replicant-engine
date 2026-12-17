@@ -195,6 +195,20 @@ pub fn tool_requests(list: &Value) -> String {
     sanitize(&text)
 }
 
+/// The optional hours of the sleep command, in seconds.
+pub fn sleep_seconds(hours: &str) -> Result<Option<u64>, String> {
+    if hours.is_empty() {
+        return Ok(None);
+    }
+    hours
+        .parse::<f64>()
+        .ok()
+        .map(|hours| (hours * 3600.0).round())
+        .filter(|seconds| (1.0..86400.0).contains(seconds))
+        .map(|seconds| Some(seconds as u64))
+        .ok_or_else(|| "Use sleep, or sleep <hours> with less than 24 hours.".into())
+}
+
 /// How a life describes itself, newest first.
 pub fn self_image(list: &Value) -> String {
     let mut text = String::new();
@@ -220,6 +234,15 @@ pub fn self_image(list: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sleep_takes_optional_hours() {
+        assert_eq!(sleep_seconds(""), Ok(None));
+        assert_eq!(sleep_seconds("0.5"), Ok(Some(1800)));
+        for bad in ["0", "24", "-1", "NaN", "long"] {
+            assert!(sleep_seconds(bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn a_self_image_is_readable_text() {

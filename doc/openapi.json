@@ -504,6 +504,78 @@
         ]
       }
     },
+    "/v1/replicants/{id}/sleep": {
+      "post": {
+        "summary": "Put an awake life to sleep with a dream; 409 if it has a message to answer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "duration_seconds": {
+                    "type": ["integer", "null"],
+                    "minimum": 1,
+                    "maximum": 86399
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Committed result or authorized snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Life"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request/cursor"
+          },
+          "403": {
+            "description": "Missing credential or scope denied"
+          },
+          "404": {
+            "description": "Unknown or removed life/record"
+          },
+          "409": {
+            "description": "Idempotency conflict or stale/paused state"
+          },
+          "429": {
+            "description": "Pending input queue is full"
+          }
+        },
+        "x-roles": [
+          "operator"
+        ]
+      }
+    },
     "/v1/replicants/{id}/resume": {
       "post": {
         "summary": "Resume life with authoritative epoch fence",
@@ -3156,6 +3228,9 @@
           "remaining_ms": {
             "type": "integer",
             "minimum": 0
+          },
+          "started_by": {
+            "enum": ["self", "creator"]
           },
           "wake_reason": {
             "type": [

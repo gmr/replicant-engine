@@ -635,6 +635,7 @@ pub fn router(app: App) -> Router {
         .route("/v1/replicants/{id}/pause", post(pause))
         .route("/v1/replicants/{id}/resume", post(resume))
         .route("/v1/replicants/{id}/refresh", post(refresh))
+        .route("/v1/replicants/{id}/sleep", post(put_to_sleep))
         .route("/v1/replicants/{id}/tool-requests", get(tool_requests))
         .route("/v1/replicants/{id}/tool-requests/{request}", post(answer_tool_request))
         .route("/v1/replicants/{id}/timeline", get(timeline))
@@ -730,6 +731,30 @@ async fn refresh(
     empty_control(&body)?;
     let p = principal(&app, &headers).await?;
     let life = app.store.refresh(&p, &id, key(&headers)?).await?;
+    app.cancel(&id, life.epoch).await;
+    value(life)
+}
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct SleepRequest {
+    duration_seconds: Option<u64>,
+}
+async fn put_to_sleep(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let request: SleepRequest = if body.is_empty() {
+        SleepRequest::default()
+    } else {
+        serde_json::from_slice(&body).map_err(|_| Error::Invalid)?
+    };
+    let p = principal(&app, &headers).await?;
+    let life = app
+        .store
+        .put_to_sleep(&p, &id, key(&headers)?, request.duration_seconds)
+        .await?;
     app.cancel(&id, life.epoch).await;
     value(life)
 }

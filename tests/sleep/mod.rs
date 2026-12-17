@@ -929,3 +929,59 @@ async fn refresh_ends_sleep_and_removes_all_tiredness_once() {
     assert!(prompt["sleep_choice"].as_str().unwrap().contains("28800"));
     store.close().await;
 }
+
+#[tokio::test]
+async fn the_creator_can_put_a_life_to_sleep() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = TestClock::default();
+    let store = Store::with_clock(dir.path(), Arc::new(clock.clone()))
+        .await
+        .unwrap();
+    let id = create(&store, "a").await;
+    // A message that waits for an answer is never dropped.
+    store.deliver(&owner(), &id, "hi", "Hello").await.unwrap();
+    let put = async |key: &str, seconds| store.put_to_sleep(&owner(), &id, key, seconds).await;
+    assert!(matches!(put("busy", None).await, Err(Error::Conflict)));
+    while let Some(job) = store.claim().await.unwrap() {
+        let prompt = store.inference_request(&job).await.unwrap().prompt;
+        if prompt.contains("Hello") {
+            assert!(matches!(put("busy", None).await, Err(Error::Conflict)));
+        }
+        let mut wait = response(&job, Action::Wait {});
+        wait.decision.next_wake_seconds = Some(60);
+        store.finish_response(&job, wait).await.unwrap();
+    }
+    clock.advance(Duration::from_secs(60));
+    let interrupted = store.claim().await.unwrap().unwrap();
+    let observer = Principal {
+        role: Role::Observer,
+        ..owner()
+    };
+    assert!(matches!(
+        store.put_to_sleep(&observer, &id, "no", None).await,
+        Err(Error::Denied)
+    ));
+    assert!(matches!(
+        put("long", Some(86400)).await,
+        Err(Error::Invalid)
+    ));
+    let life = put("sleep", Some(3600)).await.unwrap();
+    let late = response(&interrupted, Action::Wait {});
+    assert!(store.finish_response(&interrupted, late).await.is_err());
+    assert_eq!(put("sleep", Some(3600)).await.unwrap().epoch, life.epoch);
+    assert!(matches!(put("twice", None).await, Err(Error::Conflict)));
+    let status = store.inspect_status(&owner(), &id).await.unwrap();
+    assert_eq!(status["sleep"]["state"], "asleep");
+    assert_eq!(status["sleep"]["started_by"], "creator");
+    assert_eq!(status["sleep"]["remaining_ms"], 3_600_000);
+    // The dream runs during the sleep.
+    let dream = store.claim().await.unwrap().unwrap();
+    let prompt = store.inference_request(&dream).await.unwrap().prompt;
+    assert!(prompt.contains("dream_task"));
+    store.release(&dream).await.unwrap();
+    clock.advance(Duration::from_secs(3600));
+    store.claim().await.unwrap();
+    let status = store.inspect_status(&owner(), &id).await.unwrap();
+    assert_eq!(status["sleep"]["wake_reason"], "completed");
+    store.close().await;
+}
