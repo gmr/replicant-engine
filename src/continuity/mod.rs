@@ -1201,9 +1201,14 @@ impl Store {
                 .await?;
             Self::attach_waking_context(&mut tx, &life, &job.receipt_id, active_now, &mut prompt)
                 .await?;
-            prompt["sleep_choice"] = json!(
-                "Sleep is your choice. Being tired or exhausted does not stop you from doing anything, and bedtime is a habit, not a rule. Stay up, nap (1800 seconds) or sleep a full night (28800): any length from 1 to 86399 works, and longer sleep removes more tiredness. While asleep you get no turns until the time ends or someone writes to you."
-            );
+            let usual = if prompt["daily_routine"]["tendency"] == "outside_rest_window" {
+                "It is daytime for you. If you want rest now, a nap (1800 seconds) is usual."
+            } else {
+                "It is near or in your usual night. If you want rest now, a full night (28800 seconds) is usual."
+            };
+            prompt["sleep_choice"] = json!(format!(
+                "Sleep is your choice. Being tired or exhausted does not stop you from doing anything, and bedtime is a habit, not a rule. {usual} You can also stay up. Any length from 1 to 86399 works, and longer sleep removes more tiredness. While asleep you get no turns until the time ends or someone writes to you."
+            ));
             if self.creator_chat_enabled()
                 && Self::creator_contact_available(&mut tx, &life).await?
             {

@@ -132,7 +132,7 @@ Use a small deterministic state reducer. The model proposes an appraisal and ide
 
 * Keep preference and valence coordinates in [−1, 1]. Use [0, 1] for arousal, drive strengths, unmet need, reactivity and confidence. Reject nonfinite values. Clamp valid updates to range.
 * For a mood coordinate, settle with `baseline + (previous − baseline) × 2^(−elapsed / half_life)` before applying a bounded event impulse scaled by reactivity. With no new events the distance from baseline halves after one half life. Only active time counts.
-* Let drive pressure depend on sensitivity and unmet need. Curiosity might rise with a contradiction and fall after investigation. Social contact can satisfy connection while increasing the need for rest. An ignored message cannot count as a successful exchange.
+* Let drive pressure depend on sensitivity and unmet need. Curiosity might rise with a contradiction and fall after investigation. Social contact can satisfy connection. It does not increase the need for rest: only time awake does. An ignored message cannot count as a successful exchange.
 * Initially require three independent episodes spanning at least two active days to change a personality coordinate or long term drive sensitivity. Limit movement to 0.05 per coordinate per active day. Track supporting and conflicting evidence and consume each evidence set once. Treat these thresholds as experimental.
 * Never change a trait solely because a participant labels the replicant, the model repeats a self description or a single mood spike occurs. A bad afternoon can change tonight’s plans without permanently changing who the replicant is.
 

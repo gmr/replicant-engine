@@ -139,7 +139,8 @@ async fn only_completed_exchange_satisfies_connection_and_replay_hold_stale_do_n
         .unwrap();
     let after = needs(&store, &id).await;
     close(&after["connection"]["unmet_need"], 0.3);
-    close(&after["rest"]["unmet_need"], 0.05);
+    // A reply does not make a life tired. Only time awake does.
+    close(&after["rest"]["unmet_need"], 0.0);
     assert_eq!(
         after["connection"]["sensitivity"],
         initial["connection"]["sensitivity"]

@@ -92,8 +92,8 @@ the queue and reassesses it under the new epoch.
 Current send evidence still permits only the fixed continuity reply. Arbitrary
 model-authored communication and wider disclosure assessment remain unfinished.
 A changed queued payload is held and cancelled by the current policy rather than
-being treated as previously approved. Exchange satisfaction and its rest cost
-apply once when the reply is actually delivered, not when it enters the queue.
+being treated as previously approved. Exchange satisfaction applies once when
+the reply is actually delivered, not when it enters the queue.
 Other changes accepted with the original decision are not reapplied on delivery.
 
 Accepted unread messages and the pending outbox are bounded by the configured

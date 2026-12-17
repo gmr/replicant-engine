@@ -30,7 +30,7 @@ Only successfully committed, policy-approved activity changes current needs:
 
 | Completed activity | Unmet-need change |
 | --- | --- |
-| Reply delivered to the sender of this input message | Connection −0.20; rest +0.05 |
+| Reply delivered to the sender of this input message | Connection −0.20 |
 | New private draft | Expression −0.20 |
 | Draft revision | Expression −0.10; mastery −0.10 |
 | Authored reflection with valid evidence | Expression −0.10 |

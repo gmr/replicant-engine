@@ -79,7 +79,6 @@ impl Store {
     ) -> Result<()> {
         let life = state(tx).await?;
         let mut deltas = BTreeMap::<&str, f64>::new();
-        let mut rest_delta = 0.0;
         match &decision.action {
             Action::Create { .. } => {
                 deltas.insert("expression", -0.20);
@@ -96,7 +95,6 @@ impl Store {
                     .bind(receipt).bind(recipient).bind(&life.id).fetch_one(&mut **tx).await?;
                 if exchange == 1 {
                     deltas.insert("connection", -0.20);
-                    rest_delta = 0.05;
                 }
             }
             _ => {}
@@ -145,18 +143,6 @@ impl Store {
             .execute(&mut **tx)
             .await?;
         }
-        if rest_delta != 0.0 {
-            let need = (before["needs"]["rest"]["unmet_need"]
-                .as_f64()
-                .ok_or(Error::Invalid)?
-                + rest_delta)
-                .clamp(0.0, 1.0);
-            sqlx::query("UPDATE rest SET pressure = ?, updated_active_ms = ?")
-                .bind(need)
-                .bind(now)
-                .execute(&mut **tx)
-                .await?;
-        }
         let after = Self::drives_snapshot(tx, now).await?;
         event(
             tx,
@@ -164,7 +150,7 @@ impl Store {
             "observer",
             receipt,
             json!({"rule_version": RULE,
-            "origin": "completed_activity", "deltas": deltas, "rest_delta": rest_delta,
+            "origin": "completed_activity", "deltas": deltas,
             "before": before, "after": after, "sensitivities_changed": false}),
         )
         .await?;

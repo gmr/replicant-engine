@@ -181,7 +181,7 @@ async fn queued_reply_survives_restart_waits_for_resume_and_satisfies_connection
     let after = s.inspect_status(&owner(), &id).await.unwrap();
     assert_eq!(after["contact_waiting"]["outgoing_pending"], 0);
     assert_eq!(after["drives"]["needs"]["connection"]["unmet_need"], 0.3);
-    assert_eq!(after["drives"]["needs"]["rest"]["unmet_need"], 0.05);
+    assert_eq!(after["drives"]["needs"]["rest"]["unmet_need"], 0.0);
     assert!(s.claim().await.unwrap().is_none());
     assert_eq!(s.inspect_status(&owner(), &id).await.unwrap(), after);
     assert_eq!(

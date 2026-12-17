@@ -917,6 +917,15 @@ async fn refresh_ends_sleep_and_removes_all_tiredness_once() {
     let prompt = store.inference_request(&wake).await.unwrap().prompt;
     let prompt: serde_json::Value = serde_json::from_str(&prompt).unwrap();
     assert_eq!(prompt["felt_state"]["rest"], "rested");
-    assert!(prompt["sleep_choice"].is_string());
+    assert_eq!(prompt["daily_routine"]["tendency"], "outside_rest_window");
+    let choice = prompt["sleep_choice"].as_str().unwrap();
+    assert!(choice.contains("nap (1800") && !choice.contains("28800"));
+    // The same life hears about a full night when its bedtime comes.
+    store.release(&wake).await.unwrap();
+    clock.advance(Duration::from_secs(13 * 3600));
+    let wake = store.claim().await.unwrap().unwrap();
+    let prompt = store.inference_request(&wake).await.unwrap().prompt;
+    let prompt: serde_json::Value = serde_json::from_str(&prompt).unwrap();
+    assert!(prompt["sleep_choice"].as_str().unwrap().contains("28800"));
     store.close().await;
 }
