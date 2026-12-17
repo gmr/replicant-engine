@@ -38,7 +38,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         life_scope: "*".into(),
     };
     let life = store
-        .create(&owner, "create", include_str!("mara.toml"), "UTC")
+        .create(&owner, "create", include_str!("../mara.toml"), "UTC")
         .await?;
     store
         .grant_work(&owner, &life.id, "grant", &story())

@@ -37,7 +37,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         role: Role::Operator,
         life_scope: "*".into(),
     };
-    let seed = include_str!("mara.toml").replace("extraversion = -0.40", "extraversion = -0.21");
+    let seed = include_str!("../mara.toml").replace("extraversion = -0.40", "extraversion = -0.21");
     let life = store.create(&owner, "create", &seed, "UTC").await?;
     store
         .grant_work(&owner, &life.id, "grant", &story())

@@ -31,7 +31,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let store = Store::with_clock(root.path(), Arc::new(clock.clone())).await?;
     let life = store
-        .create(&owner, "create", include_str!("mara.toml"), "UTC")
+        .create(&owner, "create", include_str!("../mara.toml"), "UTC")
         .await?;
     let job = store.claim().await?.ok_or("missing sleep decision")?;
     store

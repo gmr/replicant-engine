@@ -39,7 +39,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         life_scope: "*".into(),
     };
     let id = s
-        .create(&owner, "create", include_str!("mara.toml"), "UTC")
+        .create(&owner, "create", include_str!("../mara.toml"), "UTC")
         .await?
         .id;
     step(&s, true).await?;

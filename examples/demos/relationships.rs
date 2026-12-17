@@ -20,7 +20,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut lives = Vec::new();
     for key in ["a", "b"] {
         let id = store
-            .create(&owner, key, include_str!("mara.toml"), "UTC")
+            .create(&owner, key, include_str!("../mara.toml"), "UTC")
             .await?
             .id;
         let job = store.claim().await?.ok_or("missing wake")?;

@@ -18,7 +18,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         life_scope: "*".into(),
     };
     let life = store
-        .create(&operator, "create", include_str!("mara.toml"), "UTC")
+        .create(&operator, "create", include_str!("../mara.toml"), "UTC")
         .await?;
     let job = store.claim().await?.ok_or("missing decision")?;
     let mut decision = fixture_decision("creator");

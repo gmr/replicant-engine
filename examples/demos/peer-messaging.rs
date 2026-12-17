@@ -40,7 +40,7 @@ async fn main() -> Result<()> {
     let mut ids = vec![];
     for key in ["a", "b"] {
         ids.push(
-            s.create(&owner, key, include_str!("mara.toml"), "UTC")
+            s.create(&owner, key, include_str!("../mara.toml"), "UTC")
                 .await?
                 .id,
         );

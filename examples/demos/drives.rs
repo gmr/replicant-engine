@@ -40,7 +40,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let store = Store::with_clock(root.path(), Arc::new(clock.clone())).await?;
     let life = store
-        .create(&owner, "create", include_str!("mara.toml"), "UTC")
+        .create(&owner, "create", include_str!("../mara.toml"), "UTC")
         .await?;
     step(&store, false).await?;
     let initial = store.inspect_status(&owner, &life.id).await?["drives"].clone();
@@ -58,7 +58,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     step(&store, true).await?;
     let answered = store.inspect_status(&owner, &life.id).await?["drives"].clone();
     assert_eq!(answered["needs"]["connection"]["unmet_need"], 0.3);
-    assert_eq!(answered["needs"]["rest"]["unmet_need"], 0.05);
+    // A reply does not make a life tired. Only time awake does.
+    assert_eq!(answered["needs"]["rest"]["unmet_need"], 0.0);
     clock.advance(Duration::from_secs(12 * 3600));
     let elapsed = store.inspect_status(&owner, &life.id).await?["drives"].clone();
     store

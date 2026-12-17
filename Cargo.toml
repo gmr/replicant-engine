@@ -39,3 +39,65 @@ roxmltree = "0.21.3"
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
+
+# Offline demonstrations. Cargo finds only examples/*.rs by itself.
+
+[[example]]
+name = "reading-continuity"
+path = "examples/demos/reading-continuity.rs"
+
+[[example]]
+name = "scheduled-wake"
+path = "examples/demos/scheduled-wake.rs"
+
+[[example]]
+name = "sleep-interruption"
+path = "examples/demos/sleep-interruption.rs"
+
+[[example]]
+name = "sleep-review"
+path = "examples/demos/sleep-review.rs"
+
+[[example]]
+name = "dream"
+path = "examples/demos/dream.rs"
+
+[[example]]
+name = "dream-writing"
+path = "examples/demos/dream-writing.rs"
+
+[[example]]
+name = "development"
+path = "examples/demos/development.rs"
+
+[[example]]
+name = "drives"
+path = "examples/demos/drives.rs"
+
+[[example]]
+name = "relationships"
+path = "examples/demos/relationships.rs"
+
+[[example]]
+name = "introductions"
+path = "examples/demos/introductions.rs"
+
+[[example]]
+name = "peer-messaging"
+path = "examples/demos/peer-messaging.rs"
+
+[[example]]
+name = "snapshot-sharing"
+path = "examples/demos/snapshot-sharing.rs"
+
+[[example]]
+name = "contact-boundaries"
+path = "examples/demos/contact-boundaries.rs"
+
+[[example]]
+name = "contact-muting"
+path = "examples/demos/contact-muting.rs"
+
+[[example]]
+name = "backup-restore"
+path = "examples/demos/backup-restore.rs"
