@@ -12,10 +12,10 @@ fn public_query(text: &str) -> Option<&str> {
     (!query.is_empty()
         && query.len() <= 200
         && query.split_whitespace().count() <= 24
-        && query
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'-' | b'\'' | b'?'))
-        && query.bytes().any(|b| b.is_ascii_alphabetic())
+        && query.chars().all(|c| {
+            c.is_alphanumeric() || " -'?\",.:;()&!\u{2018}\u{2019}\u{201c}\u{201d}".contains(c)
+        })
+        && query.chars().any(char::is_alphabetic)
         && !query
             .split(|c: char| !c.is_ascii_digit())
             .any(|s| s.len() >= 6))
@@ -345,7 +345,13 @@ impl Store {
         }
         let (kind, public_input) = self
             .research_input(&job.life_id, grant, input.as_deref())
-            .ok_or_else(|| refused("research.input_not_allowed"))?;
+            .ok_or_else(|| {
+                refused(if grant == "brave_search" {
+                    "research.input_not_allowed; a search query has 1 to 24 words and at most 200 bytes, with letters, digits and simple punctuation, without / @ or a number of 6 or more digits"
+                } else {
+                    "research.input_not_allowed; an address is a whole https URL without spaces, a port, a login, ? or #"
+                })
+            })?;
         let tool = match kind {
             "search" => clients
                 .brave
@@ -932,14 +938,14 @@ revision = "fixture"
         ));
         response.decision.action = Action::Research {
             grant: "brave_search".into(),
-            input: Some("\"Europa\", ocean".into()),
+            input: Some("Europa/ocean".into()),
         };
         assert!(matches!(
             store
                 .run_granted_research(&job, &mut request, &response, &clients, &cancel)
                 .await,
             Err(crate::inference::InferenceError::DecodeFailed(code))
-                if code == "research.input_not_allowed"
+                if code.starts_with("research.input_not_allowed; a search query")
         ));
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         response.decision.action = Action::Research {
@@ -1019,6 +1025,9 @@ revision = "fixture"
     #[test]
     fn query_accepts_public_topics_and_rejects_structured_or_excessive_input() {
         assert_eq!(public_query("  Europa ocean  "), Some("Europa ocean"));
+        // Titles have punctuation and names have accents.
+        let title = "\"Fearing Fictions\" Walton: (1978), Gendler & Kovakovich, café";
+        assert_eq!(public_query(title), Some(title));
         for rejected in [
             "",
             "https://example.com",
