@@ -534,7 +534,7 @@ async fn worker_asks_again_once_for_a_malformed_answer() {
     store.release(&job).await.unwrap();
     // The second prompt is the first one plus a note about the failure.
     let mut again: serde_json::Value = serde_json::from_str(&request.prompt).unwrap();
-    again["retry_instructions"] = "Your last answer for this turn was not accepted and had no effect: invalid structured decision; output withheld. Answer this turn again with one complete JSON object. The fields note and next_wake_seconds go beside action, not inside it.".into();
+    again["retry_instructions"] = "Your last answer for this turn was not accepted and had no effect: invalid structured decision; output withheld. Answer this turn again with one complete JSON object. The fields note and next_wake_seconds go beside action, not inside it. When the error says expected, use only those names there.".into();
     let script = |prompt: String, output: &str| Script {
         life_id: life.id.clone(),
         prompt,

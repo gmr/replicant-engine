@@ -614,10 +614,25 @@ fn schema_reason(error: &serde_path_to_error::Error<serde_json::Error>) -> Strin
             Segment::Unknown => break,
         }
     }
+    // serde names the fields or values that fit there. They come from this
+    // schema, not from the model, so they are safe to show.
+    let expected = message
+        .split_once("expected ")
+        .map(|(_, list)| {
+            list.split('`')
+                .skip(1)
+                .step_by(2)
+                .filter_map(schema_name)
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .filter(|names| !names.is_empty())
+        .map(|names| format!("; expected {names}"))
+        .unwrap_or_default();
     if message.starts_with("unknown field") {
         match backticked(&message).and_then(schema_name) {
-            Some(name) => format!("unknown_field:{path}.{name}"),
-            None => format!("unknown_field:{path}"),
+            Some(name) => format!("unknown_field:{path}.{name}{expected}"),
+            None => format!("unknown_field:{path}{expected}"),
         }
     } else if message.starts_with("missing field") {
         match backticked(&message).and_then(schema_name) {
@@ -626,8 +641,8 @@ fn schema_reason(error: &serde_path_to_error::Error<serde_json::Error>) -> Strin
         }
     } else if message.starts_with("unknown variant") {
         match backticked(&message).and_then(schema_name) {
-            Some(name) => format!("invalid_variant:{path}={name}"),
-            None => format!("invalid_variant:{path}"),
+            Some(name) => format!("invalid_variant:{path}={name}{expected}"),
+            None => format!("invalid_variant:{path}{expected}"),
         }
     } else {
         format!("type_mismatch:{path}")
@@ -908,7 +923,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             unknown.relationship_dropped.as_deref(),
-            Some("unknown_field:decision.relationship.evidence.secret_x")
+            Some("unknown_field:decision.relationship.evidence.secret_x; expected receipt_id")
         );
         // Other fields still fail the whole decision.
         assert_eq!(
@@ -938,7 +953,7 @@ mod tests {
             code(
                 r#"{"action":{"kind":"notebook","operation":{"kind":"write","body":"x","mood":1}}}"#
             ),
-            "unknown_field:decision.action.mood"
+            "unknown_field:decision.action.mood; expected body"
         );
         // The top-level value wins over a copy inside the action.
         let copy = r#"{"action":{"kind":"wait","next_wake_seconds":9},"note":"","next_wake_seconds":null}"#;
@@ -971,7 +986,7 @@ mod tests {
         // Without a review there is no place for it.
         assert_eq!(
             code(&format!("{{{development},{rest}}}")),
-            "unknown_field:decision.development"
+            "unknown_field:decision.development; expected recall_plan, relationship, request_dream, dream, review, goal, interruption, appraisal, action, note, next_wake_seconds"
         );
     }
 
@@ -1031,11 +1046,11 @@ mod tests {
             (&format!("```json\n{wait}\n``` and ```x```"), "code_fence"),
             (
                 r#"{"action":{"kind":"wait"},"note":"","next_wake_seconds":null,"SECRET_KEY":1}"#,
-                "unknown_field:decision",
+                "unknown_field:decision; expected recall_plan, relationship, request_dream, dream, review, goal, interruption, appraisal, action, note, next_wake_seconds",
             ),
             (
                 r#"{"appraisal":{"encounter_id":"e","valence_impulse":0,"arousal_impulse":0,"curiosity_delta":0,"secret_why":"x"},"action":{"kind":"wait"},"note":"","next_wake_seconds":null}"#,
-                "unknown_field:decision.appraisal.secret_why",
+                "unknown_field:decision.appraisal.secret_why; expected encounter_id, valence_impulse, arousal_impulse, curiosity_delta",
             ),
             (r#"{"note":""}"#, "missing_field:decision.action"),
             (
@@ -1044,19 +1059,23 @@ mod tests {
             ),
             (
                 r#"{"action":{"kind":"SECRET_VARIANT"},"note":"","next_wake_seconds":null}"#,
-                "invalid_variant:decision.action.kind",
+                "invalid_variant:decision.action.kind; expected wait, decline_reply, remember_conversation, research, introduce, respond_introduction, share, approach, contact_proactive, contact_mute, contact_boundary, create, revise, read, read_page, opinion, assess_reading, notebook, sleep, reflect, send, alert",
             ),
             (
                 r#"{"recall_plan":{"needed":true,"queries":[],"entities":[],"time_scope":"soon"},"action":{"kind":"wait"},"note":"","next_wake_seconds":null}"#,
-                "invalid_variant:decision.recall_plan.time_scope=soon",
+                "invalid_variant:decision.recall_plan.time_scope=soon; expected any, recent, older",
+            ),
+            (
+                r#"{"action":{"kind":"notebook","operation":{"kind":"start_project","project_id":"p","aim":"a","done_when":"d","next_step":"n"}}}"#,
+                "unknown_field:decision.action.project_id; expected aim, done_when, next_step, priority",
             ),
             (
                 r#"{"action":{"kind":"notebook","operation":{"kind":"jot","body":"x"}}}"#,
-                "invalid_variant:decision.action=jot",
+                "invalid_variant:decision.action=jot; expected write, margin_note, search, open, list, revise, delete, open_question, resolve_question, set_commitment, revise_commitment, close_commitment, start_project, project_step, finish_project, show_draft, follow_feed, unfollow_feed, request_tool",
             ),
             (
                 r#"{"action":{"kind":"notebook","operation":{"kind":"set_commitment","body":"x","priority":"medium"}}}"#,
-                "invalid_variant:decision.action=medium",
+                "invalid_variant:decision.action=medium; expected high, normal, low, rule",
             ),
             (
                 r#"{"review":{"cycle_id":"c","ratings":[{"encounter_id":"e","importance":"SECRET_VALUE","reason":"r"}]},"action":{"kind":"wait"},"note":"","next_wake_seconds":null}"#,

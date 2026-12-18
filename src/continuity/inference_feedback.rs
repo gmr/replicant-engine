@@ -9,7 +9,7 @@ pub(crate) fn ask_again(
 ) {
     if let Ok(mut prompt) = serde_json::from_str::<Value>(&request.prompt) {
         prompt["retry_instructions"] = json!(format!(
-            "Your last answer for this turn was not accepted and had no effect: {error}. Answer this turn again with one complete JSON object. The fields note and next_wake_seconds go beside action, not inside it."
+            "Your last answer for this turn was not accepted and had no effect: {error}. Answer this turn again with one complete JSON object. The fields note and next_wake_seconds go beside action, not inside it. When the error says expected, use only those names there."
         ));
         request.prompt = prompt.to_string();
     }

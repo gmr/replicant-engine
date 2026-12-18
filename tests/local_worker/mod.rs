@@ -173,7 +173,7 @@ async fn decode_failures_carry_only_safe_reason_codes() {
         ("decode-foreign", InferenceError::InvalidDecision),
         (
             "unknown-field",
-            InferenceError::DecodeFailed("unknown_field:decision".into()),
+            InferenceError::DecodeFailed("unknown_field:decision; expected recall_plan, relationship, request_dream, dream, review, goal, interruption, appraisal, action, note, next_wake_seconds".into()),
         ),
         (
             "note",
@@ -244,7 +244,7 @@ async fn raw_output_is_requested_and_returned_only_with_capture() {
     assert_eq!(
         result.err(),
         Some(InferenceError::DecodeFailed(
-            "unknown_field:decision".into()
+            "unknown_field:decision; expected recall_plan, relationship, request_dream, dream, review, goal, interruption, appraisal, action, note, next_wake_seconds".into()
         ))
     );
     assert!(captured.unwrap().answer.text().contains("PRIVATE_KEY"));
