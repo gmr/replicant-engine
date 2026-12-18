@@ -392,14 +392,14 @@ impl Store {
         {
             return Ok(Some(json!({
                 "project": project,
-                "instructions": "This turn is for this project of yours. Do its next_step now with the action that fits, for example research, read, create or send. When a step is done, save it with project_step and set next_wake_seconds to continue soon."
+                "instructions": "This turn is for this project of yours. Do its next_step now with the action that fits, for example research, read, create or send. When a step is done, save it with project_step. The project gets its next turn on its own."
             })));
         }
         Ok(row.map(|(id, body, priority)| json!({
             "commitment_id": id,
             "body": excerpt(&body, NOTE_BYTES),
             "priority": priority,
-            "instructions": "This turn is for this open commitment. Take one concrete step toward it now, for example with notebook, read, create or reflect. If it is done or no longer wanted, close it with close_commitment. Change how often it gets a turn with revise_commitment and priority high (every 2 minutes), normal (every 30 minutes) or low (hourly). If it is a rule for how you act and has no next step, such as how to say goodbye, set priority rule: it stays in commitments and gets no turns of its own. Set next_wake_seconds to continue soon."
+            "instructions": "This turn is for this open commitment. Take one concrete step toward it now, for example with notebook, read, create or reflect. If it is done or no longer wanted, close it with close_commitment. Change how often it gets a turn with revise_commitment and priority high (every 2 minutes), normal (every 30 minutes) or low (hourly). If it is a rule for how you act and has no next step, such as how to say goodbye, set priority rule: it stays in commitments and gets no turns of its own."
         })))
     }
 
