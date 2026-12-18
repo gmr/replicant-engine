@@ -1050,11 +1050,13 @@ mod tests {
     async fn a_rule_commitment_gets_no_agenda_turns() {
         let (_dir, store, clock, id) = fixture(4194304).await;
         say(&store, &id, "rule", "Please keep this.").await;
+        // Longer than the old 512-byte excerpt: the life sees all of it.
+        let rule = "Say goodbye before going quiet. ".repeat(20);
         let job = store.claim().await.unwrap().unwrap();
         let request = store.inference_request(&job).await.unwrap();
         let action = Action::Notebook {
             operation: NotebookAction::SetCommitment {
-                body: "Say goodbye before going quiet.".into(),
+                body: rule.clone(),
                 priority: Some(crate::policy::Priority::Rule),
             },
         };
@@ -1069,6 +1071,7 @@ mod tests {
             let prompt: Value = serde_json::from_str(&request.prompt).unwrap();
             assert_ne!(prompt["wake"]["kind"], "agenda");
             assert_eq!(prompt["commitments"][0]["priority"], "rule");
+            assert_eq!(prompt["commitments"][0]["body"], rule.as_str());
             store
                 .finish_response(&turn, choose(&turn, request, Action::Wait {}).await)
                 .await

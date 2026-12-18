@@ -273,7 +273,7 @@ impl Store {
         Ok(rows
             .into_iter()
             .map(|(id, body, priority)| {
-                json!({"commitment_id":id,"body":excerpt(&body,512),"priority":priority})
+                json!({"commitment_id":id,"body":excerpt(&body,NOTE_BYTES),"priority":priority})
             })
             .collect())
     }
@@ -397,7 +397,7 @@ impl Store {
         }
         Ok(row.map(|(id, body, priority)| json!({
             "commitment_id": id,
-            "body": excerpt(&body, 512),
+            "body": excerpt(&body, NOTE_BYTES),
             "priority": priority,
             "instructions": "This turn is for this open commitment. Take one concrete step toward it now, for example with notebook, read, create or reflect. If it is done or no longer wanted, close it with close_commitment. Change how often it gets a turn with revise_commitment and priority high (every 2 minutes), normal (every 30 minutes) or low (hourly). If it is a rule for how you act and has no next step, such as how to say goodbye, set priority rule: it stays in commitments and gets no turns of its own. Set next_wake_seconds to continue soon."
         })))
@@ -678,7 +678,7 @@ impl Store {
              WHERE kind='question' AND resolution IS NULL ORDER BY active_ms DESC, rowid DESC LIMIT 6",
         ).fetch_all(&mut **tx).await?;
         let questions: Vec<Value> = rows.into_iter()
-            .map(|(id, body, at)| json!({"entry_id":id,"body":excerpt(&body,320),"open_for":elapsed(now,at)}))
+            .map(|(id, body, at)| json!({"entry_id":id,"body":excerpt(&body,NOTE_BYTES),"open_for":elapsed(now,at)}))
             .collect();
         // Without these, a life does not know that it already wrote an entry
         // and writes the same one again on its next turn.

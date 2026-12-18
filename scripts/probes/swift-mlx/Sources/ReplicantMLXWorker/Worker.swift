@@ -52,6 +52,7 @@ struct Worker {
     {"kind":"notebook","operation":{"kind":"list","page":1}}
     {"kind":"notebook","operation":{"kind":"revise","entry_id":"ENTRY_ID","body":"The full new text"}}
     {"kind":"notebook","operation":{"kind":"delete","entry_id":"ENTRY_ID"}}
+    revise and delete work on notes, margin notes and open questions.
     {"kind":"notebook","operation":{"kind":"set_commitment","body":"A standing commitment you choose to accept"}}
     {"kind":"notebook","operation":{"kind":"revise_commitment","commitment_id":"ID","body":"The revised commitment"}}
     {"kind":"notebook","operation":{"kind":"close_commitment","commitment_id":"ID"}}
