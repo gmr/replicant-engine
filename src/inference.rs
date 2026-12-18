@@ -211,8 +211,23 @@ pub struct RecallPlan {
 pub struct RecallQuery {
     pub text: String,
     pub sources: Vec<RecallSource>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "known_kinds"
+    )]
     pub kinds: Vec<crate::continuity::RecallKind>,
+}
+
+/// Kinds only narrow a reading search. An unknown kind, such as a source name
+/// put in the wrong list, is skipped, so the rest of the plan is kept.
+fn known_kinds<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<crate::continuity::RecallKind>, D::Error> {
+    Ok(Vec::<String>::deserialize(d)?
+        .into_iter()
+        .filter_map(|k| serde_json::from_value(serde_json::Value::String(k)).ok())
+        .collect())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
@@ -957,6 +972,15 @@ mod tests {
         assert_eq!(
             code(&format!("{{{development},{rest}}}")),
             "unknown_field:decision.development"
+        );
+    }
+
+    #[test]
+    fn unknown_recall_kinds_are_skipped() {
+        let d = decode_decision(r#"{"recall_plan":{"needed":true,"queries":[{"text":"t","sources":["reading"],"kinds":["message","opinion"]}],"entities":[],"time_scope":"any"},"action":{"kind":"wait"},"note":"","next_wake_seconds":null}"#).unwrap();
+        assert_eq!(
+            d.recall_plan.unwrap().queries[0].kinds,
+            vec![crate::continuity::RecallKind::Opinion]
         );
     }
 
