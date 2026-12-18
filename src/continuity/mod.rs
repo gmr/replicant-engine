@@ -228,7 +228,7 @@ fn hold_reason(action: &Action, life: &Life) -> Option<String> {
         text.len()
     ))
 }
-const LIFE_SCHEMA_VERSION: i64 = 40;
+const LIFE_SCHEMA_VERSION: i64 = 41;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -341,7 +341,10 @@ fn command_id(p: &Principal, key: &str) -> Result<String> {
 }
 /// Data moves for a life store created below each version. They run once,
 /// after the idempotent schema, in the same transaction.
-const LIFE_MIGRATIONS: &[(i64, &str)] = &[(35, include_str!("migrate_35.sql"))];
+const LIFE_MIGRATIONS: &[(i64, &str)] = &[
+    (35, include_str!("migrate_35.sql")),
+    (41, include_str!("migrate_41.sql")),
+];
 
 async fn connect(
     path: &Path,

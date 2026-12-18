@@ -75,6 +75,8 @@ pub enum Priority {
     High,
     Normal,
     Low,
+    /// A rule for how the life acts. It stays open and gets no agenda turns.
+    Rule,
 }
 
 impl Priority {
@@ -83,6 +85,7 @@ impl Priority {
             Self::High => "high",
             Self::Normal => "normal",
             Self::Low => "low",
+            Self::Rule => "rule",
         }
     }
 }

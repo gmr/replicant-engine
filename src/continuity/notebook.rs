@@ -300,6 +300,7 @@ impl Store {
     /// and idle, wake it for the commitment whose turn is due first. A turn is
     /// due one interval after the commitment was last attended or created:
     /// 2 minutes for high priority, 30 minutes for normal and 1 hour for low.
+    /// A rule gets no turns.
     pub(super) async fn offer_agenda_wake(
         tx: &mut Transaction<'_, Sqlite>,
         life: &Life,
@@ -314,7 +315,7 @@ impl Store {
                         + CASE COALESCE(a.priority,'normal') WHEN 'high' THEN 120000
                               WHEN 'low' THEN 3600000 ELSE 1800000 END AS due_at
                  FROM conversation_commitments c LEFT JOIN commitment_agenda a USING (commitment_id)
-                 WHERE c.closed_active_ms IS NULL)
+                 WHERE c.closed_active_ms IS NULL AND COALESCE(a.priority,'normal') <> 'rule')
              WHERE due_at <= ? ORDER BY due_at, seq LIMIT 1",
         )
         .bind(life.active_ms)
@@ -398,7 +399,7 @@ impl Store {
             "commitment_id": id,
             "body": excerpt(&body, 512),
             "priority": priority,
-            "instructions": "This turn is for this open commitment. Take one concrete step toward it now, for example with notebook, read, create or reflect. If it is done or no longer wanted, close it with close_commitment. Change how often it gets a turn with revise_commitment and priority high (every 2 minutes), normal (every 30 minutes) or low (hourly). Set next_wake_seconds to continue soon."
+            "instructions": "This turn is for this open commitment. Take one concrete step toward it now, for example with notebook, read, create or reflect. If it is done or no longer wanted, close it with close_commitment. Change how often it gets a turn with revise_commitment and priority high (every 2 minutes), normal (every 30 minutes) or low (hourly). If it is a rule for how you act and has no next step, such as how to say goodbye, set priority rule: it stays in commitments and gets no turns of its own. Set next_wake_seconds to continue soon."
         })))
     }
 

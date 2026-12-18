@@ -1047,6 +1047,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_rule_commitment_gets_no_agenda_turns() {
+        let (_dir, store, clock, id) = fixture(4194304).await;
+        say(&store, &id, "rule", "Please keep this.").await;
+        let job = store.claim().await.unwrap().unwrap();
+        let request = store.inference_request(&job).await.unwrap();
+        let action = Action::Notebook {
+            operation: NotebookAction::SetCommitment {
+                body: "Say goodbye before going quiet.".into(),
+                priority: Some(crate::policy::Priority::Rule),
+            },
+        };
+        store
+            .finish_response(&job, choose(&job, request, action).await)
+            .await
+            .unwrap();
+        for _ in 0..4 {
+            clock.advance(Duration::from_secs(1800));
+            let turn = store.claim().await.unwrap().unwrap();
+            let request = store.inference_request(&turn).await.unwrap();
+            let prompt: Value = serde_json::from_str(&request.prompt).unwrap();
+            assert_ne!(prompt["wake"]["kind"], "agenda");
+            assert_eq!(prompt["commitments"][0]["priority"], "rule");
+            store
+                .finish_response(&turn, choose(&turn, request, Action::Wait {}).await)
+                .await
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
     async fn a_project_gets_turns_until_the_life_finishes_it() {
         let (_dir, store, clock, id) = fixture(4194304).await;
         let act = async |operation: NotebookAction| {

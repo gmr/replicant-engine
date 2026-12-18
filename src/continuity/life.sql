@@ -551,7 +551,7 @@ CREATE TABLE IF NOT EXISTS conversation_review_backoff (
 -- priority, never attended.
 CREATE TABLE IF NOT EXISTS commitment_agenda (
     commitment_id TEXT PRIMARY KEY REFERENCES conversation_commitments(commitment_id),
-    priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('high', 'normal', 'low')),
+    priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('high', 'normal', 'low', 'rule')),
     attended_active_ms INTEGER
 );
 -- Earlier text of revised entries, and deletions. A deleted entry keeps its row
@@ -611,4 +611,4 @@ CREATE TABLE IF NOT EXISTS feed_items (
     active_ms INTEGER NOT NULL,
     PRIMARY KEY (feed_id, item_key)
 );
-PRAGMA user_version = 40;
+PRAGMA user_version = 41;

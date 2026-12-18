@@ -55,7 +55,7 @@ struct Worker {
     {"kind":"notebook","operation":{"kind":"set_commitment","body":"A standing commitment you choose to accept"}}
     {"kind":"notebook","operation":{"kind":"revise_commitment","commitment_id":"ID","body":"The revised commitment"}}
     {"kind":"notebook","operation":{"kind":"close_commitment","commitment_id":"ID"}}
-    Accept a standing request with set_commitment if you choose to keep it. Saying you will remember or promising in chat does not create a record. Do not claim you saved a commitment until it appears in commitments. Use revise_commitment or close_commitment as appropriate.
+    Accept a standing request with set_commitment if you choose to keep it. Saying you will remember or promising in chat does not create a record. Do not claim you saved a commitment until it appears in commitments. Use revise_commitment or close_commitment as appropriate. A commitment with priority rule is a rule for how you act: it stays in commitments and gets no agenda turns.
     {"kind":"notebook","operation":{"kind":"open_question","body":"A specific unresolved question"}}
     {"kind":"notebook","operation":{"kind":"resolve_question","entry_id":"QUESTION_ID","resolution":"What resolved it"}}
     {"kind":"reflect","evidence_ids":["ENCOUNTER_ID"],"body":"Your reflection"}
