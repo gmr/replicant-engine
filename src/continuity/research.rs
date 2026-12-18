@@ -374,10 +374,14 @@ impl Store {
                 Error::Overloaded => InferenceError::Budget,
                 _ => InferenceError::Unavailable,
             })?;
-        let outcome = self
+        let mut outcome = self
             .research_outcome(job, tool, quota, cancel)
             .await
             .map_err(|_| InferenceError::Unavailable)?;
+        // The follow-up prompt does not contain the decision that asked for this
+        // call, so name the request. Otherwise a life matches the result to an
+        // earlier step in its notes.
+        outcome["request"] = json!({"tool": grant, "input": input});
         Self::add_research_result(request, prompt, outcome);
         followup.ok_or(InferenceError::Unavailable)
     }
@@ -967,6 +971,10 @@ revision = "fixture"
         assert_eq!(
             continuation["research_result"]["sources"][0]["excerpts"][0],
             "TRANSIENT_EXCERPT"
+        );
+        assert_eq!(
+            continuation["research_result"]["request"],
+            json!({"tool":"brave_search","input":"Europa ocean"})
         );
         assert!(continuation.get("web_tools").is_none());
         assert!(matches!(
