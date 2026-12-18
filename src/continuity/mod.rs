@@ -185,6 +185,28 @@ fn hold_reason(action: &Action, life: &Life) -> Option<String> {
             ));
         }
         Action::Notebook { .. } => "",
+        Action::Create {
+            body, inspirations, ..
+        }
+        | Action::Revise {
+            body, inspirations, ..
+        } => {
+            return Some(if body.len() > draft::MAX_DRAFT_BYTES {
+                format!(
+                    "The draft was not saved. The body was {} bytes, and the limit is {}. Write it shorter.",
+                    body.len(),
+                    draft::MAX_DRAFT_BYTES
+                )
+            } else if inspirations.len() > draft::MAX_NEW_INSPIRATIONS {
+                format!(
+                    "The draft was not saved. inspirations had {} links, and the limit is {}. A revision keeps the links of earlier revisions, so list only new ones.",
+                    inspirations.len(),
+                    draft::MAX_NEW_INSPIRATIONS
+                )
+            } else {
+                "The draft was not saved. The title needs 1 to 128 bytes. base_revision must be the newest revision of the draft. A draft can have 16 revisions and you can have 32 drafts. Each inspiration must be an encounter or dream that you still remember.".into()
+            });
+        }
         Action::AssessReading { .. } | Action::Opinion { .. } => {
             return Some(format!(
                 "The assessment was not saved. It can have at most {} bytes. encounter_id must be the encounter ID of a page you read and still remember. revises must be null or the opinion ID of your current view of the same work. It is not an encounter ID.",

@@ -176,8 +176,8 @@ impl Store {
     }
 }
 
-/// Room for a full draft (4096 bytes), its title and a short note.
-pub(super) const MAX_CHAT_BYTES: usize = 4608;
+/// Room for a full draft, its title and a short note.
+pub(super) const MAX_CHAT_BYTES: usize = draft::MAX_DRAFT_BYTES + 512;
 
 pub(super) fn valid_chat_body(body: &str) -> bool {
     !body.trim().is_empty()

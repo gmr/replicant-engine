@@ -4,6 +4,9 @@ use crate::policy::Inspiration;
 use std::collections::BTreeSet;
 
 type DraftProposal = (Option<String>, Vec<Inspiration>, Vec<String>);
+pub(super) const MAX_DRAFT_BYTES: usize = 8192;
+/// New links in one create or revise. A revision keeps the earlier links.
+pub(super) const MAX_NEW_INSPIRATIONS: usize = 8;
 impl Store {
     pub(super) async fn draft_proposal(
         tx: &mut Transaction<'_, Sqlite>,
@@ -53,8 +56,8 @@ impl Store {
         if title.trim().is_empty()
             || title.len() > 128
             || body.trim().is_empty()
-            || body.len() > 4096
-            || inspirations.len() > 8
+            || body.len() > MAX_DRAFT_BYTES
+            || inspirations.len() > MAX_NEW_INSPIRATIONS
             || inspirations.iter().collect::<BTreeSet<_>>().len() != inspirations.len()
         {
             return Ok(None);

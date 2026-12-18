@@ -24,7 +24,7 @@ have no inspiration links. Supplied links must identify granted, currently
 eligible encounters or remembered dreams in this life. Dreams retain their origin
 and are inspiration, never independent evidence that anything happened.
 
-Titles are at most 128 bytes and bodies at most 4096 bytes. Each life can hold 32
+Titles are at most 128 bytes and bodies at most 8192 bytes. Each life can hold 32
 drafts with 16 revisions each. A proposal may add at most eight distinct links;
 its accumulated inspiration and source sets are capped at 32. Revision IDs are
 SHA-256 hashes of the draft, parent, content and complete inspiration set. Parents

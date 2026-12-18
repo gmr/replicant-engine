@@ -337,7 +337,7 @@ async fn invalid_inspiration_and_content_limits_never_commit_drafts() {
             "oversize",
             Action::Create {
                 title: "Invalid".into(),
-                body: "x".repeat(4097),
+                body: "x".repeat(8193),
                 inspirations: vec![],
             },
         ),
@@ -364,6 +364,21 @@ async fn invalid_inspiration_and_content_limits_never_commit_drafts() {
             .filter(|e| e.kind == "draft_revision_created")
             .count(),
         1
+    );
+    // The life is told why, not only that a risk needs evidence.
+    let held = store.events(&owner(), &id, 0).await.unwrap();
+    let reason = held
+        .iter()
+        .rev()
+        .find(|e| e.kind == "policy_audit")
+        .unwrap()
+        .payload["hold_reason"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        reason.contains("8193 bytes, and the limit is 8192"),
+        "{reason}"
     );
     store.close().await;
 }

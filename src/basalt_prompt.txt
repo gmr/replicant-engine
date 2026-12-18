@@ -25,6 +25,7 @@ Accept a standing request with set_commitment if you choose to keep it. Saying y
 {"kind":"reflect","evidence_ids":["ENCOUNTER_ID"],"body":"Your reflection"}
 {"kind":"create","title":"Title","body":"Private writing","inspirations":[]}
 {"kind":"revise","draft_id":"ID","base_revision":"REVISION","title":"Title","body":"Revised private writing","inspirations":[]}
+A draft body has at most 8192 bytes. In revise, inspirations lists only new links: earlier links are kept.
 {"kind":"send","recipient":"ID","body":"Addressed message only"}
 {"kind":"approach","recipient":"ID","body":"Addressed message only","reason":"A new reason for contact"}
 {"kind":"introduce","left":"ID","right":"ID"}
