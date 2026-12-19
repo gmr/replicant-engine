@@ -142,7 +142,17 @@ fn range(name: &str, value: f64, min: f64, max: f64) -> Result<(), SeedError> {
 impl Seed {
     /// The host supplies its IANA timezone, making defaults deterministic in tests.
     pub fn parse(source: &str, host_timezone: &str) -> Result<Self, SeedError> {
-        let input: SeedInput = toml::from_str(source)?;
+        let mut input: SeedInput = toml::from_str(source)?;
+        let mut hasher = Sha256::new();
+        hasher.update(source.as_bytes());
+        // ponytail: no percent-decoding; add it if a path needs escaped characters.
+        // file:///abs/path is absolute; file://rel/path is relative to the current directory.
+        if let Some(path) = input.seed_prompt.strip_prefix("file://") {
+            input.seed_prompt = std::fs::read_to_string(path)
+                .map_err(|e| invalid(format!("cannot read seed_prompt file {path}: {e}")))?;
+            // The digest covers the prompt text, not only the reference to it.
+            hasher.update(input.seed_prompt.as_bytes());
+        }
         if input.schema_version != 1 {
             return Err(invalid("unsupported schema_version"));
         }
@@ -239,7 +249,7 @@ impl Seed {
         };
         Ok(Self {
             original: source.into(),
-            digest: format!("{:x}", Sha256::digest(source.as_bytes())),
+            digest: format!("{:x}", hasher.finalize()),
             input,
             personality: Personality {
                 mapping_version: MAPPING_VERSION,

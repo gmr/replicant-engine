@@ -138,3 +138,38 @@ fn invalid_ranges_sleep_versions_and_overrides_are_rejected() {
         .is_err()
     );
 }
+
+#[test]
+fn seed_prompt_can_reference_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("prompt.md");
+    std::fs::write(&path, "You keep a garden notebook.").unwrap();
+    let source = EXAMPLE.replace(
+        "You are a replicant. You have just begun keeping a notebook.",
+        &format!("file://{}", path.display()),
+    );
+    let seed = Seed::parse(&source, "UTC").unwrap();
+    assert_eq!(seed.original(), source);
+    let creator = Creator {
+        id: "c".into(),
+        display_name: "Jo".into(),
+    };
+    let visible = serde_json::to_value(seed.visible_identity(&creator).unwrap()).unwrap();
+    assert_eq!(visible["authored_context"], "You keep a garden notebook.");
+    std::fs::write(&path, "Changed.").unwrap();
+    assert_ne!(Seed::parse(&source, "UTC").unwrap().digest(), seed.digest());
+    let relative = EXAMPLE.replace(
+        "You are a replicant. You have just begun keeping a notebook.",
+        "file://examples/mara.toml",
+    );
+    let relative = Seed::parse(&relative, "UTC").unwrap();
+    let visible = serde_json::to_value(relative.visible_identity(&creator).unwrap()).unwrap();
+    assert_eq!(visible["authored_context"], EXAMPLE);
+    let missing = EXAMPLE.replace(
+        "You are a replicant. You have just begun keeping a notebook.",
+        "file:///no/such/prompt.md",
+    );
+    assert!(Seed::parse(&missing, "UTC").is_err());
+    std::fs::write(&path, "  ").unwrap();
+    assert!(Seed::parse(&source, "UTC").is_err());
+}
