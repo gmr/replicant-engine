@@ -236,8 +236,10 @@ accept up to 256 KiB of UTF-8 text per revision. A life can advance with
 using the page encounter as evidence. Pages are at most 8 KiB. The library
 shows the last page read, and progress survives daemon restarts. A life can
 choose when to read, continue, or stop. Web downloads use the same library
-and page limits. Pages that require a login, JavaScript rendering, or a PDF
-reader are outside this download tool’s supported formats.
+and page limits. Downloads accept HTML, plain text and PDF files up to 8 MiB.
+PDF text comes without layout, and a scanned PDF without a text layer gives
+`empty_reading_text`. Pages that require a login or JavaScript rendering are
+outside this download tool’s supported formats.
 
 A replicant can write private marginalia on a page and see it when revisiting
 the same page. Its notebook can also hold independent entries and search old

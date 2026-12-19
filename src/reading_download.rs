@@ -8,7 +8,7 @@ use std::{
 use reqwest::{Client, Url, header};
 use scraper::{ElementRef, Html, Selector};
 
-const DOWNLOAD_BYTES: usize = 2 * 1024 * 1024;
+const DOWNLOAD_BYTES: usize = 8 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 4;
 
 pub(crate) struct Download {
@@ -47,9 +47,15 @@ pub(crate) async fn download(url: Url) -> Result<Download, &'static str> {
     let content = |kind: &str| match kind {
         "text/html" | "application/xhtml+xml" => Some(Content::Html),
         "text/plain" => Some(Content::Plain),
+        "application/pdf" => Some(Content::Pdf),
         _ => None,
     };
-    let (url, kind, text) = get(url, "text/html, text/plain;q=0.9", content).await?;
+    let accept = "text/html, text/plain;q=0.9, application/pdf;q=0.8";
+    let (url, kind, content_type, bytes) = fetch(url, accept, content).await?;
+    let text = match kind {
+        Content::Pdf => pdf_text(bytes).await?,
+        _ => decode(bytes, &content_type).ok_or("unsupported_text_encoding")?,
+    };
     extract(url, kind, text)
 }
 
@@ -59,16 +65,38 @@ pub(crate) async fn get<T>(
     accept: &'static str,
     content: impl Fn(&str) -> Option<T>,
 ) -> Result<(Url, T, String), &'static str> {
+    let (url, kind, content_type, bytes) = fetch(url, accept, content).await?;
+    let text = decode(bytes, &content_type).ok_or("unsupported_text_encoding")?;
+    Ok((url, kind, text))
+}
+
+async fn fetch<T>(
+    url: Url,
+    accept: &'static str,
+    content: impl Fn(&str) -> Option<T>,
+) -> Result<(Url, T, String, Vec<u8>), &'static str> {
     tokio::time::timeout(Duration::from_secs(20), request(url, accept, content))
         .await
         .map_err(|_| "download_timed_out")?
+}
+
+/// PDF parsing uses the CPU and can panic on a damaged file, so it runs on a
+/// blocking thread. A scanned PDF has no text and gives `empty_reading_text`.
+async fn pdf_text(bytes: Vec<u8>) -> Result<String, &'static str> {
+    // ponytail: after the timeout the thread continues until the parser stops.
+    let task = tokio::task::spawn_blocking(move || pdf_extract::extract_text_from_mem(&bytes));
+    match tokio::time::timeout(Duration::from_secs(20), task).await {
+        Err(_) => Err("download_timed_out"),
+        Ok(Ok(Ok(text))) => Ok(text),
+        Ok(_) => Err("pdf_could_not_be_read"),
+    }
 }
 
 async fn request<T>(
     mut url: Url,
     accept: &'static str,
     content: impl Fn(&str) -> Option<T>,
-) -> Result<(Url, T, String), &'static str> {
+) -> Result<(Url, T, String, Vec<u8>), &'static str> {
     for hop in 0..=MAX_REDIRECTS {
         let host = url.domain().ok_or("invalid_public_url")?;
         let addresses: Vec<SocketAddr> = tokio::net::lookup_host((host, 443))
@@ -131,8 +159,7 @@ async fn request<T>(
             }
             bytes.extend_from_slice(&chunk);
         }
-        let text = decode(bytes, &content_type).ok_or("unsupported_text_encoding")?;
-        return Ok((url, kind, text));
+        return Ok((url, kind, content_type, bytes));
     }
     Err("too_many_redirects")
 }
@@ -181,6 +208,7 @@ fn decode(bytes: Vec<u8>, content_type: &str) -> Option<String> {
 enum Content {
     Html,
     Plain,
+    Pdf,
 }
 
 fn selector(expression: &str) -> Selector {
@@ -200,6 +228,14 @@ fn extract(url: Url, kind: Content, text: String) -> Result<Download, &'static s
     let fallback = || url.host_str().unwrap_or("Public source").to_owned();
     let (title, text) = match kind {
         Content::Plain => (fallback(), text),
+        // A paper usually starts with its title.
+        Content::Pdf => (
+            text.lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .map_or_else(fallback, str::to_owned),
+            text,
+        ),
         Content::Html => {
             let html = Html::parse_document(&text);
             let title = ["article h1", "main h1", "title"]
@@ -288,6 +324,49 @@ mod tests {
             )
             .err(),
             Some("reading_text_too_large")
+        );
+    }
+
+    #[tokio::test]
+    async fn pdf_text_is_read_and_a_damaged_pdf_is_named() {
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] \
+             /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>"
+                .to_owned(),
+            {
+                let stream = "BT /F1 12 Tf 72 720 Td (Fiction and Feeling) Tj ET";
+                format!(
+                    "<< /Length {} >>\nstream\n{stream}\nendstream",
+                    stream.len()
+                )
+            },
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+        ];
+        let mut pdf = String::from("%PDF-1.4\n");
+        let mut offsets = Vec::new();
+        for (index, object) in objects.iter().enumerate() {
+            offsets.push(pdf.len());
+            pdf += &format!("{} 0 obj\n{object}\nendobj\n", index + 1);
+        }
+        let xref = pdf.len();
+        pdf += &format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
+        for offset in offsets {
+            pdf += &format!("{offset:010} 00000 n \n");
+        }
+        pdf += &format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            objects.len() + 1
+        );
+        let text = pdf_text(pdf.into_bytes()).await.unwrap();
+        let url = Url::parse("https://example.org/paper.pdf").unwrap();
+        let content = extract(url, Content::Pdf, text).unwrap();
+        assert_eq!(content.title, "Fiction and Feeling");
+        assert_eq!(content.text, "Fiction and Feeling");
+        assert_eq!(
+            pdf_text(b"%PDF-1.4 damaged".to_vec()).await.err(),
+            Some("pdf_could_not_be_read")
         );
     }
 
