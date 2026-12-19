@@ -1992,6 +1992,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "crossterm",
+ "flate2",
  "fs2",
  "grafeo",
  "http-body-util",

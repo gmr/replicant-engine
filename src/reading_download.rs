@@ -53,7 +53,7 @@ pub(crate) async fn download(url: Url) -> Result<Download, &'static str> {
     let accept = "text/html, text/plain;q=0.9, application/pdf;q=0.8";
     let (url, kind, content_type, bytes) = fetch(url, accept, content).await?;
     let text = match kind {
-        Content::Pdf => pdf_text(bytes).await?,
+        Content::Pdf => crate::pdf_text::read(bytes).await?,
         _ => decode(bytes, &content_type).ok_or("unsupported_text_encoding")?,
     };
     extract(url, kind, text)
@@ -78,18 +78,6 @@ async fn fetch<T>(
     tokio::time::timeout(Duration::from_secs(20), request(url, accept, content))
         .await
         .map_err(|_| "download_timed_out")?
-}
-
-/// PDF parsing uses the CPU and can panic on a damaged file, so it runs on a
-/// blocking thread. A scanned PDF has no text and gives `empty_reading_text`.
-async fn pdf_text(bytes: Vec<u8>) -> Result<String, &'static str> {
-    // ponytail: after the timeout the thread continues until the parser stops.
-    let task = tokio::task::spawn_blocking(move || pdf_extract::extract_text_from_mem(&bytes));
-    match tokio::time::timeout(Duration::from_secs(20), task).await {
-        Err(_) => Err("download_timed_out"),
-        Ok(Ok(Ok(text))) => Ok(text),
-        Ok(_) => Err("pdf_could_not_be_read"),
-    }
 }
 
 async fn request<T>(
@@ -327,47 +315,11 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn pdf_text_is_read_and_a_damaged_pdf_is_named() {
-        let objects = [
-            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
-            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] \
-             /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>"
-                .to_owned(),
-            {
-                let stream = "BT /F1 12 Tf 72 720 Td (Fiction and Feeling) Tj ET";
-                format!(
-                    "<< /Length {} >>\nstream\n{stream}\nendstream",
-                    stream.len()
-                )
-            },
-            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
-        ];
-        let mut pdf = String::from("%PDF-1.4\n");
-        let mut offsets = Vec::new();
-        for (index, object) in objects.iter().enumerate() {
-            offsets.push(pdf.len());
-            pdf += &format!("{} 0 obj\n{object}\nendobj\n", index + 1);
-        }
-        let xref = pdf.len();
-        pdf += &format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
-        for offset in offsets {
-            pdf += &format!("{offset:010} 00000 n \n");
-        }
-        pdf += &format!(
-            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
-            objects.len() + 1
-        );
-        let text = pdf_text(pdf.into_bytes()).await.unwrap();
+    #[test]
+    fn a_pdf_title_is_its_first_line_of_text() {
         let url = Url::parse("https://example.org/paper.pdf").unwrap();
-        let content = extract(url, Content::Pdf, text).unwrap();
+        let content = extract(url, Content::Pdf, "\n  Fiction and Feeling \nBody".into()).unwrap();
         assert_eq!(content.title, "Fiction and Feeling");
-        assert_eq!(content.text, "Fiction and Feeling");
-        assert_eq!(
-            pdf_text(b"%PDF-1.4 damaged".to_vec()).await.err(),
-            Some("pdf_could_not_be_read")
-        );
     }
 
     #[test]

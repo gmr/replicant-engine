@@ -42,3 +42,5 @@ mod tui;
 
 mod basalt;
 mod ollama;
+
+mod pdf_text;

@@ -6,6 +6,10 @@ use replicant_engine::{
 use std::{path::Path, time::Duration};
 use tokio_util::sync::CancellationToken;
 
+#[global_allocator]
+static ALLOCATOR: replicant_engine::pdf_text::CappedAllocator =
+    replicant_engine::pdf_text::CappedAllocator;
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
@@ -20,6 +24,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .collect::<Vec<_>>()
         .as_slice()
     {
+        // Internal: the daemon starts this to read one PDF with a heap limit.
+        ["pdf-text", memory_bytes] => {
+            std::process::exit(replicant_engine::pdf_text::child(memory_bytes.parse()?));
+        }
         ["backup-key", path] => {
             replicant_engine::continuity::create_backup_key(Path::new(path))?;
             println!("Backup key created. Store it separately from archives and reasoning.key.");

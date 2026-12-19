@@ -35,4 +35,5 @@ mod openai_fetch;
 mod research_http;
 
 mod feed;
+pub mod pdf_text;
 mod reading_download;
