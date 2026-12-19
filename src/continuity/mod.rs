@@ -630,7 +630,8 @@ impl Store {
         }
         let cid = command_id(p, key)?;
         let seed = Seed::parse(source, timezone).map_err(|_| Error::Invalid)?;
-        let hash = digest(&serde_json::to_string(&(source, timezone))?);
+        // The seed digest covers a file:// prompt's text, so an edited prompt file is a conflict.
+        let hash = digest(&serde_json::to_string(&(seed.digest(), timezone))?);
         let bytes: [u8; 16] = Sha256::digest(format!("create:{cid}").as_bytes())[..16]
             .try_into()
             .expect("digest length");

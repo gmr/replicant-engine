@@ -109,6 +109,28 @@ async fn pause_fences_claims_and_restart_resumes_once_from_authoritative_store()
 }
 
 #[tokio::test]
+async fn replayed_create_conflicts_when_the_prompt_file_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).await.unwrap();
+    let prompt = dir.path().join("prompt.md");
+    std::fs::write(&prompt, "First prompt.").unwrap();
+    let seed = SEED.replace(
+        "You are a replicant. You have just begun keeping a notebook.",
+        &format!("file://{}", prompt.display()),
+    );
+    let a = store.create(&owner(), "a", &seed, "UTC").await.unwrap();
+    assert_eq!(
+        a.id,
+        store.create(&owner(), "a", &seed, "UTC").await.unwrap().id
+    );
+    std::fs::write(&prompt, "Second prompt.").unwrap();
+    assert!(matches!(
+        store.create(&owner(), "a", &seed, "UTC").await,
+        Err(Error::Conflict)
+    ));
+}
+
+#[tokio::test]
 async fn idempotency_scope_tombstone_and_private_payload_isolation() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).await.unwrap();
