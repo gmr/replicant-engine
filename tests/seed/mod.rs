@@ -172,4 +172,11 @@ fn seed_prompt_can_reference_a_file() {
     assert!(Seed::parse(&missing, "UTC").is_err());
     std::fs::write(&path, "  ").unwrap();
     assert!(Seed::parse(&source, "UTC").is_err());
+    std::fs::write(&path, "x".repeat(65537)).unwrap();
+    assert!(Seed::parse(&source, "UTC").is_err());
+    let device = EXAMPLE.replace(
+        "You are a replicant. You have just begun keeping a notebook.",
+        "file:///dev/zero",
+    );
+    assert!(Seed::parse(&device, "UTC").is_err());
 }

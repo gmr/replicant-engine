@@ -148,8 +148,21 @@ impl Seed {
         // ponytail: no percent-decoding; add it if a path needs escaped characters.
         // file:///abs/path is absolute; file://rel/path is relative to the current directory.
         if let Some(path) = input.seed_prompt.strip_prefix("file://") {
-            input.seed_prompt = std::fs::read_to_string(path)
-                .map_err(|e| invalid(format!("cannot read seed_prompt file {path}: {e}")))?;
+            use std::io::Read;
+            let unreadable = |e| invalid(format!("cannot read seed_prompt file {path}: {e}"));
+            // The same limit as a whole seed; a device such as /dev/zero cannot stall the read.
+            let mut text = String::new();
+            std::fs::File::open(path)
+                .map_err(unreadable)?
+                .take(65537)
+                .read_to_string(&mut text)
+                .map_err(unreadable)?;
+            if text.len() > 65536 {
+                return Err(invalid(format!(
+                    "seed_prompt file {path} is larger than 64 KiB"
+                )));
+            }
+            input.seed_prompt = text;
             // The digest covers the prompt text, not only the reference to it.
             hasher.update(input.seed_prompt.as_bytes());
         }
