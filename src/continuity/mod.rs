@@ -530,6 +530,48 @@ impl Store {
         }
         close_pool(&self.host).await;
     }
+    /// Erase one life from disk, by ID or case-insensitive name. Run with the daemon
+    /// stopped. Copies in other lives' stores and in backups stay. Credentials scoped
+    /// to several lives keep the purged ID, which then matches nothing.
+    pub async fn purge_life(&self, p: &Principal, life: &str) -> Result<String> {
+        if p.role != Role::Operator || p.life_scope != "*" {
+            return Err(Error::Denied);
+        }
+        let mut pools = self.lives.write().await;
+        let mut matches = Vec::new();
+        for (id, pool) in pools.iter() {
+            let name: String = sqlx::query_scalar("SELECT name FROM identity")
+                .fetch_one(pool)
+                .await?;
+            if id == life || name.eq_ignore_ascii_case(life) {
+                matches.push(id.clone());
+            }
+        }
+        let [id] = matches.as_slice() else {
+            return Err(if matches.is_empty() {
+                Error::NotFound
+            } else {
+                Error::Invalid
+            });
+        };
+        let id = id.clone();
+        if let Some(pool) = pools.remove(&id) {
+            close_pool(&pool).await;
+        }
+        drop(pools);
+        let dir = self.root.join("lives").join(&id);
+        // Without life.sqlite, startup skips the directory, even if the rest stays.
+        std::fs::remove_file(dir.join("life.sqlite"))?;
+        std::fs::remove_dir_all(&dir)?;
+        for sql in [
+            "DELETE FROM life_projection WHERE life_id = ?",
+            "DELETE FROM credentials WHERE life_scope = ?",
+            "DELETE FROM brave_calls WHERE life_id = ?",
+        ] {
+            sqlx::query(sql).bind(&id).execute(&self.host).await?;
+        }
+        Ok(id)
+    }
     pub async fn issue_credential(&self, p: &Principal) -> Result<String> {
         if p.actor_id.is_empty()
             || p.display_name.is_empty()

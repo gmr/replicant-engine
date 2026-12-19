@@ -47,6 +47,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             store.close().await;
             println!("{}", serde_json::to_string_pretty(&result)?);
         }
+        ["purge", directory, life] => {
+            use replicant_engine::continuity::{Principal, Role, Store};
+            let store = Store::open(Path::new(directory)).await?;
+            let operator = Principal {
+                actor_id: "local-operator".into(),
+                display_name: "Local operator".into(),
+                role: Role::Operator,
+                life_scope: "*".into(),
+            };
+            let id = store.purge_life(&operator, life).await?;
+            store.close().await;
+            println!("Purged {id}.");
+        }
         ["restore", archive, key, reasoning_key, new_directory] => {
             let result = replicant_engine::continuity::restore_backup(
                 Path::new(archive),
@@ -222,7 +235,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
         [] | ["--help"] => println!(
-            "replicant-engine\n  backup-key <new-key-file>\n  backup <stopped-data-dir> <paused-life-id> <new-archive> <backup-key>\n  restore <archive> <backup-key> <reasoning-key> <new-data-dir>\n  reading-demo <new-demo-directory> <loopback-address:port>\n  init <data-dir> <new-token-file>\n  serve <data-dir> <loopback-address:port> [scripted-delay-ms] [--verbose]\n  tui <http://127.0.0.1:port> <token-file>\n  transcript <name-or-life-id> [url] [token-file]\n  credential <data-dir> <role> <comma-separated-life-ids-or-*> <actor-id> <new-token-file>\n  config-check <engine.toml>\n  seed-check <seed.toml>\n  demo\n  graph-probe <new-directory>"
+            "replicant-engine\n  backup-key <new-key-file>\n  backup <stopped-data-dir> <paused-life-id> <new-archive> <backup-key>\n  restore <archive> <backup-key> <reasoning-key> <new-data-dir>\n  purge <stopped-data-dir> <name-or-life-id>\n  reading-demo <new-demo-directory> <loopback-address:port>\n  init <data-dir> <new-token-file>\n  serve <data-dir> <loopback-address:port> [scripted-delay-ms] [--verbose]\n  tui <http://127.0.0.1:port> <token-file>\n  transcript <name-or-life-id> [url] [token-file]\n  credential <data-dir> <role> <comma-separated-life-ids-or-*> <actor-id> <new-token-file>\n  config-check <engine.toml>\n  seed-check <seed.toml>\n  demo\n  graph-probe <new-directory>"
         ),
         _ => return Err("unknown command; use --help".into()),
     }

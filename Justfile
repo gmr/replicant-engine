@@ -84,6 +84,11 @@ backup-key key_file:
 backup life_id archive key_file data_dir="data/engine":
     @cargo run --locked -- backup {{quote(data_dir)}} {{quote(life_id)}} {{quote(archive)}} {{quote(key_file)}}
 
+# Stop the daemon first. Erase one life and its host rows from disk; cannot be undone.
+[confirm("Erase this life from disk? It cannot be undone. [y/N]")]
+purge name data_dir="data/engine":
+    @cargo run --locked -- purge {{quote(data_dir)}} {{quote(name)}}
+
 # Restore into a new store, paused and without source grants or old credentials.
 restore archive key_file reasoning_key new_data_dir:
     @cargo run --locked -- restore {{quote(archive)}} {{quote(key_file)}} {{quote(reasoning_key)}} {{quote(new_data_dir)}}

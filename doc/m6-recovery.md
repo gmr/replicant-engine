@@ -55,6 +55,14 @@ deferred; restore does not repeat those operations. A new message can supply the
 next opportunity. The original completed journal, drafts, memories, goals,
 identity, traits, active time and per-life budget reservations remain retained.
 
+## Purge
+
+`remove` only tombstones a life; its files stay. To erase one life from disk, stop
+the daemon and run `just purge <name-or-life-id>`. It asks for confirmation, then
+deletes `lives/<id>/` and the life's projection, single-life credentials and Brave
+search receipts in `host.sqlite`. A name must match exactly one life. Messages the
+life sent to peers stay in their stores, and existing backups still contain it.
+
 ## Format and guarantees
 
 Format 1 uses AES-256-GCM with a random nonce and an authenticated format header.

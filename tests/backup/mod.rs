@@ -422,3 +422,45 @@ async fn operator_cli_obeys_store_lock_and_round_trips_a_paused_life() {
     assert!(restored.claim().await.unwrap().is_none());
     restored.close().await;
 }
+#[tokio::test]
+async fn purge_erases_one_life_and_its_host_rows() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::with_clock(root.path(), Arc::new(TestClock::default()))
+        .await
+        .unwrap();
+    let seed = include_str!("../../examples/mara.toml");
+    let life = store.create(&owner(), "a", seed, "UTC").await.unwrap();
+    let other = store.create(&owner(), "b", seed, "UTC").await.unwrap();
+    let scoped = Principal {
+        actor_id: "watcher".into(),
+        display_name: "Watcher".into(),
+        role: Role::Observer,
+        life_scope: life.id.clone(),
+    };
+    let token = store.issue_credential(&scoped).await.unwrap();
+    // Two lives share the name, so a name is ambiguous.
+    assert!(matches!(
+        store.purge_life(&owner(), "mara").await,
+        Err(Error::Invalid)
+    ));
+    assert!(matches!(
+        store.purge_life(&scoped, &life.id).await,
+        Err(Error::Denied)
+    ));
+    assert_eq!(store.purge_life(&owner(), &life.id).await.unwrap(), life.id);
+    assert!(!root.path().join("lives").join(&life.id).exists());
+    assert!(store.authenticate(&token).await.is_err());
+    assert!(matches!(
+        store.get(&owner(), &life.id).await,
+        Err(Error::NotFound)
+    ));
+    store.get(&owner(), &other.id).await.unwrap();
+    store.close().await;
+    drop(store);
+    let store = Store::open(root.path()).await.unwrap();
+    store.get(&owner(), &other.id).await.unwrap();
+    assert!(matches!(
+        store.purge_life(&owner(), &life.id).await,
+        Err(Error::NotFound)
+    ));
+}
