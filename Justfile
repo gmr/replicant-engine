@@ -47,6 +47,20 @@ refresh name="Mara" url="http://127.0.0.1:8080" token_file="data/operator.token"
     curl -fsS -X POST -H @- -H "Idempotency-Key: $(uuidgen)" {{quote(url)}}/v1/replicants/"$id"/refresh <<<"$auth" > /dev/null
     echo {{quote(name)}} is rested and awake.
 
+# Pause a life: it stops acting until resumed. The daemon must be running.
+pause name="Mara" url="http://127.0.0.1:8080" token_file="data/operator.token": (_lifecycle "pause" name url token_file)
+
+# Resume a paused life. The daemon must be running.
+resume name="Mara" url="http://127.0.0.1:8080" token_file="data/operator.token": (_lifecycle "resume" name url token_file)
+
+[private]
+_lifecycle action name url token_file:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    auth="Authorization: Bearer $(cat {{quote(token_file)}})"
+    id=$(curl -fsS -H @- {{quote(url)}}/v1/replicants <<<"$auth" | jq -er --arg name {{quote(name)}} '[.[] | select((.name | ascii_downcase) == ($name | ascii_downcase) or .id == $name)] | if length == 1 then .[0].id else error("expected one matching life") end')
+    curl -fsS -X POST -H @- -H "Idempotency-Key: $(uuidgen)" {{quote(url)}}/v1/replicants/"$id"/{{action}} <<<"$auth" | jq -r '"\(.name) is \(.status)."'
+
 # Print the creator conversation from the running daemon.
 transcript life url="http://127.0.0.1:8080" token_file="data/operator.token":
     @cargo run --locked -- transcript {{quote(life)}} {{quote(url)}} {{quote(token_file)}}
